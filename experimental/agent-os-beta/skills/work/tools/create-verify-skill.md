@@ -1,0 +1,47 @@
+# Create verify skill
+
+Produces a skill inside the project that tells any agent how to start the app, drive it as a user does, and capture proof.
+
+You write it for the next agent, not for a person. Every command in it must have been run by you.
+
+## 1. Learn from the repository
+
+Answer these from the code and its documents. Ask the user only what you cannot observe.
+
+- **What a user touches.** A web page, a command line, an interface over HTTP, an email. Pick the main one and note the rest.
+- **How it starts.** The documented command, the ports, the environment variables, the data it needs, how a user logs in.
+- **What can drive it.** Existing browser tests and scripts first. Then the drivers in `drive-ui.md` and `drive-cli.md`.
+- **What can be observed.** Screenshots, responses, logs, stored rows, sent messages.
+- **Whether two copies can run side by side.** If not, the skill must say so.
+
+If the app does not start as documented, fix that first or report exactly what fails.
+
+## 2. Write the skill
+
+Write `.agent-os/verify/verify.md` in the project. It is a plain file that agents read by path, so it works in every host and is committed with the code. Check that git does not ignore the folder. Use these sections. Leave no placeholder.
+
+- **Launch.** The exact command, and the sign that the app is usable. Include login.
+- **Doctor.** One read-only check that tells whether this instance is worth driving: it runs, it is the build under test, the port is yours, the login works.
+- **Drive.** The recipe with real routes, labels, and commands from this repository.
+- **Evidence.** What to capture and where it goes. Drive the real user path. Capture the action and the state it leads to. Check the stored result as well as the screen.
+- **Cleanup.** How to stop what the run started, by process id. Cleanup never removes the captures.
+- **Helpers.** Each script the skill ships, with the command that runs it. Put start, doctor, capture, and stop in one script, so every agent runs the same commands.
+- **Not covered yet.** What the skill cannot prove, and what a claim needs instead.
+
+Read the project's own rules for verification first. When they name the surface to use, use it. When they rule a surface out, do not drive it. Record a rule that looks out of date as a question for the maintainers.
+
+## 3. Map the features
+
+Write `.agent-os/verify/features/README.md` and one file for each of the three to five most used features. Each file says what the feature is, how a user reaches it, how to drive it, what state proves it works, and what trips a run up.
+
+## 4. Prove it
+
+Follow the skill you wrote, from an empty state: launch, doctor, drive one mapped feature, capture, clean up. Confirm the captures still exist after cleanup. Fix each step that failed and run it again. A skill that was never run is a draft.
+
+Run the whole chain again from a stopped state after every change to a helper. The first capture on a freshly started instance is the one that fails: a dev server compiles on the first request, and a wait that is long enough for a warm instance times out on a cold one.
+
+Open each capture. Clip a screenshot to the content, so a small component is not a screen of empty space.
+
+List every step you could not run, with the reason.
+
+Returns: the skill path, the feature that was driven with its captures, and the steps that stayed unproven.

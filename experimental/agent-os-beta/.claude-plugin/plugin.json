@@ -1,0 +1,16 @@
+{
+  "name": "agent-os-beta",
+  "description": "Agent OS beta: one command picks a playbook, runs the tools its steps name, and ends in evidence. Experimental, not published.",
+  "version": "0.0.1",
+  "author": {
+    "name": "Lucas Skog"
+  },
+  "repository": "https://github.com/sockulags/agent-os",
+  "license": "MIT",
+  "keywords": [
+    "workflow",
+    "playbooks",
+    "verification",
+    "experimental"
+  ]
+}

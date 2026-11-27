@@ -1,0 +1,13 @@
+# Visual parity
+
+**You own pixel-exact equality. The baseline is the specification. You do not touch it.**
+
+Use this when a screen must look the same after a change, such as a move to a new styling system. Equality is decided by an image diff, not by eye.
+
+1. Capture the baseline before any change: every state of each component, with the project's verify skill. With no baseline there is no claim of parity.
+2. State the rules and keep them: no change to the capture tool, no change to the baseline, no restructuring only to make a diff pass. If the baseline looks wrong, stop and ask.
+3. Move one component at a time. Shared building blocks go first.
+4. Capture each component again and diff it against its baseline with a script. A difference of one pixel is a fail. Find out what moved.
+5. Run `playbooks/evidence-and-pr.md` per component or per safe batch, with the baseline and the new capture side by side.
+
+**Reply:** the components moved, the diff result for each, where the baseline lives, and what is left.
