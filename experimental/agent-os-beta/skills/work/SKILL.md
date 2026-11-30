@@ -16,7 +16,7 @@ This file's folder is the base directory the host printed when it loaded this sk
 2. List the material the goal depends on: a spec, an external requirement, a system outside this repository. Find each one. If any is missing, ask for all of them in one message and wait. Ask nothing else.
 3. Match the goal to a playbook in the table below and read its file.
 4. Copy the playbook's steps into the host's task list tool, word for word, with the playbook's path as the first item. After a context compaction the task list is what you resume from. If the host offers no task list tool, write the list in your reply and update it as steps finish.
-5. Read each principle file a step names before you apply it.
+5. Read each principle file a step names before you apply it. Read `~/.agent-os/personal-mode.md` when it exists. `tools/personal-mode.md` writes it.
 6. When the run will change code, capture the baseline before the first edit. For each behavior the goal changes, run the check now and save the result under `.agent-os/evidence/<short-name>/baseline/`. A behavior that does not exist yet has no baseline. Say so.
 7. Begin the run. The script is two folders above this file's folder: `node <plugin>/scripts/gate.mjs begin --playbook <name> --baseline <path | none:<reason>>`. Use `--playbook none` for a planned playbook. A hook refuses every edit outside `.agent-os/evidence/` until this command has run, and it refuses the command when the playbook has no file or the baseline is missing.
 
@@ -84,7 +84,9 @@ Lead with what changed for the user. Then the claims with their verdicts and evi
 | A playbook, tool, or principle to write or change | Authoring a skill | `playbooks/authoring-a-skill.md` |
 | A change to a playbook or prompt to test | Eval | `playbooks/eval.md` |
 | A way for agents to start and drive this project's app | Create verify skill | `tools/create-verify-skill.md` |
-| An initiative with an intent and a spec | Initiative | planned |
+| Work that several pull requests deliver and that others must agree to | Initiative | `playbooks/initiative.md` |
+| A pipeline run to follow after a push | Tend pipeline | `playbooks/tend-pipeline.md` |
+| A pull request the user said to merge | Land | `playbooks/land.md` |
 
 `playbooks/README.md` lists every playbook and its state. A playbook marked planned has no file. Say so in one line, then run the work under this file and the principles alone.
 
@@ -92,16 +94,18 @@ Lead with what changed for the user. Then the claims with their verdicts and evi
 
 A playbook step names the tool it needs. The user can also ask for one by name. Each file is `tools/<name>.md`.
 
-- Shape the task: `tools/restate.md`, `tools/sharpen.md`, `tools/reframe.md`.
+- Shape the task: `tools/restate.md`, `tools/sharpen.md`, `tools/reframe.md`, `tools/plan.md`, `tools/shape.md`.
 - Understand the code: `tools/how.md`, `tools/why.md`, `tools/teach.md`, `tools/blast-radius.md`, `tools/recall.md`.
-- Shape the solution: `tools/architect.md`, `tools/arena.md`.
-- Build: `tools/failing-test-first.md`, `tools/deslop.md`, `tools/no-comments.md`.
+- Shape the solution: `tools/architect.md`, `tools/arena.md`, `tools/design-sketch.md`.
+- Build: `tools/failing-test-first.md`, `tools/proportional-testing.md`, `tools/quality-ratchet.md`, `tools/language-rules.md`, `tools/deslop.md`, `tools/no-comments.md`.
 - Measure: `tools/benchmark-checklist.md`.
-- Review: `tools/interrogate.md`, `tools/swarm.md`.
+- Review: `tools/check.md`, `tools/interrogate.md`, `tools/swarm.md`.
+- Prove beyond tests: `tools/formal-verification.md`, `tools/maintain-formal-verification.md`.
+- Write for people: `tools/plain-voice.md`, `tools/technical-writing.md`.
 - Show the outcome: `tools/catch-up.md`, `tools/decision-log.md`.
-- Learn: `tools/correct.md`, `tools/reflect.md`.
+- Learn: `tools/record-lesson.md`, `tools/correct.md`, `tools/reflect.md`, `tools/personal-mode.md`.
 
-Before the report in `playbooks/evidence-and-pr.md`, run `tools/deslop.md` and `tools/no-comments.md` on the change. For a change the user calls risky, run `tools/blast-radius.md` and `tools/interrogate.md` as well.
+Before the report in `playbooks/evidence-and-pr.md`, run `tools/deslop.md` and `tools/no-comments.md` on the change. For a change the user calls risky, run `tools/blast-radius.md` and `tools/interrogate.md` as well. When the user corrects you during a run, run `tools/record-lesson.md`. Write a pull request body and a commit message with `tools/plain-voice.md`.
 
 ## Principles
 

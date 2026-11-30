@@ -26,4 +26,4 @@ The beta and the installed Agent OS plugins should not both act in one run. In t
 }
 ```
 
-That stops the automatic skills and the three hooks in that repository only. The beta has no hooks yet, so no edit is blocked and no secret scan runs during the trial.
+That stops the automatic skills and the three hooks in that repository only. The beta has its own hook, described in `README.md`. It holds a run to its start steps and its report. It scans for no secrets, so no secret scan runs during the trial.

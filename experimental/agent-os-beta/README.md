@@ -11,28 +11,29 @@ This folder is not part of the published package. `npm` ships `cli/`, `plugins/`
 | Part | State |
 |---|---|
 | Entry `skills/work/SKILL.md` | built |
-| Hook `scripts/gate.mjs`: no edit before the run has begun, no stop without a current report | built for the first rule, written for the second |
-| `worker.md` for subagents | built. Two runs started a subagent that read it first |
+| Hook `scripts/gate.mjs`: no edit before the run has begun, no stop without a current report | built. One run was refused at its first stop and then built a current report |
+| `worker.md` for subagents | built. Three runs started a subagent that read it first |
 | Writing contract and `scripts/lint-contract.mjs` | built |
 | 24 principles | written. One run named two of them in its reply |
 | Playbooks `investigation` and `feature` | built |
-| 16 more playbooks | written, see `skills/work/playbooks/README.md` |
-| Playbooks `initiative`, `tend-pipeline`, `land` | planned |
+| 19 more playbooks, with `initiative`, `tend-pipeline`, and `land` among them | written, see `skills/work/playbooks/README.md` |
 | `scripts/evidence-report.mjs` | built. Ran on this package and on eForms |
 | Tools `how`, `why`, `create-verify-skill` | built |
-| 23 more tools | written |
-| Tools from agent-os: plan, shape, design sketch, proportional testing, quality ratchet, check, plain voice, record lesson | planned |
-| Tools: formal verification, language rules, technical writing, personal mode | planned |
+| 23 more tools from pstack and cursor-team-kit | written |
+| Tools from agent-os: `plan`, `shape`, `design-sketch`, `proportional-testing`, `quality-ratchet`, `check`, `plain-voice`, `record-lesson` | written |
+| Tools `formal-verification`, `maintain-formal-verification`, `language-rules`, `technical-writing`, `personal-mode` | written |
 | Codex support | planned |
 
 ## What the test runs showed
 
-Six headless runs were made against this repository.
+Seven headless runs were made. Six ran against this repository and the seventh against a scratch repository.
 
 - Without the hook, three runs skipped the playbook, the baseline, and the subagent, although the entry told them to. Text was not enough.
 - With the hook, the run read the playbook, began the run, handed the code to a subagent that read `worker.md` first, and reviewed the diff.
-- No run has used the host's task list, in six tries. That rule is still only text.
-- The last run ended without an evidence report. The stop rule in the hook was written after it and has only run in its tests.
+- No run has used the host's task list, in seven tries. That rule is still only text.
+- The sixth run ended without an evidence report. The stop rule in the hook was written after it.
+- The seventh run added a flag to a small script. It tried to end its turn while its subagent was still editing. The hook refused the stop once. The run then built a report with four claims, and `--check` passed on it. The second stop was let through.
+- The hook counts a change only when it is made with the host's edit tools. A file changed by a shell command is not refused before the run begins and does not count as a change at the stop. This gap is known and open.
 
 ## Hooks
 
@@ -41,6 +42,7 @@ Six headless runs were made against this repository.
 - A prompt that starts with the command opens a run.
 - Until `gate.mjs begin --playbook <name> --baseline <path | none:<reason>>` has run, every edit outside `.agent-os/evidence/` is refused.
 - A run that changed files cannot end without a report built from the code as it is. After two refusals it ends with a message to the user.
+- Planning files under `intents/` need a begun run and no report.
 
 ## Try it
 
@@ -62,7 +64,7 @@ To try it in another repository, read `trial-policy.md` first.
 
 ```
 node experimental/agent-os-beta/scripts/lint-contract.mjs
-node --test experimental/agent-os-beta/scripts/evidence-report.test.mjs
+node --test experimental/agent-os-beta/scripts/evidence-report.test.mjs experimental/agent-os-beta/scripts/gate.test.mjs
 ```
 
 ## Evidence reports

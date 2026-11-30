@@ -17,12 +17,12 @@ The entry's own table in `SKILL.md` lists the playbooks a goal is matched agains
 | perf-issue | build | written | pstack |
 | hillclimb | build | written | pstack |
 | visual-parity | build | written | pstack |
-| initiative | build | planned | agent-os capture-intent, plan-work, shape-work |
+| initiative | build | written | agent-os capture-intent, plan-work, shape-work |
 | authoring-a-skill | build | written | pstack |
 | eval | build | written | pstack |
 | evidence-and-pr | deliver | written | new, cursor-team-kit verify-this |
-| tend-pipeline | deliver | planned, designed against Tekton | new |
-| land | deliver | planned, needs the user's explicit yes | new |
+| tend-pipeline | deliver | written, shaped by one Tekton pipeline read through read-only tools | new |
+| land | deliver | written, starts only on the user's yes to merge | new |
 | autonomous-run | long runs | written | pstack |
 | pause-safely | long runs | written | pstack |
 | multi-unit-plan | long runs | written | pstack multi-phase plan |

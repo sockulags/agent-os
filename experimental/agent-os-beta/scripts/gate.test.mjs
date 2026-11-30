@@ -79,6 +79,14 @@ test('an edit inside the evidence folder does not count as a change', () => {
   assert.deepEqual(handle({ hook_event_name: 'Stop', session_id: 's8', cwd }), {})
 })
 
+test('planning files under intents need a begun run and no report', () => {
+  prompt('s9', '/agent-os-beta:work plan the initiative')
+  assert.ok(denied(tool('s9', 'Write', { file_path: 'intents/2026-11-x/intent.md' })))
+  begin('s9', '--playbook initiative --baseline "none:planning files only"')
+  assert.deepEqual(tool('s9', 'Write', { file_path: 'intents/2026-11-x/intent.md' }), {})
+  assert.deepEqual(handle({ hook_event_name: 'Stop', session_id: 's9', cwd }), {})
+})
+
 test('other shell commands pass through', () => {
   prompt('s6', '/agent-os-beta:work add a flag')
   assert.deepEqual(tool('s6', 'Bash', { command: 'git status --short' }), {})

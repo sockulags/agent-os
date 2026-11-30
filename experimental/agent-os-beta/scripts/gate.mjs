@@ -58,6 +58,8 @@ export function checkBegin(begin, cwd) {
 }
 
 const insideEvidence = (file, cwd) => path.relative(cwd, path.resolve(cwd, file ?? '')).split(path.sep).join('/').startsWith('.agent-os/evidence/')
+// Planning files under intents/ need a begun run, and they need no evidence report.
+const insidePlans = (file, cwd) => path.relative(cwd, path.resolve(cwd, file ?? '')).split(path.sep).join('/').startsWith('intents/')
 
 export function handle(input) {
   const session = input.session_id
@@ -81,8 +83,10 @@ export function handle(input) {
     return allow()
   }
   if (!EDIT_TOOLS.has(input.tool_name)) return allow()
-  if (insideEvidence(input.tool_input?.file_path ?? input.tool_input?.notebook_path, cwd)) return allow()
+  const file = input.tool_input?.file_path ?? input.tool_input?.notebook_path
+  if (insideEvidence(file, cwd)) return allow()
   if (state.phase === 'begun') {
+    if (insidePlans(file, cwd)) return allow()
     if (!state.edited) writeState(session, { ...state, edited: true })
     return allow()
   }

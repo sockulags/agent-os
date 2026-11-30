@@ -11,6 +11,8 @@ Every playbook that changes code ends here. The baseline was captured at the sta
 5. Build the report with `tools/evidence-report.md`. Look at it once in a browser.
 6. Stop here and hand the report to the user. Do not push and do not open a pull request until the user says so.
 7. On the user's yes, commit in small ordered commits, push, and open the pull request with `summary.md` as the body. Open it the way the project's policy says.
-8. After any change that follows review, rerun the affected checks and rebuild the report.
+8. After the push, follow the pipeline with `playbooks/tend-pipeline.md` when the project has one.
+9. After any change that follows review, rerun the affected checks and rebuild the report.
+10. Merging is `playbooks/land.md`. It starts only when the user says to merge.
 
 **Reply:** the path of `report.html` first. Then the count of each verdict, the decisions you took alone, and what the user still has to check. Say plainly when a claim is `NOT VERIFIED`.
