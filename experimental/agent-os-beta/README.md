@@ -11,7 +11,7 @@ This folder is not part of the published package. `npm` ships `cli/`, `plugins/`
 | Part | State |
 |---|---|
 | Entry `skills/work/SKILL.md` | built |
-| Hook `scripts/gate.mjs`: no edit before the run has begun, no stop without a current report | built. One run was refused at its first stop and then built a current report |
+| Hook `scripts/gate.mjs`: no edit before the run has begun, no stop without a current report | built. One run tried to end with no report, was refused, and then built a current report |
 | `worker.md` for subagents | built. Three runs started a subagent that read it first |
 | Writing contract and `scripts/lint-contract.mjs` | built |
 | 24 principles | written. One run named two of them in its reply |
@@ -32,8 +32,10 @@ Seven headless runs were made. Six ran against this repository and the seventh a
 - With the hook, the run read the playbook, began the run, handed the code to a subagent that read `worker.md` first, and reviewed the diff.
 - No run has used the host's task list, in seven tries. That rule is still only text.
 - The sixth run ended without an evidence report. The stop rule in the hook was written after it.
-- The seventh run added a flag to a small script. It tried to end its turn while its subagent was still editing. The hook refused the stop once. The run then built a report with four claims, and `--check` passed on it. The second stop was let through.
+- The seventh run added a flag to a small script. Its first turn ended while its subagent was still working. No file had changed yet, so the hook let that stop through. After the subagent returned, the run checked the change and tried to end with a final reply and no report. The hook refused that stop. The run then built a report with four claims, and `--check` passed on it. The next stop was let through.
+- That run saved its after-captures under `final/`, where `tools/verify-claim.md` says `treatment/`, and it did not open the report in a browser.
 - The hook counts a change only when it is made with the host's edit tools. A file changed by a shell command is not refused before the run begins and does not count as a change at the stop. This gap is known and open.
+- Only `intents/` is free of the report rule. A begun run that writes another file that is not code, such as a policy line from `tools/record-lesson.md`, is still asked for a report at the stop.
 
 ## Hooks
 
