@@ -10,15 +10,17 @@ You own the run from the goal to the evidence. The user states a goal and how th
 
 This file's folder is the base directory the host printed when it loaded this skill. If the host printed none, find the file whose path ends in `agent-os-beta/skills/work/SKILL.md` and use its folder. Playbooks live in `playbooks/`, tools in `tools/`, principles in `principles/`. Read a file before you follow it. None of them is a skill the host can start, so read them by path.
 
+`<plugin>` in a command is the folder two levels above this file's folder. When `plugin-root.txt` sits beside this file, `<plugin>` is the path in it.
+
 ## Start of every run
 
 1. Before any tool call, write three lines: the goal in your own words, the smallest change that meets it, and the check that decides done. If the user gave no check, propose one.
 2. List the material the goal depends on: a spec, an external requirement, a system outside this repository. Find each one. If any is missing, ask for all of them in one message and wait. Ask nothing else.
 3. Match the goal to a playbook in the table below and read its file.
-4. Copy the playbook's steps into the host's task list tool, word for word, with the playbook's path as the first item. After a context compaction the task list is what you resume from. If the host offers no task list tool, write the list in your reply and update it as steps finish.
+4. Copy the playbook's steps into the host's task list tool, word for word, with the playbook's path as the first item. The hook refuses the first edit until the list exists. After a context compaction the task list is what you resume from. If the host offers no task list tool, write the list in your reply and update it as steps finish.
 5. Read each principle file a step names before you apply it. Read `~/.agent-os/personal-mode.md` when it exists. `tools/personal-mode.md` writes it.
 6. When the run will change code, capture the baseline before the first edit. For each behavior the goal changes, run the check now and save the result under `.agent-os/evidence/<short-name>/baseline/`. A behavior that does not exist yet has no baseline. Say so.
-7. Begin the run. The script is two folders above this file's folder: `node <plugin>/scripts/gate.mjs begin --playbook <name> --baseline <path | none:<reason>>`. Use `--playbook none` for a planned playbook. A hook refuses every edit outside `.agent-os/evidence/` until this command has run, and it refuses the command when the playbook has no file or the baseline is missing.
+7. Begin the run: `node <plugin>/scripts/gate.mjs begin --playbook <name> --baseline <path | none:<reason>>`. Use `--playbook none` when no playbook fits. A hook refuses every edit outside `.agent-os/evidence/` until this command has run, and it refuses the command when the playbook has no file or the baseline is missing.
 
 ## Decisions during a run
 
@@ -88,7 +90,7 @@ Lead with what changed for the user. Then the claims with their verdicts and evi
 | A pipeline run to follow after a push | Tend pipeline | `playbooks/tend-pipeline.md` |
 | A pull request the user said to merge | Land | `playbooks/land.md` |
 
-`playbooks/README.md` lists every playbook and its state. A playbook marked planned has no file. Say so in one line, then run the work under this file and the principles alone.
+`playbooks/README.md` lists every playbook and its state. When no playbook fits, say so in one line, then run the work under this file and the principles alone.
 
 ## Tools
 

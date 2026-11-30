@@ -5,7 +5,7 @@ Produces a log with one row per decision, so a person can review a long run afte
 Use it for a run the user reviews later, and for any loop.
 
 1. Keep one file: `.agent-os/evidence/<short-name>/decisions.tsv`. The evidence folder ignores itself in git.
-2. Add a row with the script, which is two folders above this file's folder: `node <plugin>/scripts/decision-log.mjs <file> <phase> <decision> <why> <evidence> <result>`.
+2. Add a row with the script. The entry says where `<plugin>` is. `node <plugin>/scripts/decision-log.mjs <file> <phase> <decision> <why> <evidence> <result>`.
 3. Log a decision, not every action: a choice between two ways, a unit finished with its check result, a change of approach, a revert, a blocker. In a loop, one row per round.
 4. Write each cell the way you would tell a colleague. The evidence cell is a pointer: a commit, a `file:line`, a capture path. Never a paragraph.
 5. Never edit or delete a row. A wrong call gets a new row that replaces it.

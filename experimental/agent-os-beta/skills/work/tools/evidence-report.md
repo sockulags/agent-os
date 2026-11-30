@@ -2,7 +2,7 @@
 
 Produces `report.html`, one file the user opens to judge the work without reading code, and `summary.md` for the pull request.
 
-The report is built by `scripts/evidence-report.mjs` in this plugin. The script is two folders above this file's folder. It refuses to build when a claim lacks the artifact its verdict needs.
+The report is built by `scripts/evidence-report.mjs` in this plugin. The entry says where `<plugin>` is. The script refuses to build when a claim lacks the artifact its verdict needs.
 
 1. Use one evidence folder per piece of work: `.agent-os/evidence/<short-name>/` in the repository. The script makes the folder ignore itself in git.
 2. Run `verify-claim.md` for each claim. Save the artifacts in the folder.

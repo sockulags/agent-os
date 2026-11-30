@@ -7,7 +7,7 @@ A project policy outranks the global Agent OS policy. This block says which glob
 ```markdown
 ## Agent OS beta trial
 
-- `/agent-os-beta:work` is the workflow for this repository during the trial.
+- `/agent-os-beta:work` in Claude Code, or `$work` in Codex, is the workflow for this repository during the trial.
 - Inside a run the user started with that command, its `SKILL.md` replaces these global Agent OS rules: never self-invoke a manual skill, end with a route line, follow the `Next step:` preference, and sort discoveries with scope-guard.
 - These global rules still hold: no merge, deploy, tracker write, or message without the user saying so, evidence before claims, no AI attribution in commits, and the plain-voice rules.
 - Outside such a run, nothing changes.

@@ -1,0 +1,12 @@
+{
+  "name": "agent-os-beta",
+  "description": "Experimental Agent OS: one command picks a playbook, runs the tools its steps name, and ends in evidence the user can judge without reading code.",
+  "version": "0.0.1",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Agent OS beta",
+    "shortDescription": "One command, a playbook, and evidence",
+    "developerName": "Lucas Skog",
+    "category": "Engineering"
+  }
+}

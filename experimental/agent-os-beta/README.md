@@ -11,8 +11,8 @@ This folder is not part of the published package. `npm` ships `cli/`, `plugins/`
 | Part | State |
 |---|---|
 | Entry `skills/work/SKILL.md` | built |
-| Hook `scripts/gate.mjs`: no edit before the run has begun, no stop without a current report | built. One run tried to end with no report, was refused, and then built a current report |
-| `worker.md` for subagents | built. Three runs started a subagent that read it first |
+| Hook `scripts/gate.mjs`: no edit before the run has begun, no stop without a current report | built in Claude Code and in Codex. Three runs tried to end with no report, were refused, and then built a current report |
+| `worker.md` for subagents | built. Six runs started a subagent that read it first |
 | Writing contract and `scripts/lint-contract.mjs` | built |
 | 24 principles | written. One run named two of them in its reply |
 | Playbooks `investigation` and `feature` | built |
@@ -22,31 +22,39 @@ This folder is not part of the published package. `npm` ships `cli/`, `plugins/`
 | 23 more tools from pstack and cursor-team-kit | written |
 | Tools from agent-os: `plan`, `shape`, `design-sketch`, `proportional-testing`, `quality-ratchet`, `check`, `plain-voice`, `record-lesson` | written |
 | Tools `formal-verification`, `maintain-formal-verification`, `language-rules`, `technical-writing`, `personal-mode` | written |
-| Codex support | planned |
+| Codex support: `scripts/install-codex.mjs`, the same hook, `skills/work/agents/openai.yaml` | built. Three runs in Codex, the last one with no fault |
+| `.codex-plugin/plugin.json` for a Codex marketplace install | written |
 
 ## What the test runs showed
 
-Seven headless runs were made. Six ran against this repository and the seventh against a scratch repository.
+Twelve headless runs were made. Six ran against this repository. The rest ran against a scratch repository with one small script, three in Claude Code and three in Codex.
 
 - Without the hook, three runs skipped the playbook, the baseline, and the subagent, although the entry told them to. Text was not enough.
-- With the hook, the run read the playbook, began the run, handed the code to a subagent that read `worker.md` first, and reviewed the diff.
-- No run has used the host's task list, in seven tries. That rule is still only text.
-- The sixth run ended without an evidence report. The stop rule in the hook was written after it.
-- The seventh run added a flag to a small script. Its first turn ended while its subagent was still working. No file had changed yet, so the hook let that stop through. After the subagent returned, the run checked the change and tried to end with a final reply and no report. The hook refused that stop. The run then built a report with four claims, and `--check` passed on it. The next stop was let through.
-- That run saved its after-captures under `final/`, where `tools/verify-claim.md` says `treatment/`, and it did not open the report in a browser.
-- The hook counts a change only when it is made with the host's edit tools. A file changed by a shell command is not refused before the run begins and does not count as a change at the stop. This gap is known and open.
-- Only `intents/` is free of the report rule. A begun run that writes another file that is not code, such as a policy line from `tools/record-lesson.md`, is still asked for a report at the stop.
+- With the hook, each run read the playbook, saved a baseline, began the run, and handed the code to a subagent that read `worker.md` first.
+- Three Claude Code runs tried to end with a final reply and no report. The hook refused each stop. Each run then built a report, and `--check` passed on it.
+- No run used the host's task list in eight tries. A refusal at the subagent's first edit did not help, because the subagent just tried again. The begin command now refuses once until the list exists. The next run made the list with one item per playbook step.
+- In Codex the first run showed three faults. The hook was not called for shell commands, because Codex reports them under the tool name `Bash`. A refusal sent as exit code 2 did not stop a subagent's patch. A begin command with its path in a shell variable was not recognized. All three are fixed. The last Codex run saved a baseline, began the run, had a worker subagent make the change and a second subagent review it, and built a report that passed `--check`.
+- Two runs saved their after-captures under another folder name than `treatment/`. One did not open the report in a browser.
+
+Still unproven or open:
+
+- Every playbook except `investigation` and `feature`, and every tool except the ones the state table marks built, has not run a task.
+- Codex sends no hook call for its plan tool, so the hook cannot require a task list there.
+- `.codex-plugin/plugin.json` is written for an install through a Codex marketplace. That path has not been tried. The tried path is `scripts/install-codex.mjs`.
+- The Codex runs used `--dangerously-bypass-hook-trust` in a scratch repository. In a real project the user trusts the hooks in `/hooks`.
+- A file changed by a shell command before the run begins is noticed at the next shell call, not before it.
 
 ## Hooks
 
 `hooks/hooks.json` registers one script for three events. It acts only in a session where the user started a run with the beta's command.
 
 - A prompt that starts with the command opens a run.
-- Until `gate.mjs begin --playbook <name> --baseline <path | none:<reason>>` has run, every edit outside `.agent-os/evidence/` is refused.
+- Until `gate.mjs begin --playbook <name> --baseline <path | none:<reason>>` has run, every edit outside `.agent-os/evidence/` is refused. In Claude Code the begin command is refused once when the task list is empty.
 - A run that changed files cannot end without a report built from the code as it is. After two refusals it ends with a message to the user.
-- Planning files under `intents/` need a begun run and no report.
+- A change is an edit tool call or a difference in the git working tree since the run opened. That covers a file changed by a shell command.
+- Plans under `intents/`, the policy files `CLAUDE.md` and `AGENTS.md`, and files outside the project need a begun run and no report.
 
-## Try it
+## Try it in Claude Code
 
 Start Claude Code with the plugin loaded from this folder:
 
@@ -60,7 +68,23 @@ Then give it a goal:
 /agent-os-beta:work how does the Stop hook decide to block a turn? don't change any code.
 ```
 
-To try it in another repository, read `trial-policy.md` first.
+## Try it in Codex
+
+Install the beta into one project. This copies the entry to `.agents/skills/work` and adds the hook to `.codex/hooks.json` in that project. It changes nothing in your Codex configuration.
+
+```
+node C:\NextJs\agent-os\experimental\agent-os-beta\scripts\install-codex.mjs <project>
+```
+
+Open Codex in the project, run `/hooks`, and trust the three hooks. Then give it a goal:
+
+```
+$work add a --shout flag to greet.mjs
+```
+
+Run the install command again after the beta changes. Add `--remove` to take it out.
+
+To try the beta in another repository, read `trial-policy.md` first.
 
 ## Check the files
 
@@ -91,6 +115,11 @@ skills/work/playbooks/        one file per playbook
 skills/work/tools/            one file per tool
 skills/work/principles/       one file per principle
 scripts/lint-contract.mjs
+scripts/gate.mjs               the hook
+scripts/evidence-report.mjs    builds report.html
+scripts/install-codex.mjs      installs the beta for Codex in one project
+hooks/hooks.json
+.codex-plugin/plugin.json
 trial-policy.md
 NOTICE.md, licenses/
 ```
