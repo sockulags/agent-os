@@ -62,7 +62,14 @@ export function validatePlan(plan) {
 // Cuts a text into subtitles of two short lines at most. It breaks at a sentence end first, and cuts a long sentence into even parts at a comma or a space.
 export function subtitleLines(text) {
   const lines = []
-  for (const sentence of text.trim().split(/(?<=[.!?:])\s+/).filter(Boolean)) {
+  // A full stop does not always end a sentence: "t.ex. ett", "kl. 10", "steg 1. är". A new sentence starts with a capital letter,
+  // so a piece that starts with a small letter or a digit goes with the piece before it.
+  const sentences = []
+  for (const piece of text.trim().split(/(?<=[.!?:])\s+/).filter(Boolean)) {
+    if (sentences.length && /^[\p{Ll}\d]/u.test(piece)) sentences[sentences.length - 1] += ` ${piece}`
+    else sentences.push(piece)
+  }
+  for (const sentence of sentences) {
     let rest = sentence
     // A long sentence is cut into parts of even length, so no subtitle ends on a stray word.
     // The cut goes to the comma or the space nearest to the even point.
@@ -150,6 +157,9 @@ function showBanner([id, text, width]) {
     document.documentElement.appendChild(holder)
   }
   holder.querySelector('span').textContent = text
+  // An empty text hides the subtitle.
+  holder.style.display = text ? 'block' : 'none'
+  return Boolean(text)
 }
 
 async function runStep(page, plan, step) {
@@ -205,10 +215,13 @@ export async function record(plan, playwright) {
       // A subtitle is drawn when the view has settled, so the text and the picture change together.
       for (const [index, line] of step.lines.entries()) {
         const start = Date.now() - origin
-        await page.evaluate(showBanner, [BANNER_ID, line, LINE_LENGTH])
+        const shown = await page.evaluate(showBanner, [BANNER_ID, line, LINE_LENGTH]).catch(() => false)
         await page.waitForTimeout(readingTime(line) + (index === step.lines.length - 1 ? step.hold : 0))
-        marks.push({ caption: line, start, end: Date.now() - origin })
+        // The text track names only what the video shows.
+        if (shown) marks.push({ caption: line, start, end: Date.now() - origin })
       }
+      // The subtitle is taken away before the next step acts, so it never sits over the next view.
+      await page.evaluate(showBanner, [BANNER_ID, '', LINE_LENGTH]).catch(() => {})
     }
     const video = page.video()
     // The video file is complete only after the context closes.

@@ -85,3 +85,8 @@ test('a step takes a list of subtitle lines and a text the view must show', () =
   assert.throws(() => validatePlan({ out: 'o', url: 'http://localhost:1', steps: [{ caption: 'x', expect: '', action: 'goto' }] }), /expect/)
   assert.throws(() => validatePlan({ out: 'o', url: 'http://localhost:1', steps: [{ caption: [], action: 'goto' }] }), /caption/)
 })
+
+test('a full stop after an abbreviation or a number does not end a subtitle', () => {
+  assert.deepEqual(subtitleLines('Pick e.g. a form in the list. Then it is saved.'), ['Pick e.g. a form in the list.', 'Then it is saved.'])
+  assert.deepEqual(subtitleLines('Step 1. is done.'), ['Step 1. is done.'])
+})
