@@ -448,13 +448,17 @@ function handleStop(input, state, cwd) {
     missing = `This run changed files and never opened ${untidied(seen).join(' and ')}. Read each one, run it on the change, then rebuild the report.`
   }
   if (!missing) {
-    if (run && !(UNIT_STAGES.has(run.stage) && !run.lastUnit)) finish(session, state, cwd, input)
+    // The count is of refusals in a row. A stop that passes starts it again.
+    const calm = state.stopBlocks ? save(session, { ...state, stopBlocks: 0 }) : state
+    if (run && !(UNIT_STAGES.has(run.stage) && !run.lastUnit)) finish(session, calm, cwd, input)
     return allow()
   }
   const blocks = (state.stopBlocks ?? 0) + 1
-  writeState(session, { ...state, stopBlocks: blocks })
-  if (run) writeJson(runFile(cwd, state.run), { ...run, stopRefusals: (run.stopRefusals ?? 0) + 1 })
   // After two refusals the turn may end, so a report that cannot be built never loops the session.
+  // The count then starts again, so the next turn is held to the rule as well. The first real run was
+  // released once and then ended 24 turns in a row with no report.
+  writeState(session, { ...state, stopBlocks: blocks > STOP_BLOCK_LIMIT ? 0 : blocks })
+  if (run) writeJson(runFile(cwd, state.run), { ...run, stopRefusals: (run.stopRefusals ?? 0) + 1 })
   if (blocks > STOP_BLOCK_LIMIT) {
     const early = state.early ? ' A file also changed before the run began.' : ''
     return { systemMessage: `[agent-os-beta] This run changed files and the turn ended without what the stop rule asks for.${early}` }

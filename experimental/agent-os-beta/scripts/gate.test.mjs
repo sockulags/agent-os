@@ -141,6 +141,11 @@ test('a run that changed files cannot stop without a report, and is released aft
   assert.equal(released.decision, undefined)
   assert.match(released.systemMessage, /ended without/)
   assert.equal(runJson(cwd, 'stop').stopRefusals, 3)
+  // The release holds for that turn only. The next turn is refused again.
+  assert.equal(stop('s7').decision, 'block')
+  assert.equal(stop('s7').decision, 'block')
+  assert.equal(stop('s7').decision, undefined)
+  assert.equal(stop('s7').decision, 'block')
 })
 
 test('an edit inside the evidence folder does not count as a change', () => {
