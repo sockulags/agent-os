@@ -57,6 +57,7 @@ The first real run, the e-forms epic on the package before the rebuild, ended on
 Open after these runs:
 
 - `scripts/record-video.mjs` in this package now has the same order as the e-forms script: the plan runs once with no recording, and a caption is drawn when the view has settled. It was recorded again against the test page. It has no login step of its own.
+- `scripts/verify-app.mjs` is the engine broken out of the e-forms script on 2026-12-01: start, doctor, record, and stop, with the project's own parts in `.agent-os/verify/app.json` and a login module. It ran against a small test app with a login: a second start was refused, a plan with a wrong text stopped before any video, and the video started logged in. The first video still showed the test app's badge, because the rule that hides it was added before the page had a root element. That is fixed and a frame of the second video shows it gone. The e-forms copy has the same fault. No real project uses the engine yet.
 - The development server's own badge still shows in a corner of the e-forms video.
 - No persona in the local e-forms tenant is a superadmin, so a superadmin page cannot be recorded yet.
 
@@ -150,7 +151,7 @@ To try the beta in another repository, read `trial-policy.md` first.
 
 ```
 node experimental/agent-os-beta/scripts/lint-contract.mjs
-node --test experimental/agent-os-beta/scripts/evidence-report.test.mjs experimental/agent-os-beta/scripts/gate.test.mjs experimental/agent-os-beta/scripts/check-guide.test.mjs
+node --test experimental/agent-os-beta/scripts/evidence-report.test.mjs experimental/agent-os-beta/scripts/gate.test.mjs experimental/agent-os-beta/scripts/check-guide.test.mjs experimental/agent-os-beta/scripts/verify-app.test.mjs experimental/agent-os-beta/scripts/record-video.test.mjs
 ```
 
 ## Evidence reports

@@ -12,7 +12,7 @@ A verify skill goes stale when the app changes how it starts, how a user logs in
    - Check that each caption shows as film subtitles and that the same lines are in the WebVTT text track.
    - Check that the video has no before side, and that no capture for `playbooks/visual-parity.md` carries a caption.
    - Check that the helper refuses an output folder git does not ignore.
-   - When the record helper is missing or differs from these rules, fix it from `scripts/record-video.mjs` in this plugin. `drive-ui.md` has the full list.
+   - When the record helper is missing or differs from these rules, fix it from `scripts/verify-app.mjs` and `scripts/record-video.mjs` in this plugin. `drive-ui.md` has the full list.
 4. Sort what you found.
    - The skill describes the app wrongly. Fix the skill.
    - The app works and the skill cannot drive it. Fix the skill and drive it again.

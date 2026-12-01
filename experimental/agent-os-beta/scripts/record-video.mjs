@@ -3,12 +3,15 @@
 //
 //   node record-video.mjs <plan.json>
 //
-// The plan: { "url", "viewport": { "width", "height" }, "out", "steps": [{ "caption", "expect", "action", "target", "value", "hold" }] }.
+// The plan: { "url", "viewport": { "width", "height" }, "out", "steps": [{ "caption", "expect", "action", "target", "value", "hold", "dry" }] }.
 // A caption is one text, cut into film subtitles, or a list of subtitle lines. Each line stays for its reading time.
 // "expect" is a text the view must show. The run stops before any video exists when the view does not show it.
+// "dry": false keeps a step out of the run that happens before the recording. Use it for a step that writes.
 // Actions: goto, click, fill, press, wait. All steps run in one browser context, so the run is one video file.
+// The folder for the video must be one git ignores. A folder under .agent-os/evidence/ is made to ignore itself.
 // Writes <out>/run.webm and <out>/run.vtt. Playwright comes from the project the script runs in. This package adds no dependency.
-// See skills/work/tools/drive-ui.md. A project's verify skill can copy this file or call it.
+// See skills/work/tools/drive-ui.md. scripts/verify-app.mjs starts the app, logs in, and records with this file.
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
@@ -54,7 +57,7 @@ export function validatePlan(plan) {
     const hold = step.hold ?? DEFAULT_HOLD
     if (!Number.isFinite(hold) || hold < 0) throw new PlanError(`${where}: "hold" must be zero or more milliseconds.`)
     const lines = Array.isArray(step.caption) ? given.map((line) => line.trim()) : subtitleLines(step.caption)
-    return { caption: lines.join(' '), lines, expect: step.expect?.trim() ?? '', action: step.action, target, value: step.value ?? '', hold }
+    return { caption: lines.join(' '), lines, expect: step.expect?.trim() ?? '', action: step.action, target, value: step.value ?? '', hold, dry: step.dry !== false }
   })
   return { url: plan.url ?? '', viewport: { width: viewport.width, height: viewport.height }, out: plan.out, steps }
 }
@@ -164,23 +167,68 @@ function showBanner([id, text, width]) {
 
 async function runStep(page, plan, step) {
   if (step.action === 'goto') await page.goto(step.target ? new URL(step.target, plan.url || undefined).href : plan.url, { waitUntil: 'load' })
-  if (step.action === 'click') await page.click(step.target)
-  if (step.action === 'fill') await page.fill(step.target, step.value)
-  if (step.action === 'press') await (step.target ? page.press(step.target, step.value) : page.keyboard.press(step.value))
+  // The first match is used, so a selector that fits several elements acts on the one a reader meets first.
+  if (step.action === 'click') await page.locator(step.target).first().click()
+  if (step.action === 'fill') await page.locator(step.target).first().fill(step.value)
+  if (step.action === 'press') await (step.target ? page.locator(step.target).first().press(step.value) : page.keyboard.press(step.value))
   if (step.action === 'wait') await (step.target ? page.waitForSelector(step.target, { state: 'visible' }) : page.waitForTimeout(0))
 }
 
 // A caption is written before anyone has seen the view. This holds the step to a text the view must show.
 async function shows(page, step) {
   if (!step.expect) return
-  await page.getByText(step.expect).first().waitFor({ state: 'visible', timeout: 15_000 }).catch(() => {
+  await page.getByText(step.expect).filter({ visible: true }).first().waitFor({ state: 'visible', timeout: 15_000 }).catch(() => {
     throw new Error('the view does not show "' + step.expect + '", so the caption would sit on the wrong view')
   })
 }
 
-export async function record(plan, playwright) {
+// A video can show names and addresses of test users, so it must never reach a commit.
+// Throws a PlanError when the folder sits in a git repository that does not ignore it.
+export function keepOutOfGit(out, root = process.cwd()) {
+  const evidence = path.join(root, '.agent-os', 'evidence')
+  if ((out === evidence || out.startsWith(evidence + path.sep)) && !fs.existsSync(path.join(evidence, '.gitignore'))) {
+    fs.mkdirSync(evidence, { recursive: true })
+    fs.writeFileSync(path.join(evidence, '.gitignore'), '*\n')
+  }
+  // The folder may not exist yet, and may sit in another checkout. Git is asked from the nearest folder that exists.
+  let near = out
+  while (!fs.existsSync(near) && path.dirname(near) !== near) near = path.dirname(near)
+  try {
+    execFileSync('git', ['-C', near, 'rev-parse', '--show-toplevel'], { stdio: 'ignore' })
+  } catch {
+    return
+  }
+  try {
+    execFileSync('git', ['-C', near, 'check-ignore', '-q', path.join(out, 'run.webm')], { stdio: 'ignore' })
+  } catch {
+    throw new PlanError(`"${out}" is in a git repository that does not ignore it, so the video could be committed. Use a folder under .agent-os/evidence/, which ignores itself.`)
+  }
+}
+
+// Runs in the page before its own scripts. Hides what the selector matches, such as a development server's badge.
+function hideMatches(selector) {
+  const hide = () => {
+    // This runs before the page has a root element. The rule is added when the page has been read.
+    if (!document.documentElement || document.getElementById('agent-os-hide')) return
+    const style = document.createElement('style')
+    style.id = 'agent-os-hide'
+    style.textContent = selector + ' { display: none !important }'
+    document.documentElement.appendChild(style)
+  }
+  document.addEventListener('DOMContentLoaded', hide)
+  hide()
+}
+
+// options.login({ page, context, plan }) logs in on the page of the run that is not recorded, and may return { caption } for the first view.
+// options.context is added to every browser context. options.hide is a selector the video never shows. options.root is the project folder.
+export async function record(plan, playwright, options = {}) {
   const out = path.resolve(plan.out)
+  keepOutOfGit(out, options.root)
   fs.mkdirSync(out, { recursive: true })
+  const failed = path.join(out, 'failed.png')
+  // What an earlier run left must not be taken for the result of this one.
+  for (const name of ['failed.png', 'run.webm', 'run.vtt']) fs.rmSync(path.join(out, name), { force: true })
+  const reason = (error) => error.message.split('\n')[0].replace(/\.+$/, '')
   const browser = await playwright.chromium.launch({ slowMo: SLOW_MO })
   const marks = []
   const settle = async (page) => {
@@ -190,38 +238,71 @@ export async function record(plan, playwright) {
   try {
     // The first load of a page is slow on a development server and shows nothing the viewer needs.
     // So the whole plan runs once with no recording. That also shows a wrong selector before any video exists.
-    const warm = await browser.newContext({ viewport: plan.viewport })
+    const warm = await browser.newContext({ viewport: plan.viewport, ...options.context })
     const first = await warm.newPage()
+    let opening = null
+    if (options.login) {
+      try {
+        opening = await options.login({ page: first, context: warm, plan })
+        await settle(first)
+      } catch (error) {
+        await first.screenshot({ path: failed }).catch(() => {})
+        throw new PlanError(`the login failed before the recording: ${reason(error)}. ${failed} shows the page.`)
+      }
+    }
+    // The view the login ends on is where the recording starts.
+    const home = options.login ? first.url() : ''
     for (const [index, step] of plan.steps.entries()) {
+      // A step marked "dry": false is left out here, since this run would carry its write out a first time.
+      if (!step.dry) continue
       try {
         await runStep(first, plan, step)
         await settle(first)
         await shows(first, step)
       } catch (error) {
-        throw new PlanError(`step ${index + 1} ("${step.caption}") failed before the recording: ${error.message.split('\n')[0]}`)
+        await first.screenshot({ path: failed }).catch(() => {})
+        throw new PlanError(`step ${index + 1} ("${step.caption}") failed before the recording: ${reason(error)}. ${failed} shows the page.`)
       }
     }
     // A session the plan built, such as a login, carries over into the recording.
     const session = await warm.storageState()
     await warm.close()
-    const context = await browser.newContext({ viewport: plan.viewport, storageState: session, recordVideo: { dir: out, size: plan.viewport } })
+    const context = await browser.newContext({ viewport: plan.viewport, ...options.context, storageState: session, recordVideo: { dir: out, size: plan.viewport } })
+    if (options.hide) await context.addInitScript(hideMatches, options.hide)
     // The video starts with the page, so cue times are measured from here.
     const page = await context.newPage()
     const origin = Date.now()
-    for (const step of plan.steps) {
-      await runStep(page, plan, step)
-      await settle(page)
-      await shows(page, step)
-      // A subtitle is drawn when the view has settled, so the text and the picture change together.
-      for (const [index, line] of step.lines.entries()) {
+    // A subtitle is drawn when the view has settled, so the text and the picture change together.
+    // It is taken away before the next step acts, so it never sits over the next view.
+    const say = async (lines, hold) => {
+      for (const [index, line] of lines.entries()) {
         const start = Date.now() - origin
         const shown = await page.evaluate(showBanner, [BANNER_ID, line, LINE_LENGTH]).catch(() => false)
-        await page.waitForTimeout(readingTime(line) + (index === step.lines.length - 1 ? step.hold : 0))
+        await page.waitForTimeout(readingTime(line) + (index === lines.length - 1 ? hold : 0))
         // The text track names only what the video shows.
         if (shown) marks.push({ caption: line, start, end: Date.now() - origin })
       }
-      // The subtitle is taken away before the next step acts, so it never sits over the next view.
       await page.evaluate(showBanner, [BANNER_ID, '', LINE_LENGTH]).catch(() => {})
+    }
+    let problem = null
+    let at = 0
+    try {
+      if (home) {
+        await page.goto(home)
+        await settle(page)
+        if (opening?.caption) await say(subtitleLines(opening.caption), DEFAULT_HOLD)
+      }
+      for (const [index, step] of plan.steps.entries()) {
+        at = index + 1
+        await runStep(page, plan, step)
+        await settle(page)
+        await shows(page, step)
+        await say(step.lines, step.hold)
+      }
+    } catch (error) {
+      // A step that only runs in the recording can still fail here. The video up to that point is kept.
+      problem = error
+      await page.screenshot({ path: failed }).catch(() => {})
     }
     const video = page.video()
     // The video file is complete only after the context closes.
@@ -231,6 +312,7 @@ export async function record(plan, playwright) {
     fs.rmSync(target, { force: true })
     fs.renameSync(recorded, target)
     fs.writeFileSync(path.join(out, 'run.vtt'), toVtt(cueTimes(marks)))
+    if (problem) throw new PlanError(`the recording stopped ${at ? `at step ${at}` : 'at the first view'}: ${reason(problem)}. The video up to that point is ${target}, and ${failed} shows the page.`)
     return { video: target, captions: path.join(out, 'run.vtt'), cues: marks.length }
   } finally {
     await browser.close()
