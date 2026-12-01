@@ -1,0 +1,13 @@
+{
+  "name": "agent-os-beta-local",
+  "owner": {
+    "name": "Lucas Skog"
+  },
+  "plugins": [
+    {
+      "name": "agent-os-beta",
+      "source": "./agent-os-beta",
+      "description": "Agent OS beta: one command picks a journey, runs its stages, and ends in evidence. Experimental, loaded from this checkout."
+    }
+  ]
+}
