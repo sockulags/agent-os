@@ -80,7 +80,7 @@ Open after these runs:
 | Tools from agent-os: `plan`, `shape`, `design-sketch`, `proportional-testing`, `check`, `plain-voice`, `record-lesson` | written |
 | Tools `formal-verification`, `maintain-formal-verification`, `language-rules`, `technical-writing`, `personal-mode` | written |
 | Codex support: `scripts/install-codex.mjs`, the same hook, `skills/work/agents/openai.yaml` | built. Three runs in Codex, the last one with no fault |
-| `.codex-plugin/plugin.json` for a Codex marketplace install | written |
+| `.codex-plugin/plugin.json` and `experimental/.agents/plugins/marketplace.json` for a Codex marketplace install | written. Installed once, and Codex lists the plugin as enabled. No run has gone through it |
 
 ## What the test runs showed
 
@@ -97,7 +97,7 @@ Still unproven or open:
 
 - Every playbook except `investigation` and `feature`, and every tool except the ones the state table marks built, has not run a task.
 - Codex sends no hook call for its plan tool, so the hook cannot require a task list there.
-- `.codex-plugin/plugin.json` is written for an install through a Codex marketplace. That path has not been tried. The tried path is `scripts/install-codex.mjs`.
+- `.codex-plugin/plugin.json` is written for an install through a Codex marketplace. `codex plugin marketplace add <checkout>\experimental` and `codex plugin add agent-os-beta@agent-os-beta-local` installed it for the whole account on 2026-12-01. Codex runs a copy, so the second command is run again after the beta changes. No run has gone through that install, and its hooks have not been trusted yet. The path that has carried runs is `scripts/install-codex.mjs`.
 - The Codex runs used `--dangerously-bypass-hook-trust` in a scratch repository. In a real project the user trusts the hooks in `/hooks`.
 - A file changed by a shell command before the run begins is noticed at the next shell call, not before it.
 

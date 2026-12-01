@@ -1,0 +1,20 @@
+{
+  "name": "agent-os-beta-local",
+  "interface": {
+    "displayName": "Agent OS beta (local)"
+  },
+  "plugins": [
+    {
+      "name": "agent-os-beta",
+      "source": {
+        "source": "local",
+        "path": "./agent-os-beta"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Engineering"
+    }
+  ]
+}
