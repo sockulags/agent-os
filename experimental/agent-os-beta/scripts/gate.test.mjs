@@ -8,7 +8,7 @@ import { test } from 'node:test'
 
 process.env.AGENT_OS_BETA_STATE = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-state-'))
 process.env.AGENT_OS_BETA_LOG = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gate-log-')), 'runs.jsonl')
-const { handle, parseCommand, editedPaths, scanTranscript, runsSinceReview } = await import('./gate.mjs')
+const { handle, parseCommand, editedPaths, scanTranscript, runsSinceReview, unreviewed } = await import('./gate.mjs')
 
 const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-cwd-'))
 const script = path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), 'gate.mjs')
@@ -297,6 +297,22 @@ test('a gate command the hook could not read is picked up from the file the scri
   assert.deepEqual(handle(codex), {})
   assert.equal(fs.existsSync(path.join(folder, '.agent-os', 'evidence', '.gate.json')), false)
   assert.equal(runJson(folder, 'pending').stage, 'feature')
+})
+
+test('the scan reads subagent files, takes the role from the brief, and sees a bare path after a move into the entry folder', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-sub-'))
+  const file = path.join(dir, 'main.jsonl')
+  const use = (name, input) => JSON.stringify({ message: { content: [{ type: 'tool_use', name, input }] } })
+  fs.writeFileSync(file, [use('Agent', { subagent_type: 'general-purpose', prompt: 'Read C:\\p\\skills\\work\\worker.md and C:\\p\\skills\\work\\workers\\reviewer.md before anything else.' }), use('Bash', { command: 'cd "C:/p/skills/work" && cat playbooks/evidence-and-pr.md' }), use('Bash', { command: 'cat docs/tools/other.md' })].join('\n'))
+  fs.mkdirSync(path.join(dir, 'main', 'subagents'), { recursive: true })
+  fs.writeFileSync(path.join(dir, 'main', 'subagents', 'agent-1.jsonl'), use('Read', { file_path: 'C:\\p\\skills\\work\\tools\\language-rules.md' }))
+  const seen = scanTranscript(file)
+  assert.deepEqual(seen.opened, ['playbooks/evidence-and-pr.md', 'tools/language-rules.md'])
+  assert.deepEqual(seen.subagents, [{ role: 'reviewer', model: 'default' }])
+  assert.equal(seen.scope, 'coordinator and subagents')
+  assert.equal(unreviewed(seen), false)
+  assert.equal(unreviewed({ scope: 'coordinator', subagents: [{ role: 'builder', model: 'opus' }] }), true)
+  assert.equal(unreviewed({ scope: 'unknown', subagents: [] }), false)
 })
 
 test('the transcript scan ignores what happened before the run started', () => {

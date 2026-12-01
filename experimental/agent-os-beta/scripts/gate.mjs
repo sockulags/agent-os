@@ -256,23 +256,36 @@ function takePending(session, state, cwd, input) {
 }
 
 // Reads from the session's transcript which of the package's files the run opened and which subagents it started.
+// A subagent's own tool calls sit in files beside the session's transcript, in Claude Code.
 export function scanTranscript(file, since) {
   const opened = new Set()
   const subagents = []
   if (!file || !fs.existsSync(file)) return { opened: [], subagents, scope: 'unknown' }
-  const pattern = /skills[\\/]+work[\\/]+((?:tools|playbooks|principles)[\\/]+[a-z-]+\.md)/g
-  for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
-    if (!line.includes('tool_use')) continue
-    const entry = readJson2(line)
-    if (!entry || (since && entry.timestamp && entry.timestamp < since)) continue
-    for (const part of Array.isArray(entry.message?.content) ? entry.message.content : []) {
-      if (part.type !== 'tool_use') continue
-      if (part.name === 'Agent' || part.name === 'Task') subagents.push({ role: part.input?.subagent_type ?? 'default', model: part.input?.model ?? 'default' })
-      const text = `${part.input?.file_path ?? ''} ${commandText(part.input)}`
-      for (const match of text.matchAll(pattern)) opened.add(match[1].replace(/[\\/]+/g, '/'))
+  const full = /skills[\\/]+work[\\/]+((?:tools|playbooks|principles)[\\/]+[a-z-]+\.md)/g
+  const bare = /(?:^|[\s"'`(])((?:tools|playbooks|principles)\/[a-z-]+\.md)/g
+  const folder = path.join(path.dirname(file), path.basename(file, '.jsonl'), 'subagents')
+  const sides = fs.existsSync(folder) ? fs.readdirSync(folder).filter((name) => name.endsWith('.jsonl')).map((name) => path.join(folder, name)) : []
+  for (const source of [file, ...sides]) {
+    for (const line of fs.readFileSync(source, 'utf8').split('\n')) {
+      if (!line.includes('tool_use')) continue
+      const entry = readJson2(line)
+      if (!entry || (since && entry.timestamp && entry.timestamp < since)) continue
+      for (const part of Array.isArray(entry.message?.content) ? entry.message.content : []) {
+        if (part.type !== 'tool_use') continue
+        if (part.name === 'Agent' || part.name === 'Task') {
+          // The brief names the role's file. The host's own agent type is the fallback.
+          const role = String(part.input?.prompt ?? '').match(/workers[\\/]+(reader|builder|verifier|reviewer|judge)\.md/)?.[1] ?? part.input?.subagent_type ?? 'default'
+          subagents.push({ role, model: part.input?.model ?? 'default' })
+          continue
+        }
+        const text = `${part.input?.file_path ?? ''} ${commandText(part.input)}`
+        for (const match of text.matchAll(full)) opened.add(match[1].replace(/[\\/]+/g, '/'))
+        // A shell line that moved into the entry's folder names the file with no folder in front.
+        if (/skills[\\/]+work/.test(text)) for (const match of text.matchAll(bare)) opened.add(match[1])
+      }
     }
   }
-  return { opened: [...opened].sort(), subagents, scope: 'coordinator' }
+  return { opened: [...opened].sort(), subagents, scope: sides.length ? 'coordinator and subagents' : 'coordinator' }
 }
 function readJson2(text) {
   try {
@@ -281,6 +294,9 @@ function readJson2(text) {
     return null
   }
 }
+
+// A run that changed code needs a reviewer that did not write it. A host with no readable transcript is not judged.
+export const unreviewed = (seen) => seen.scope !== 'unknown' && !seen.subagents.some((agent) => agent.role === 'reviewer')
 
 const logLines = () => (fs.existsSync(logFile()) ? fs.readFileSync(logFile(), 'utf8').split('\n').filter(Boolean).map(readJson2).filter(Boolean) : [])
 // The number of runs that ended since the package was last reviewed.
@@ -294,7 +310,8 @@ function finish(session, state, cwd, input) {
   const file = runFile(cwd, state.run)
   const run = readJson(file)
   if (!run) return
-  const seen = scanTranscript(input.transcript_path, run.startedAt)
+  // The playbook is read before the stage begins, so the scan starts where the session opened the run.
+  const seen = scanTranscript(input.transcript_path, state.openedAt)
   const closed = { ...run, ...seen, open: false, endedAt: new Date().toISOString() }
   writeJson(file, closed)
   const line = { kind: 'run', id: `${path.basename(mainTop(cwd))}/${run.id}`, project: path.basename(mainTop(cwd)), journey: run.journey, stages: run.stages, opened: seen.opened, subagents: seen.subagents, scope: seen.scope, stopRefusals: run.stopRefusals ?? 0, lessons: seen.opened.includes('tools/record-lesson.md') ? 1 : 0, endedAt: closed.endedAt }
@@ -391,6 +408,8 @@ function handleStop(input, state, cwd) {
     if (written < (state.lastEditAt ?? 1)) missing = `This run delivers several units and its run log is older than its last change. Write the unit, its branch, its check result, and the next step in ${EVIDENCE}/${state.run}/run-log.md. When the last unit is in, run: node "${script}" last-unit.`
   } else if (!reportIsCurrent(state, cwd)) {
     missing = `This run changed files and has no evidence report built from the code as it is now. ${HOW_TO_REPORT}`
+  } else if (unreviewed(scanTranscript(input.transcript_path, state.openedAt))) {
+    missing = 'This run changed files and no reviewer subagent was started. Start one whose brief opens with worker.md and workers/reviewer.md, per tools/check.md. Act on what it finds, then rebuild the report.'
   }
   if (!missing) {
     if (run && !(UNIT_STAGES.has(run.stage) && !run.lastUnit)) finish(session, state, cwd, input)

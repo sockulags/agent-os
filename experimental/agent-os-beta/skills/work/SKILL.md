@@ -24,7 +24,9 @@ This file's folder is the base directory the host printed when it loaded this sk
 
 ## From stage to stage
 
+- Begin every stage, also one that changes no file. The run's line in the log lists only the stages that were begun.
 - A stage ends with what its playbook's `Hands over` line names. Say in the reply what was handed over.
+- A run that changed code needs a reviewer subagent before it ends. The hook refuses the stop when none was started.
 - The run ends at the stage where the check from your first four lines passes. Going past that stage needs the user's yes.
 - When the check has not passed and the playbook hands over to a next stage, open it with the begin command, without `--run`. Copy its steps into the task list and go on. Do not ask.
 - When a stage shows that the goal belongs to another journey, finish the stage and say so in one line. Begin the other journey only when the goal needs it.

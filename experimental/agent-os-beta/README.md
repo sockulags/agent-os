@@ -1,8 +1,24 @@
 # Agent OS beta
 
-An experiment in a different way of working. You type one command and a goal. The command picks a playbook, the playbook runs the tools its steps name, and the run ends in evidence you can judge without reading code.
+An experiment in a different way of working. You type one command and a goal. The command picks a journey and the stage your goal starts at. Each stage is a playbook that runs the tools its steps name, and the run ends in evidence you can judge without reading code.
+
+The package was rebuilt around journeys on 2026-12-01. `rebuild-plan.md` is the plan, `proposal-journeys.md` holds the decisions, and `fix-list.md` holds the faults from the first real run. The state table and the test runs below describe the package before the rebuild, except where a line says otherwise.
 
 This folder is not part of the published package. `npm` ships `cli/`, `plugins/`, and `policy.md` only, and the repository validator checks the two plugins under `plugins/`. Files here follow `skills/work/writing-contract.md`, not `.agents/skills/writing-skills/SKILL.md`.
+
+## What the first run after the rebuild showed
+
+One headless run in Claude Code on 2026-12-01, against a scratch repository with one small script. The goal needed two stages: a question about the code, then a new flag.
+
+- The reply opened with the goal, the smallest change, the check, and the journey `something-new`.
+- The run copied the seven steps of `feature` into the task list, began the stage, and handed the code to a builder whose brief opened with `worker.md` and `workers/builder.md`.
+- The builder opened `tools/language-rules.md`, `tools/proportional-testing.md`, and `tools/failing-test-first.md`. Those three triggers stand in the builder's file, and all three were followed.
+- The hook refused one stop that had no report. The run then built the report, and one line went to the log.
+- The run did not begin the `investigation` stage. It answered the question and began at `feature`, so the log lists one stage. The entry now says to begin every stage.
+- The run started no reviewer and opened neither `tools/deslop.md` nor `tools/no-comments.md`, although a trigger asks for all three before the report. The hook now refuses the stop of a run that changed files and started no reviewer. The two tools are still held by text only.
+- The log line missed the files the builder opened and the playbook that was read before the stage began. Both are fixed: the scan reads the subagent files beside the transcript and starts where the session opened the run.
+
+Not run after the rebuild: Codex, the ten commands, a resume in a new session, `deliver-units`, and `scripts/record-video.mjs`, which has never driven a browser.
 
 ## State
 
@@ -20,7 +36,7 @@ This folder is not part of the published package. `npm` ships `cli/`, `plugins/`
 | `scripts/evidence-report.mjs` | built. Ran on this package and on eForms |
 | Tools `how`, `why`, `create-verify-skill` | built |
 | 23 more tools from pstack and cursor-team-kit | written |
-| Tools from agent-os: `plan`, `shape`, `design-sketch`, `proportional-testing`, `quality-ratchet`, `check`, `plain-voice`, `record-lesson` | written |
+| Tools from agent-os: `plan`, `shape`, `design-sketch`, `proportional-testing`, `check`, `plain-voice`, `record-lesson` | written |
 | Tools `formal-verification`, `maintain-formal-verification`, `language-rules`, `technical-writing`, `personal-mode` | written |
 | Codex support: `scripts/install-codex.mjs`, the same hook, `skills/work/agents/openai.yaml` | built. Three runs in Codex, the last one with no fault |
 | `.codex-plugin/plugin.json` for a Codex marketplace install | written |
@@ -49,10 +65,13 @@ Still unproven or open:
 `hooks/hooks.json` registers one script for three events. It acts only in a session where the user started a run with the beta's command.
 
 - A prompt that starts with the command opens a run.
-- Until `gate.mjs begin --playbook <name> --baseline <path | none:<reason>>` has run, every edit outside `.agent-os/evidence/` is refused. In Claude Code the begin command is refused once when the task list is empty.
-- A run that changed files cannot end without a report built from the code as it is. After two refusals it ends with a message to the user.
-- A change is an edit tool call or a difference in the git working tree since the run opened. That covers a file changed by a shell command.
-- Plans under `intents/`, the policy files `CLAUDE.md` and `AGENTS.md`, and files outside the project need a begun run and no report.
+- Until `gate.mjs begin --journey <name> --stage <playbook> --run <short-name>` has run, every edit outside `.agent-os/evidence/` is refused. In Claude Code the command is refused until a task list call was seen. The same command opens each later stage.
+- The run's state is `.agent-os/evidence/<run>/run.json` in the main checkout. A new session sees the open runs and joins one with `gate.mjs resume --run <short-name>`.
+- A baseline is asked for at the stages `bug-fix`, `perf-issue`, `hillclimb`, `refactoring`, and `visual-parity` only.
+- A run that changed files cannot end a turn without a report built from the code as it is. While `deliver-units` has units left, it needs a current run log in place of the report. After two refusals the turn ends with a message to the user.
+- A change is an edit tool call or a difference in the git working tree of any worktree of the repository since the run opened.
+- Plans under `intents/`, the policy files `CLAUDE.md` and `AGENTS.md`, and files outside the repository need a begun run and no report.
+- When a run ends, one line goes to `~/.agent-os/runs.jsonl`: the journey, the stages, the package files the run opened, and each subagent's role and model. A run that opens after five such lines is told that a review is due. `gate.mjs review` starts the count again.
 
 ## Try it in Claude Code
 

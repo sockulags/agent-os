@@ -18,4 +18,4 @@ From cursor-team-kit 1.2.0, https://github.com/cursor/plugins/tree/main/cursor-t
 From agent-os 0.19.1, this repository:
 
 - the playbook `initiative`, from capture-intent, plan-work, and shape-work
-- the tools `plan`, `shape`, `design-sketch`, `proportional-testing`, `quality-ratchet`, `check`, `plain-voice`, and `record-lesson`
+- the tools `plan`, `shape`, `design-sketch`, `proportional-testing`, `check`, `plain-voice`, and `record-lesson`
