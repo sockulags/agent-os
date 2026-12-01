@@ -1,16 +1,18 @@
 #!/usr/bin/env node
-// Hook for the beta. It holds a run to the steps that test runs skipped.
+// Hook for the beta. It holds a run to the steps that test runs skipped, and it records what a run did.
 //
-// UserPromptSubmit: a prompt that starts with the beta's command opens a run for the session.
-// PreToolUse:       an edit is refused until the run has begun. The run begins when the agent runs
-//                   `node <plugin>/scripts/gate.mjs begin --playbook <name> --baseline <path | none:<reason>>`.
-//                   The hook sees that command and records it, so the script needs no session id.
-//                   The begin command is refused once when no task list call was seen.
-// Stop:             a run that changed files may not end without a current evidence report.
-//                   After two refusals it may end, with a message to the user.
+// UserPromptSubmit: a prompt that starts with the beta's command opens a run for the session. The reply
+//                   context lists the runs that are still open in the project and says when a review is due.
+// PreToolUse:       an edit is refused until the run has begun. A run begins, and each later stage opens, with
+//                   `node <plugin>/scripts/gate.mjs begin --journey <name> --stage <playbook> --run <short-name>`.
+//                   The begin command is refused until a task list call was seen.
+// Stop:             a run that changed files may not end a turn without a current evidence report. While
+//                   `deliver-units` still has units left, the run log must be current instead.
+//                   After two refusals the turn may end, with a message to the user.
 //
-// A change is seen two ways: an edit tool call, and a difference in the git working tree since the
-// run opened. The second catches a file changed by a shell command.
+// The run's state is `.agent-os/evidence/<run>/run.json` in the main worktree, so a new session can resume it.
+// A change is an edit tool call, or a difference in the git working tree of any worktree of the repository.
+// When a run ends, one line goes to `~/.agent-os/runs.jsonl`.
 // Claude Code and Codex both call this script and both read the same replies. A Codex payload carries turn_id.
 //
 // A session with no open run is never touched.
@@ -24,29 +26,56 @@ import { check } from './evidence-report.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const playbooks = path.join(root, 'skills', 'work', 'playbooks')
+const script = path.join(root, 'scripts', 'gate.mjs')
 const COMMAND = /^[/$](agent-os-beta:)?work\b/
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'apply_patch'])
 const SHELL_TOOLS = new Set(['Bash', 'PowerShell', 'shell', 'exec_command', 'local_shell'])
-const TASK_TOOLS = new Set(['TaskCreate', 'TaskUpdate', 'TodoWrite', 'update_plan'])
+const isTaskTool = (name) => /^(TaskCreate|TaskUpdate|TodoWrite)$/.test(name ?? '') || /update_plan$/.test(name ?? '')
 const STOP_BLOCK_LIMIT = 2
+const REVIEW_AFTER = 5
 const EVIDENCE = '.agent-os/evidence'
 // Files that need a begun run and no evidence report: plans, and the policy files a lesson is recorded in.
 const PLAN_PATHS = ['intents', 'CLAUDE.md', 'AGENTS.md']
 
-const stateDir = () => process.env.AGENT_OS_BETA_STATE ?? path.join(os.tmpdir(), 'agent-os-beta')
-const stateFile = (session) => path.join(stateDir(), `${String(session).replace(/[^\w-]/g, '_')}.json`)
-const readState = (session) => (fs.existsSync(stateFile(session)) ? JSON.parse(fs.readFileSync(stateFile(session), 'utf8')) : null)
-function writeState(session, state) {
-  fs.mkdirSync(stateDir(), { recursive: true })
-  fs.writeFileSync(stateFile(session), JSON.stringify(state))
+export const JOURNEYS = {
+  'it-is-slow': ['runtime-forensics', 'trace-forensics', 'perf-issue', 'hillclimb'],
+  'it-is-broken': ['runtime-forensics', 'trace-forensics', 'bug-fix'],
+  'something-new': ['investigation', 'prototype', 'feature'],
+  'the-work-is-large': ['initiative', 'multi-unit-plan', 'deliver-units'],
+  'cleaner-code': ['refactoring', 'visual-parity'],
+  'the-work-is-interrupted': ['pause-safely', 'session-pickup'],
+  'the-beta-changes': ['authoring-a-skill', 'eval'],
 }
+// These wrap any journey.
+const WAYS_TO_RUN = ['autonomous-run', 'figure-it-out']
+// A stage where the state before the change is the proof.
+const BASELINE_STAGES = new Set(['bug-fix', 'perf-issue', 'hillclimb', 'refactoring', 'visual-parity'])
+// A stage that delivers several units. The report is asked for after the last one.
+const UNIT_STAGES = new Set(['deliver-units'])
+
+const stateDir = () => process.env.AGENT_OS_BETA_STATE ?? path.join(os.tmpdir(), 'agent-os-beta')
+const logFile = () => process.env.AGENT_OS_BETA_LOG ?? path.join(os.homedir(), '.agent-os', 'runs.jsonl')
+const stateFile = (session) => path.join(stateDir(), `${String(session).replace(/[^\w-]/g, '_')}.json`)
+const readJson = (file) => {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'))
+  } catch {
+    return null
+  }
+}
+const readState = (session) => readJson(stateFile(session))
+function writeJson(file, value) {
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, JSON.stringify(value, null, 1))
+}
+const writeState = (session, state) => writeJson(stateFile(session), state)
 
 const allow = () => ({})
-const deny = (reason) => ({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } })
+const deny = (reason) => ({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `[agent-os-beta] ${reason}` } })
 
-const HOW_TO_BEGIN = `Read the playbook file, then run: node "${path.join(root, 'scripts', 'gate.mjs')}" begin --playbook <name> --baseline <path under ${EVIDENCE} | none:<reason>>`
+const HOW_TO_BEGIN = `Read the playbook file for the stage, then run: node "${script}" begin --journey <name> --stage <playbook> --run <short-name>. Add --baseline <path under ${EVIDENCE}> for a stage that needs one.`
 const TASK_LIST_FIRST =
-  '[agent-os-beta] The playbook steps are not in the task list yet. Copy them into the task list tool, with the playbook path as the first item, then run the begin command again. If there is no task list tool, run the begin command again and say so in the reply.'
+  'The playbook steps are not in the task list yet. Copy them into the task list tool, with the playbook path as the first item, then run the command again. If the host has no task list tool, add --no-task-list "<why>" to the command and say so in the reply.'
 
 function commandText(input) {
   const command = input?.command ?? input?.cmd
@@ -64,33 +93,23 @@ export function editedPaths(input) {
   return [...new Set(paths)]
 }
 
-// Reads `--playbook x --baseline y` from a begin command. Returns null for any other command.
-export function parseBegin(command) {
-  if (!/gate\.mjs["']?\s+begin\b/.test(command)) return null
-  const playbook = command.match(/--playbook[= ]+["']?([a-z][a-z-]*)["']?/)?.[1] ?? null
-  const baseline = command.match(/--baseline[= ]+(?:"([^"]+)"|'([^']+)'|(\S+))/)
-  return { playbook, baseline: baseline ? (baseline[1] ?? baseline[2] ?? baseline[3]) : null }
+const flag = (command, name) => {
+  const match = command.match(new RegExp(`--${name}(?:[= ]+(?:"([^"]*)"|'([^']*)'|([^\\s-]\\S*)))?`))
+  if (!match) return null
+  return match[1] ?? match[2] ?? match[3] ?? true
 }
 
-export function checkBegin(begin, cwd) {
-  if (!begin.playbook) return 'begin needs --playbook <name>.'
-  if (begin.playbook !== 'none' && !fs.existsSync(path.join(playbooks, `${begin.playbook}.md`))) {
-    return `playbook "${begin.playbook}" has no file. Use a playbook from playbooks/README.md, or --playbook none when none fits.`
+// Reads a gate command from a shell line. Returns null for any other command.
+export function parseCommand(command) {
+  const found = command.match(/gate\.mjs["']?\s+(begin|resume|end|last-unit)(?![\w-])/)
+  if (!found) return null
+  const verb = found[1]
+  const text = command.slice(found.index + found[0].length)
+  const pick = (name) => {
+    const value = flag(text, name)
+    return typeof value === 'string' ? value : null
   }
-  if (!begin.baseline) return 'begin needs --baseline <path | none:<reason>>.'
-  if (begin.baseline.startsWith('none:')) return begin.baseline.length > 'none:'.length + 2 ? null : 'give the reason after none:, such as none:the behavior is new.'
-  const target = path.resolve(cwd, begin.baseline)
-  if (!fs.existsSync(target)) return `baseline "${begin.baseline}" does not exist. Capture it first.`
-  const empty = fs.statSync(target).isDirectory() ? fs.readdirSync(target).length === 0 : fs.statSync(target).size === 0
-  return empty ? `baseline "${begin.baseline}" is empty. Capture it first.` : null
-}
-
-const relative = (file, cwd) => path.relative(cwd, path.resolve(cwd, file ?? '')).split(path.sep).join('/')
-const insideEvidence = (file, cwd) => relative(file, cwd).startsWith(`${EVIDENCE}/`)
-// A file outside the project, such as the user's personal-mode file, is not the project's code.
-function insidePlans(file, cwd) {
-  const target = relative(file, cwd)
-  return target.startsWith('../') || path.isAbsolute(target) || PLAN_PATHS.some((name) => target === name || target.startsWith(`${name}/`))
+  return { verb, journey: pick('journey'), stage: pick('stage'), run: pick('run'), baseline: pick('baseline'), noTaskList: pick('no-task-list') }
 }
 
 function git(cwd, args) {
@@ -101,41 +120,195 @@ function git(cwd, args) {
   }
 }
 
-// One hash for the commit and the working tree, with evidence and plans left out. null outside a git repository.
+const slash = (file) => file.split(path.sep).join('/')
+// Every worktree of the repository, the main one first. Outside a repository, the folder itself.
+export function worktrees(cwd) {
+  const list = (git(cwd, ['worktree', 'list', '--porcelain']) ?? '').split('\n').filter((line) => line.startsWith('worktree ')).map((line) => path.resolve(line.slice('worktree '.length).trim()))
+  return list.length ? list : [path.resolve(cwd)]
+}
+const mainTop = (cwd) => worktrees(cwd)[0]
+const evidenceRoot = (cwd) => path.join(mainTop(cwd), ...EVIDENCE.split('/'))
+const runFile = (cwd, run) => path.join(evidenceRoot(cwd), run, 'run.json')
+
+// One hash for the commit and the working tree of one worktree, with evidence and plans left out. null outside a repository.
 export function treeStamp(cwd) {
   const top = git(cwd, ['rev-parse', '--show-toplevel'])?.trim()
   if (!top) return null
   const scope = ['--', ':(top)', ...[EVIDENCE, ...PLAN_PATHS].map((name) => `:(top,exclude)${name}`)]
-  const untracked = (git(cwd, ['ls-files', '--others', '--exclude-standard', '--full-name', ...scope]) ?? '').split('\n').filter(Boolean)
+  const status = (git(top, ['status', '--porcelain=v1', '-uall', '--no-renames', ...scope]) ?? '').split('\n').filter(Boolean)
   const hash = createHash('sha256')
-  hash.update(git(cwd, ['rev-parse', 'HEAD']) ?? 'no commit')
-  hash.update(git(cwd, ['diff', 'HEAD', ...scope]) ?? git(cwd, ['diff', ...scope]) ?? '')
-  for (const name of untracked) {
-    const stat = fs.statSync(path.join(top, name), { throwIfNoEntry: false })
-    hash.update(`${name}:${stat?.size ?? 0}:${stat?.mtimeMs ?? 0}`)
+  hash.update(git(top, ['rev-parse', 'HEAD']) ?? 'no commit')
+  for (const line of status) {
+    const stat = fs.statSync(path.join(top, line.slice(3).replace(/^"|"$/g, '')), { throwIfNoEntry: false })
+    hash.update(`${line}:${stat?.size ?? 0}:${stat?.mtimeMs ?? 0}`)
   }
   return hash.digest('hex').slice(0, 16)
 }
 
-// The begin command leaves this file when the hook could not read the command's text, such as a
-// path held in a shell variable. The hook picks it up at its next call.
-const pendingFile = (cwd) => path.join(git(cwd, ['rev-parse', '--show-toplevel'])?.trim() || cwd, ...EVIDENCE.split('/'), '.begin.json')
-
-function takePending(session, state, cwd) {
-  const file = pendingFile(cwd)
-  if (!fs.existsSync(file)) return state
-  let begin = null
-  try {
-    begin = JSON.parse(fs.readFileSync(file, 'utf8'))
-  } catch {}
-  fs.rmSync(file, { force: true })
-  if (state.phase !== 'open' || !begin || begin.at < state.openedAt || checkBegin(begin, cwd)) return state
-  const begun = { ...state, phase: 'begun', playbook: begin.playbook, baseline: begin.baseline }
-  writeState(session, begun)
-  return begun
+const stampAll = (cwd) => Object.fromEntries(worktrees(cwd).map((top) => [slash(top), treeStamp(top)]))
+// True when any worktree differs from what the run saw when it opened. A worktree made later counts when it is not clean or sits on a new commit.
+function treeChanged(state, cwd) {
+  const before = state.stamps ?? {}
+  const known = new Set(Object.values(before))
+  for (const [top, stamp] of Object.entries(stampAll(cwd))) {
+    if (stamp == null) continue
+    if (top in before ? before[top] !== stamp : !known.has(stamp)) return true
+  }
+  return false
 }
 
-const treeChanged = (state, cwd) => state.stamp != null && treeStamp(cwd) !== state.stamp
+// The path as the file system spells it, also for a file that does not exist yet. On Windows a temp path can come in its short form.
+function real(file) {
+  let existing = path.resolve(file)
+  const rest = []
+  while (!fs.existsSync(existing) && path.dirname(existing) !== existing) {
+    rest.unshift(path.basename(existing))
+    existing = path.dirname(existing)
+  }
+  try {
+    return path.join(fs.realpathSync.native(existing), ...rest)
+  } catch {
+    return path.resolve(file)
+  }
+}
+
+// Where a path sits: in the evidence folder, among the plans, or outside the repository.
+function place(file, cwd) {
+  const target = real(path.resolve(cwd, file ?? ''))
+  const top = worktrees(cwd).map(real).find((tree) => target === tree || target.startsWith(tree + path.sep))
+  if (!top) return 'outside'
+  const relative = slash(path.relative(top, target))
+  if (relative.startsWith(`${EVIDENCE}/`)) return 'evidence'
+  return PLAN_PATHS.some((name) => relative === name || relative.startsWith(`${name}/`)) ? 'plan' : 'code'
+}
+
+// The evidence folder ignores itself in git, so no commit carries a screenshot or a video.
+function ignoreEvidence(cwd) {
+  const file = path.join(evidenceRoot(cwd), '.gitignore')
+  if (fs.existsSync(file)) return
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, `*${os.EOL}`)
+}
+
+// Says what is wrong with a gate command, or null. `run` is the run the session is on, when it has one.
+export function judge(command, cwd, run = null) {
+  if (command.verb === 'resume') {
+    if (!command.run) return 'resume needs --run <short-name>.'
+    return readJson(runFile(cwd, command.run))?.open ? null : `run "${command.run}" is not open in this project.`
+  }
+  if (command.verb === 'last-unit') return run ? null : 'no run is open in this session.'
+  if (command.verb === 'end') {
+    if (!run) return 'no run is open in this session.'
+    return null
+  }
+  if (!command.journey) return `begin needs --journey <name>. The journeys are ${Object.keys(JOURNEYS).join(', ')}, and none when no journey fits.`
+  if (command.journey !== 'none' && !JOURNEYS[command.journey]) return `journey "${command.journey}" does not exist. The journeys are ${Object.keys(JOURNEYS).join(', ')}, and none when no journey fits.`
+  if (!command.stage) return 'begin needs --stage <playbook>.'
+  if (command.stage !== 'none' && !fs.existsSync(path.join(playbooks, `${command.stage}.md`))) return `stage "${command.stage}" has no playbook file. Use a playbook from playbooks/README.md, or --stage none when none fits.`
+  const fits = command.journey === 'none' || command.stage === 'none' || WAYS_TO_RUN.includes(command.stage) || JOURNEYS[command.journey].includes(command.stage)
+  if (!fits) return `stage "${command.stage}" is not part of the journey "${command.journey}". Its stages are ${JOURNEYS[command.journey].join(', ')}.`
+  const name = command.run ?? run
+  if (!name) return 'begin needs --run <short-name> the first time. It names the evidence folder.'
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) return `run name "${name}" must be lower case letters, digits, and hyphens.`
+  if (!BASELINE_STAGES.has(command.stage)) return null
+  if (!command.baseline) return `the stage "${command.stage}" needs --baseline <path>. Save the state before the change first: the failing reproduction, the first measurement, the pin, or the captures.`
+  const target = path.resolve(cwd, command.baseline)
+  if (!fs.existsSync(target)) return `baseline "${command.baseline}" does not exist. Capture it first.`
+  const empty = fs.statSync(target).isDirectory() ? fs.readdirSync(target).length === 0 : fs.statSync(target).size === 0
+  return empty ? `baseline "${command.baseline}" is empty. Capture it first.` : null
+}
+
+// Carries a gate command out on the session's state and the run's file.
+function apply(session, state, command, cwd) {
+  const now = new Date().toISOString()
+  if (command.verb === 'end') return save(session, { ...state, ending: true })
+  if (command.verb === 'last-unit') {
+    writeJson(runFile(cwd, state.run), { ...readJson(runFile(cwd, state.run)), lastUnit: true })
+    return state
+  }
+  const name = command.run ?? state.run
+  const file = runFile(cwd, name)
+  ignoreEvidence(cwd)
+  const old = readJson(file) ?? { id: name, startedAt: now, stages: [], opened: [], subagents: [], stopRefusals: 0 }
+  const run = command.verb === 'resume' ? old : { ...old, journey: command.journey, stage: command.stage, stages: old.stages.at(-1) === command.stage ? old.stages : [...old.stages, command.stage], baseline: command.baseline ?? old.baseline ?? null }
+  writeJson(file, { ...run, open: true, worktrees: worktrees(cwd).map(slash) })
+  return save(session, { ...state, phase: 'begun', run: name, ending: false })
+}
+function save(session, state) {
+  writeState(session, state)
+  return state
+}
+
+// The gate command leaves this file when the hook could not read the command's text, such as a
+// path held in a shell variable. The hook picks it up at its next call.
+const pendingFile = (cwd) => path.join(evidenceRoot(cwd), '.gate.json')
+function takePending(session, state, cwd, input) {
+  const file = pendingFile(cwd)
+  if (!fs.existsSync(file)) return state
+  const command = readJson(file)
+  fs.rmSync(file, { force: true })
+  if (!command || command.at < state.openedAt || judge(command, cwd, state.run)) return state
+  // The hook already carried this command out when it could read the shell line.
+  if (state.applied && parseCommand(state.applied)?.verb === command.verb && state.appliedAt > Date.parse(command.at) - 60000) return state
+  const needsTasks = command.verb === 'begin' || command.verb === 'resume'
+  if (needsTasks && !input.turn_id && !state.tasks && !command.noTaskList) return state
+  return apply(session, state, command, cwd)
+}
+
+// Reads from the session's transcript which of the package's files the run opened and which subagents it started.
+export function scanTranscript(file, since) {
+  const opened = new Set()
+  const subagents = []
+  if (!file || !fs.existsSync(file)) return { opened: [], subagents, scope: 'unknown' }
+  const pattern = /skills[\\/]+work[\\/]+((?:tools|playbooks|principles)[\\/]+[a-z-]+\.md)/g
+  for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+    if (!line.includes('tool_use')) continue
+    const entry = readJson2(line)
+    if (!entry || (since && entry.timestamp && entry.timestamp < since)) continue
+    for (const part of Array.isArray(entry.message?.content) ? entry.message.content : []) {
+      if (part.type !== 'tool_use') continue
+      if (part.name === 'Agent' || part.name === 'Task') subagents.push({ role: part.input?.subagent_type ?? 'default', model: part.input?.model ?? 'default' })
+      const text = `${part.input?.file_path ?? ''} ${commandText(part.input)}`
+      for (const match of text.matchAll(pattern)) opened.add(match[1].replace(/[\\/]+/g, '/'))
+    }
+  }
+  return { opened: [...opened].sort(), subagents, scope: 'coordinator' }
+}
+function readJson2(text) {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return null
+  }
+}
+
+const logLines = () => (fs.existsSync(logFile()) ? fs.readFileSync(logFile(), 'utf8').split('\n').filter(Boolean).map(readJson2).filter(Boolean) : [])
+// The number of runs that ended since the package was last reviewed.
+export function runsSinceReview() {
+  const lines = logLines()
+  return lines.length - 1 - lines.findLastIndex((line) => line.kind === 'review')
+}
+
+// Writes the run's one line in the log. A run that ends twice replaces its line.
+function finish(session, state, cwd, input) {
+  const file = runFile(cwd, state.run)
+  const run = readJson(file)
+  if (!run) return
+  const seen = scanTranscript(input.transcript_path, run.startedAt)
+  const closed = { ...run, ...seen, open: false, endedAt: new Date().toISOString() }
+  writeJson(file, closed)
+  const line = { kind: 'run', id: `${path.basename(mainTop(cwd))}/${run.id}`, project: path.basename(mainTop(cwd)), journey: run.journey, stages: run.stages, opened: seen.opened, subagents: seen.subagents, scope: seen.scope, stopRefusals: run.stopRefusals ?? 0, lessons: seen.opened.includes('tools/record-lesson.md') ? 1 : 0, endedAt: closed.endedAt }
+  const lines = logLines().filter((old) => old.id !== line.id)
+  fs.mkdirSync(path.dirname(logFile()), { recursive: true })
+  fs.writeFileSync(logFile(), [...lines, line].map((item) => JSON.stringify(item)).join('\n') + '\n')
+  writeState(session, { ...state, ending: false, ended: true })
+}
+
+function openRuns(cwd) {
+  const folder = evidenceRoot(cwd)
+  if (!fs.existsSync(folder)) return []
+  return fs.readdirSync(folder).map((name) => readJson(path.join(folder, name, 'run.json'))).filter((run) => run?.open)
+}
 
 export function handle(input) {
   const session = input.session_id
@@ -143,92 +316,120 @@ export function handle(input) {
   const cwd = input.cwd ?? process.cwd()
   if (input.hook_event_name === 'UserPromptSubmit') {
     if (!COMMAND.test(String(input.prompt ?? '').trim())) return allow()
-    writeState(session, { phase: 'open', openedAt: new Date().toISOString(), stamp: treeStamp(cwd) })
-    return { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: `[agent-os-beta] A run is open. Edits are refused until it has begun. ${HOW_TO_BEGIN}` } }
+    writeState(session, { phase: 'open', openedAt: new Date().toISOString(), stamps: stampAll(cwd) })
+    const open = openRuns(cwd).map((run) => `${run.id} (${run.journey}, stage ${run.stage})`)
+    const resume = open.length ? ` Runs still open in this project: ${open.join(', ')}. To go on with one, run: node "${script}" resume --run <short-name>.` : ''
+    const review = runsSinceReview() >= REVIEW_AFTER ? ` ${runsSinceReview()} runs have ended since the package was last reviewed. End your reply with one line that says a review is due. Start nothing for it yourself.` : ''
+    return { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: `[agent-os-beta] A run is open. Edits are refused until it has begun. ${HOW_TO_BEGIN}${resume}${review}` } }
   }
   const stored = readState(session)
   if (!stored) return allow()
-  const state = takePending(session, stored, cwd)
+  const state = takePending(session, stored, cwd, input)
   if (input.hook_event_name === 'Stop') return handleStop(input, state, cwd)
   if (input.hook_event_name !== 'PreToolUse') return allow()
-  if (TASK_TOOLS.has(input.tool_name)) {
+  if (isTaskTool(input.tool_name)) {
     if (!state.tasks) writeState(session, { ...state, tasks: true })
     return allow()
   }
   if (SHELL_TOOLS.has(input.tool_name)) {
-    const begin = parseBegin(commandText(input.tool_input))
-    if (begin) {
-      const problem = checkBegin(begin, cwd)
-      if (problem) return deny(`[agent-os-beta] ${problem}`)
-      // The agent that begins the run owns the task list. A subagent that edits does not.
-      // Codex sends no hook call for its plan tool, so the hook cannot see a task list there.
-      if (!input.turn_id && !state.tasks && !state.taskNudged) {
-        writeState(session, { ...state, taskNudged: true })
-        return deny(TASK_LIST_FIRST)
-      }
-      writeState(session, { ...state, phase: 'begun', playbook: begin.playbook, baseline: begin.baseline })
+    const text = commandText(input.tool_input)
+    const command = parseCommand(text)
+    if (command) {
+      const problem = judge(command, cwd, state.run)
+      if (problem) return deny(problem)
+      // The agent that begins the run owns the task list. Codex sends no hook call for its plan tool.
+      const needsTasks = command.verb === 'begin' || command.verb === 'resume'
+      if (needsTasks && !input.turn_id && !state.tasks && !command.noTaskList) return deny(TASK_LIST_FIRST)
+      if (command.verb === 'end' && changed(state, cwd) && !reportIsCurrent(state, cwd)) return deny(`This run changed files and has no current evidence report. ${HOW_TO_REPORT}`)
+      apply(session, { ...state, applied: text, appliedAt: Date.now() }, command, cwd)
       return allow()
     }
     // A shell command cannot be judged before it runs. The next call sees what the last one changed.
-    if (state.phase === 'open' && !state.early && treeChanged(state, cwd)) {
+    const here = slash(path.resolve(git(cwd, ['rev-parse', '--show-toplevel'])?.trim() ?? cwd))
+    if (state.phase === 'open' && !state.early && state.stamps?.[here] != null && treeStamp(cwd) !== state.stamps[here]) {
       writeState(session, { ...state, early: true })
-      return deny(`[agent-os-beta] A file changed before this run began. Undo that change, capture the baseline, and begin the run. Then make the change again. ${HOW_TO_BEGIN}`)
+      return deny(`A file changed before this run began. Undo that change, begin the run, then make the change again. ${HOW_TO_BEGIN}`)
     }
     return allow()
   }
   if (!EDIT_TOOLS.has(input.tool_name)) return allow()
-  const files = editedPaths(input.tool_input)
-  if (files.length && files.every((file) => insideEvidence(file, cwd))) return allow()
-  if (state.phase !== 'begun') return deny(`[agent-os-beta] This run has not begun, so no file may change yet. ${HOW_TO_BEGIN}`)
-  if (files.length && files.every((file) => insidePlans(file, cwd) || insideEvidence(file, cwd))) return allow()
-  if (!state.edited) writeState(session, { ...state, edited: true })
+  const places = editedPaths(input.tool_input).map((file) => place(file, cwd))
+  if (places.length && places.every((where) => where === 'evidence')) return allow()
+  if (state.phase !== 'begun') return deny(`This run has not begun, so no file may change yet. ${HOW_TO_BEGIN}`)
+  if (places.length && places.every((where) => where !== 'code')) return allow()
+  writeState(session, { ...state, edited: true, lastEditAt: Date.now() })
   return allow()
 }
 
-// A run that changed files may not end without a report built from the code as it is now.
-function handleStop(input, state, cwd) {
-  const session = input.session_id
-  if (!state.edited && !treeChanged(state, cwd)) return allow()
-  const evidence = path.join(cwd, ...EVIDENCE.split('/'))
-  const folders = fs.existsSync(evidence) ? fs.readdirSync(evidence).map((name) => path.join(evidence, name)) : []
-  const current = folders.some((folder) => {
+const HOW_TO_REPORT = `Follow playbooks/evidence-and-pr.md, then run: node "${path.join(root, 'scripts', 'evidence-report.mjs')}" ${EVIDENCE}/<run>. Give a claim the verdict INCONCLUSIVE when no check could run.`
+const changed = (state, cwd) => Boolean(state.edited) || treeChanged(state, cwd)
+function reportIsCurrent(state, cwd) {
+  const folder = evidenceRoot(cwd)
+  const names = state.run ? [state.run] : fs.existsSync(folder) ? fs.readdirSync(folder) : []
+  return names.some((name) => {
     try {
-      check(folder)
+      check(path.join(folder, name))
       return true
     } catch {
       return false
     }
   })
-  if (current) return allow()
+}
+
+// A run that changed files may not end a turn without a report built from the code as it is now.
+function handleStop(input, state, cwd) {
+  const session = input.session_id
+  const run = state.run ? readJson(runFile(cwd, state.run)) : null
+  if (!changed(state, cwd)) {
+    if (state.ending && run) finish(session, state, cwd, input)
+    return allow()
+  }
+  let missing = null
+  if (run && UNIT_STAGES.has(run.stage) && !run.lastUnit) {
+    const log = path.join(evidenceRoot(cwd), state.run, 'run-log.md')
+    const written = fs.statSync(log, { throwIfNoEntry: false })?.mtimeMs ?? 0
+    if (written < (state.lastEditAt ?? 1)) missing = `This run delivers several units and its run log is older than its last change. Write the unit, its branch, its check result, and the next step in ${EVIDENCE}/${state.run}/run-log.md. When the last unit is in, run: node "${script}" last-unit.`
+  } else if (!reportIsCurrent(state, cwd)) {
+    missing = `This run changed files and has no evidence report built from the code as it is now. ${HOW_TO_REPORT}`
+  }
+  if (!missing) {
+    if (run && !(UNIT_STAGES.has(run.stage) && !run.lastUnit)) finish(session, state, cwd, input)
+    return allow()
+  }
   const blocks = (state.stopBlocks ?? 0) + 1
   writeState(session, { ...state, stopBlocks: blocks })
+  if (run) writeJson(runFile(cwd, state.run), { ...run, stopRefusals: (run.stopRefusals ?? 0) + 1 })
   // After two refusals the turn may end, so a report that cannot be built never loops the session.
   if (blocks > STOP_BLOCK_LIMIT) {
-    const early = state.early ? ' A file also changed before the run began, so the baseline may be wrong.' : ''
-    return { systemMessage: `[agent-os-beta] This run changed files and has no current evidence report. It ended without one.${early}` }
+    const early = state.early ? ' A file also changed before the run began.' : ''
+    return { systemMessage: `[agent-os-beta] This run changed files and the turn ended without what the stop rule asks for.${early}` }
   }
-  return {
-    decision: 'block',
-    reason: `[agent-os-beta] This run changed files and has no evidence report built from the code as it is now. Follow playbooks/evidence-and-pr.md, then run: node "${path.join(root, 'scripts', 'evidence-report.mjs')}" ${EVIDENCE}/<short-name>. Give a claim the verdict INCONCLUSIVE when no check could run.`,
-  }
+  return { decision: 'block', reason: `[agent-os-beta] ${missing}` }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [mode] = process.argv.slice(2)
-  if (mode === 'begin') {
-    const args = process.argv.slice(3)
-    const value = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : args.find((arg) => arg.startsWith(`${name}=`))?.slice(name.length + 1)) ?? null
-    const begin = { playbook: value('--playbook'), baseline: value('--baseline'), at: new Date().toISOString() }
-    const problem = checkBegin(begin, process.cwd())
+  const [mode, ...args] = process.argv.slice(2)
+  const cwd = process.cwd()
+  if (['begin', 'resume', 'end', 'last-unit'].includes(mode)) {
+    const text = `gate.mjs ${mode} ${args.map((arg) => (/\s/.test(arg) ? `"${arg}"` : arg)).join(' ')}`
+    const command = parseCommand(text)
+    // The session's own run is not known here. The hook judges that part.
+    const problem = mode === 'begin' || mode === 'resume' ? judge(command, cwd, command.run ?? 'unknown') : null
     if (problem) {
       console.error(`[agent-os-beta] ${problem}`)
       process.exitCode = 1
     } else {
-      const file = pendingFile(process.cwd())
-      fs.mkdirSync(path.dirname(file), { recursive: true })
-      fs.writeFileSync(file, JSON.stringify(begin))
-      console.log('run begun. Copy the playbook steps into the task list and continue.')
+      writeJson(pendingFile(cwd), { ...command, text, at: new Date().toISOString() })
+      console.log(mode === 'begin' ? 'stage begun. Keep the task list current and continue.' : `${mode} noted.`)
     }
+  } else if (mode === 'review') {
+    fs.mkdirSync(path.dirname(logFile()), { recursive: true })
+    fs.appendFileSync(logFile(), `${JSON.stringify({ kind: 'review', at: new Date().toISOString() })}\n`)
+    console.log('review noted.')
+  } else if (mode === 'status') {
+    const open = openRuns(cwd)
+    console.log(open.length ? open.map((run) => `${run.id}: ${run.journey}, stage ${run.stage}`).join('\n') : 'no open run in this project.')
+    console.log(`${runsSinceReview()} runs since the last review.`)
   } else if (mode === 'hook') {
     let raw = ''
     for await (const chunk of process.stdin) raw += chunk
@@ -243,7 +444,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     }
     process.stdout.write(JSON.stringify(output))
   } else {
-    console.error('usage: gate.mjs hook | begin --playbook <name> --baseline <path | none:<reason>>')
+    console.error('usage: gate.mjs hook | begin --journey <name> --stage <playbook> --run <short-name> [--baseline <path>] | resume --run <short-name> | last-unit | end | review | status')
     process.exitCode = 2
   }
 }

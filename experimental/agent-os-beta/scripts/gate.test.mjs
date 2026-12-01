@@ -7,18 +7,22 @@ import path from 'node:path'
 import { test } from 'node:test'
 
 process.env.AGENT_OS_BETA_STATE = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-state-'))
-const { handle, parseBegin, editedPaths } = await import('./gate.mjs')
+process.env.AGENT_OS_BETA_LOG = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gate-log-')), 'runs.jsonl')
+const { handle, parseCommand, editedPaths, scanTranscript, runsSinceReview } = await import('./gate.mjs')
 
 const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-cwd-'))
+const script = path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), 'gate.mjs')
 const denied = (output) => output.hookSpecificOutput?.permissionDecision === 'deny'
 const reason = (output) => output.hookSpecificOutput?.permissionDecisionReason ?? ''
 const prompt = (session, text, at = cwd) => handle({ hook_event_name: 'UserPromptSubmit', session_id: session, prompt: text, cwd: at })
 const tool = (session, name, input, at = cwd) => handle({ hook_event_name: 'PreToolUse', session_id: session, tool_name: name, tool_input: input, cwd: at })
-const tasks = (session) => tool(session, "TaskCreate", { subject: "playbooks/feature.md" })
-const rawBegin = (session, rest, at = cwd) => tool(session, 'Bash', { command: `node "C:/x/scripts/gate.mjs" begin ${rest}` }, at)
-const begin = (session, rest, at = cwd) => (tasks(session), rawBegin(session, rest, at))
-const stop = (session, at = cwd) => handle({ hook_event_name: 'Stop', session_id: session, cwd: at })
-const NEW = '--playbook feature --baseline "none:the behavior is new"'
+const tasks = (session, name = 'TaskCreate') => tool(session, name, { subject: 'playbooks/feature.md' })
+const gate = (session, rest, at = cwd) => tool(session, 'Bash', { command: `node "C:/x/scripts/gate.mjs" ${rest}` }, at)
+const begin = (session, rest, at = cwd) => (tasks(session), gate(session, `begin ${rest}`, at))
+const stop = (session, at = cwd, more = {}) => handle({ hook_event_name: 'Stop', session_id: session, cwd: at, ...more })
+const FEATURE = (run) => `--journey something-new --stage feature --run ${run}`
+const runJson = (at, run) => JSON.parse(fs.readFileSync(path.join(at, '.agent-os', 'evidence', run, 'run.json'), 'utf8'))
+const logLines = () => (fs.existsSync(process.env.AGENT_OS_BETA_LOG) ? fs.readFileSync(process.env.AGENT_OS_BETA_LOG, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [])
 
 function repository() {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-repo-'))
@@ -27,7 +31,7 @@ function repository() {
   run('init', '-q')
   run('add', '-A')
   run('commit', '-q', '-m', 'first')
-  return folder
+  return { folder, run }
 }
 
 test('a session that never used the command is never touched', () => {
@@ -37,80 +41,99 @@ test('a session that never used the command is never touched', () => {
 
 test('an open run refuses edits and says how to begin', () => {
   const opened = prompt('s1', '/agent-os-beta:work add a flag')
-  assert.match(opened.hookSpecificOutput.additionalContext, /begin --playbook/)
+  assert.match(opened.hookSpecificOutput.additionalContext, /begin --journey/)
   const output = tool('s1', 'Edit', { file_path: 'src/a.ts' })
   assert.ok(denied(output))
   assert.match(reason(output), /has not begun/)
 })
 
-test('an open run still lets the agent save the baseline', () => {
+test('an open run still lets the agent save evidence', () => {
   prompt('s2', '/agent-os-beta:work add a flag')
   assert.deepEqual(tool('s2', 'Write', { file_path: '.agent-os/evidence/flag/baseline/help.txt' }), {})
   assert.ok(denied(tool('s2', 'Write', { file_path: '.agent-os/evidence-not/x.txt' })))
 })
 
-test('begin with a missing playbook or baseline is refused', () => {
+test('begin needs a journey, a stage that fits it, and a run name', () => {
   prompt('s3', '/agent-os-beta:work add a flag')
-  assert.ok(denied(begin('s3', '--baseline none:new behavior')))
-  assert.ok(denied(begin('s3', '--playbook no-such-playbook --baseline none:new behavior')))
-  assert.ok(denied(begin('s3', '--playbook feature')))
-  assert.ok(denied(begin('s3', '--playbook feature --baseline none:')))
-  assert.ok(denied(begin('s3', '--playbook feature --baseline .agent-os/evidence/flag/baseline')))
+  assert.match(reason(begin('s3', '--stage feature --run flag')), /needs --journey/)
+  assert.match(reason(begin('s3', '--journey no-such --stage feature --run flag')), /does not exist/)
+  assert.match(reason(begin('s3', '--journey something-new --stage no-such --run flag')), /no playbook file/)
+  assert.match(reason(begin('s3', '--journey something-new --stage bug-fix --run flag')), /not part of the journey/)
+  assert.match(reason(begin('s3', '--journey something-new --stage feature')), /needs --run/)
   assert.ok(denied(tool('s3', 'Edit', { file_path: 'src/a.ts' })))
 })
 
-test('begin with a playbook and a baseline opens edits', () => {
+test('begin opens edits and writes the run file', () => {
   prompt('s4', '/work add a flag')
-  const folder = path.join(cwd, '.agent-os', 'evidence', 'flag', 'baseline')
-  fs.mkdirSync(folder, { recursive: true })
-  fs.writeFileSync(path.join(folder, 'help.txt'), 'usage\n')
-  assert.deepEqual(begin('s4', '--playbook feature --baseline .agent-os/evidence/flag/baseline'), {})
-  tasks('s4')
+  assert.deepEqual(begin('s4', FEATURE('flag')), {})
   assert.deepEqual(tool('s4', 'Edit', { file_path: 'src/a.ts' }), {})
+  const run = runJson(cwd, 'flag')
+  assert.equal(run.journey, 'something-new')
+  assert.deepEqual(run.stages, ['feature'])
+  assert.equal(run.open, true)
 })
 
-test('begin accepts a stated reason for no baseline, and none when no playbook fits', () => {
-  prompt('s5', '/agent-os-beta:work add a flag')
-  assert.deepEqual(begin('s5', '--playbook none --baseline "none:the behavior is new"'), {})
-  tasks('s5')
-  assert.deepEqual(tool('s5', 'Write', { file_path: 'src/a.ts' }), {})
+test('a stage where the state before is the proof needs a baseline, and feature needs none', () => {
+  prompt('s5', '/agent-os-beta:work fix the crash')
+  assert.match(reason(begin('s5', '--journey it-is-broken --stage bug-fix --run crash')), /needs --baseline/)
+  assert.match(reason(begin('s5', '--journey it-is-broken --stage bug-fix --run crash --baseline .agent-os/evidence/crash/baseline')), /does not exist/)
+  const folder = path.join(cwd, '.agent-os', 'evidence', 'crash', 'baseline')
+  fs.mkdirSync(folder, { recursive: true })
+  fs.writeFileSync(path.join(folder, 'repro.txt'), 'fails\n')
+  assert.deepEqual(begin('s5', '--journey it-is-broken --stage bug-fix --run crash --baseline .agent-os/evidence/crash/baseline'), {})
+  assert.equal(runJson(cwd, 'crash').baseline, '.agent-os/evidence/crash/baseline')
 })
 
-test('begin is refused once when the task list is unused', () => {
+test('begin is refused every time until a task list call is seen', () => {
   prompt('t1', '/agent-os-beta:work add a flag')
-  const first = rawBegin('t1', NEW)
-  assert.ok(denied(first))
-  assert.match(reason(first), /task list/)
-  assert.ok(denied(tool('t1', 'Edit', { file_path: 'src/a.ts' })))
-  assert.deepEqual(rawBegin('t1', NEW), {})
-  assert.deepEqual(tool('t1', 'Edit', { file_path: 'src/a.ts' }), {})
+  for (const attempt of [1, 2, 3]) {
+    const output = gate('t1', `begin ${FEATURE('tasks')}`)
+    assert.ok(denied(output), `attempt ${attempt}`)
+    assert.match(reason(output), /task list/)
+  }
+  tasks('t1', 'mcp__ccd_turn__update_plan')
+  assert.deepEqual(gate('t1', `begin ${FEATURE('tasks')}`), {})
+})
+
+test('a host with no task list tool says so in the command', () => {
+  prompt('t2', '/agent-os-beta:work add a flag')
+  assert.deepEqual(gate('t2', `begin ${FEATURE('no-tasks')} --no-task-list "the host has none"`), {})
+})
+
+test('the next stage opens with the same command and keeps the run', () => {
+  prompt('n1', '/agent-os-beta:work how does the list work, then add a filter')
+  begin('n1', '--journey something-new --stage investigation --run filter')
+  assert.deepEqual(gate('n1', 'begin --journey something-new --stage feature'), {})
+  const run = runJson(cwd, 'filter')
+  assert.deepEqual(run.stages, ['investigation', 'feature'])
+  assert.equal(run.stage, 'feature')
 })
 
 test('a run that changed files cannot stop without a report, and is released after two refusals', () => {
   prompt('s7', '/agent-os-beta:work add a flag')
   assert.deepEqual(stop('s7'), {})
-  begin('s7', NEW)
-  tasks('s7')
+  begin('s7', FEATURE('stop'))
   assert.deepEqual(stop('s7'), {})
   tool('s7', 'Edit', { file_path: 'src/a.ts' })
   assert.equal(stop('s7').decision, 'block')
   assert.equal(stop('s7').decision, 'block')
   const released = stop('s7')
   assert.equal(released.decision, undefined)
-  assert.match(released.systemMessage, /ended without one/)
+  assert.match(released.systemMessage, /ended without/)
+  assert.equal(runJson(cwd, 'stop').stopRefusals, 3)
 })
 
 test('an edit inside the evidence folder does not count as a change', () => {
   prompt('s8', '/agent-os-beta:work add a flag')
-  begin('s8', NEW)
-  tool('s8', 'Write', { file_path: '.agent-os/evidence/flag/evidence.json' })
+  begin('s8', FEATURE('evidence-only'))
+  tool('s8', 'Write', { file_path: '.agent-os/evidence/evidence-only/evidence.json' })
   assert.deepEqual(stop('s8'), {})
 })
 
-test('plans, policy files and files outside the project need a begun run and no report', () => {
+test('plans, policy files and files outside the repository need a begun run and no report', () => {
   prompt('s9', '/agent-os-beta:work plan the initiative')
   assert.ok(denied(tool('s9', 'Write', { file_path: 'intents/2026-11-x/intent.md' })))
-  begin('s9', '--playbook initiative --baseline "none:planning files only"')
+  begin('s9', '--journey the-work-is-large --stage initiative --run plan')
   assert.deepEqual(tool('s9', 'Write', { file_path: 'intents/2026-11-x/intent.md' }), {})
   assert.deepEqual(tool('s9', 'Edit', { file_path: 'AGENTS.md' }), {})
   assert.deepEqual(tool('s9', 'Write', { file_path: path.join(os.tmpdir(), 'elsewhere', 'personal-mode.md') }), {})
@@ -118,63 +141,168 @@ test('plans, policy files and files outside the project need a begun run and no 
 })
 
 test('a file changed by a shell command counts as a change at the stop', () => {
-  const repo = repository()
-  prompt('g1', '/agent-os-beta:work change a', repo)
-  begin('g1', NEW, repo)
-  assert.deepEqual(stop('g1', repo), {})
-  fs.writeFileSync(path.join(repo, 'a.txt'), 'two\n')
-  assert.equal(stop('g1', repo).decision, 'block')
+  const { folder } = repository()
+  prompt('g1', '/agent-os-beta:work change a', folder)
+  begin('g1', FEATURE('shell'), folder)
+  assert.deepEqual(stop('g1', folder), {})
+  fs.writeFileSync(path.join(folder, 'a.txt'), 'two\n')
+  assert.equal(stop('g1', folder).decision, 'block')
 })
 
 test('files under the evidence folder and intents do not count as a change in the tree', () => {
-  const repo = repository()
-  prompt('g2', '/agent-os-beta:work plan', repo)
-  begin('g2', NEW, repo)
-  fs.mkdirSync(path.join(repo, '.agent-os', 'evidence', 'x'), { recursive: true })
-  fs.writeFileSync(path.join(repo, '.agent-os', 'evidence', 'x', 'out.txt'), 'out\n')
-  fs.mkdirSync(path.join(repo, 'intents', 'y'), { recursive: true })
-  fs.writeFileSync(path.join(repo, 'intents', 'y', 'intent.md'), '# y\n')
-  assert.deepEqual(stop('g2', repo), {})
+  const { folder } = repository()
+  prompt('g2', '/agent-os-beta:work plan', folder)
+  begin('g2', FEATURE('plans'), folder)
+  fs.mkdirSync(path.join(folder, '.agent-os', 'evidence', 'x'), { recursive: true })
+  fs.writeFileSync(path.join(folder, '.agent-os', 'evidence', 'x', 'out.txt'), 'out\n')
+  fs.mkdirSync(path.join(folder, 'intents', 'y'), { recursive: true })
+  fs.writeFileSync(path.join(folder, 'intents', 'y', 'intent.md'), '# y\n')
+  assert.deepEqual(stop('g2', folder), {})
 })
 
 test('a file changed by a shell command before begin is refused once at the next shell call', () => {
-  const repo = repository()
-  prompt('g3', '/agent-os-beta:work change a', repo)
-  assert.deepEqual(tool('g3', 'Bash', { command: 'git status' }, repo), {})
-  fs.writeFileSync(path.join(repo, 'new.txt'), 'new\n')
-  const next = tool('g3', 'Bash', { command: 'git status' }, repo)
+  const { folder } = repository()
+  prompt('g3', '/agent-os-beta:work change a', folder)
+  assert.deepEqual(tool('g3', 'Bash', { command: 'git status' }, folder), {})
+  fs.writeFileSync(path.join(folder, 'new.txt'), 'new\n')
+  const next = tool('g3', 'Bash', { command: 'git status' }, folder)
   assert.ok(denied(next))
   assert.match(reason(next), /before this run began/)
-  assert.deepEqual(tool('g3', 'Bash', { command: 'git status' }, repo), {})
-  assert.equal(stop('g3', repo).decision, 'block')
+  assert.deepEqual(tool('g3', 'Bash', { command: 'git status' }, folder), {})
+  assert.equal(stop('g3', folder).decision, 'block')
 })
 
-test('a Codex prompt and a Codex patch are read like the Claude ones', () => {
+test('begin makes the evidence folder ignore itself in git', () => {
+  const { folder } = repository()
+  prompt('g4', '/agent-os-beta:work change a', folder)
+  assert.deepEqual(begin('g4', FEATURE('ignored'), folder), {})
+  fs.writeFileSync(path.join(folder, '.agent-os', 'evidence', 'ignored', 'shot.png'), 'x')
+  assert.equal(execFileSync('git', ['-C', folder, 'status', '--porcelain'], { encoding: 'utf8' }), '')
+})
+
+test('a change in another worktree of the repository counts, by edit and by shell', () => {
+  const { folder, run } = repository()
+  const other = `${folder}-unit`
+  run('worktree', 'add', '-q', '-b', 'unit', other)
+  prompt('w1', '/agent-os-beta:work change a', folder)
+  begin('w1', FEATURE('worktree'), folder)
+  assert.deepEqual(stop('w1', folder), {})
+  fs.writeFileSync(path.join(other, 'a.txt'), 'two\n')
+  assert.equal(stop('w1', folder).decision, 'block')
+  prompt('w2', '/agent-os-beta:work change a', folder)
+  begin('w2', FEATURE('worktree-edit'), folder)
+  tool('w2', 'Edit', { file_path: path.join(other, 'b.txt') }, folder)
+  assert.equal(stop('w2', folder).decision, 'block')
+})
+
+test('a run that delivers units needs a current run log, and the report only after the last unit', () => {
+  const { folder } = repository()
+  prompt('u1', '/agent-os-beta:work deliver the plan', folder)
+  begin('u1', '--journey the-work-is-large --stage deliver-units --run units', folder)
+  tool('u1', 'Edit', { file_path: 'a.txt' }, folder)
+  fs.writeFileSync(path.join(folder, 'a.txt'), 'two\n')
+  const first = stop('u1', folder)
+  assert.equal(first.decision, 'block')
+  assert.match(first.reason, /run log/)
+  fs.writeFileSync(path.join(folder, '.agent-os', 'evidence', 'units', 'run-log.md'), '| U1 | done |\n')
+  fs.utimesSync(path.join(folder, '.agent-os', 'evidence', 'units', 'run-log.md'), new Date(Date.now() + 5000), new Date(Date.now() + 5000))
+  assert.deepEqual(stop('u1', folder), {})
+  assert.equal(logLines().some((line) => line.id?.endsWith('/units')), false)
+  assert.deepEqual(gate('u1', 'last-unit', folder), {})
+  const last = stop('u1', folder)
+  assert.equal(last.decision, 'block')
+  assert.match(last.reason, /evidence report/)
+})
+
+test('a new session sees the open run and resumes it', () => {
+  const { folder } = repository()
+  prompt('r1', '/agent-os-beta:work add a filter', folder)
+  begin('r1', FEATURE('resume-me'), folder)
+  const opened = prompt('r2', '/agent-os-beta:work', folder)
+  assert.match(opened.hookSpecificOutput.additionalContext, /resume-me \(something-new, stage feature\)/)
+  assert.ok(denied(tool('r2', 'Edit', { file_path: 'a.txt' }, folder)))
+  assert.match(reason(gate('r2', 'resume --run no-such', folder)), /not open/)
+  tasks('r2')
+  assert.deepEqual(gate('r2', 'resume --run resume-me', folder), {})
+  assert.deepEqual(tool('r2', 'Edit', { file_path: 'a.txt' }, folder), {})
+})
+
+test('a run with no change ends with the end command and leaves exactly one line in the log', () => {
+  const { folder } = repository()
+  const transcript = path.join(folder, '..', `${path.basename(folder)}.jsonl`)
+  const use = (name, input) => JSON.stringify({ timestamp: new Date(Date.now() + 1000).toISOString(), message: { content: [{ type: 'tool_use', name, input }] } })
+  fs.writeFileSync(transcript, [use('Read', { file_path: 'C:\\p\\skills\\work\\tools\\how.md' }), use('Bash', { command: 'cat /p/skills/work/playbooks/investigation.md' }), use('Agent', { subagent_type: 'reader', model: 'haiku' }), use('Read', { file_path: 'C:\\p\\src\\a.ts' })].join('\n'))
+  prompt('e1', '/agent-os-beta:work how does a work', folder)
+  begin('e1', '--journey something-new --stage investigation --run answer', folder)
+  assert.deepEqual(stop('e1', folder, { transcript_path: transcript }), {})
+  assert.equal(logLines().filter((line) => line.id?.endsWith('/answer')).length, 0)
+  assert.deepEqual(gate('e1', 'end', folder), {})
+  stop('e1', folder, { transcript_path: transcript })
+  stop('e1', folder, { transcript_path: transcript })
+  const lines = logLines().filter((line) => line.id?.endsWith('/answer'))
+  assert.equal(lines.length, 1)
+  assert.deepEqual(lines[0].opened, ['playbooks/investigation.md', 'tools/how.md'])
+  assert.deepEqual(lines[0].subagents, [{ role: 'reader', model: 'haiku' }])
+  assert.equal(lines[0].journey, 'something-new')
+  assert.equal(runJson(folder, 'answer').open, false)
+})
+
+test('the end command is refused for a run that changed files and has no report', () => {
+  const { folder } = repository()
+  prompt('e2', '/agent-os-beta:work change a', folder)
+  begin('e2', FEATURE('no-report'), folder)
+  fs.writeFileSync(path.join(folder, 'a.txt'), 'two\n')
+  assert.match(reason(gate('e2', 'end', folder)), /no current evidence report/)
+})
+
+test('after five runs the next run is told that a review is due, and a review resets the count', () => {
+  const file = process.env.AGENT_OS_BETA_LOG
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, [1, 2, 3, 4, 5].map((n) => JSON.stringify({ kind: 'run', id: `p/${n}` })).join('\n') + '\n')
+  assert.equal(runsSinceReview(), 5)
+  assert.match(prompt('v1', '/agent-os-beta:work add a flag').hookSpecificOutput.additionalContext, /review is due/)
+  execFileSync(process.execPath, [script, 'review'], { stdio: 'pipe' })
+  assert.equal(runsSinceReview(), 0)
+  assert.doesNotMatch(prompt('v2', '/agent-os-beta:work add a flag').hookSpecificOutput.additionalContext, /review is due/)
+})
+
+test('a Codex prompt and a Codex patch are read like the Claude ones, with no task list rule', () => {
   const opened = prompt('c1', '$work add a flag')
-  assert.match(opened.hookSpecificOutput.additionalContext, /begin --playbook/)
+  assert.match(opened.hookSpecificOutput.additionalContext, /begin --journey/)
   const patch = '*** Begin Patch\n*** Update File: src/a.ts\n@@\n-a\n+b\n*** Add File: src/b.ts\n+c\n*** End Patch\n'
   assert.deepEqual(editedPaths({ command: ['apply_patch', patch] }), ['src/a.ts', 'src/b.ts'])
   assert.ok(denied(tool('c1', 'apply_patch', { input: patch })))
-  const codexBegin = { hook_event_name: 'PreToolUse', session_id: 'c1', turn_id: 't', tool_name: 'Bash', tool_input: { command: 'node C:/x/scripts/gate.mjs begin --playbook feature --baseline none:new-behavior' }, cwd }
+  const codexBegin = { hook_event_name: 'PreToolUse', session_id: 'c1', turn_id: 't', tool_name: 'Bash', tool_input: { command: 'node C:/x/scripts/gate.mjs begin --journey something-new --stage feature --run codex' }, cwd }
   assert.deepEqual(handle(codexBegin), {})
   assert.deepEqual(tool('c1', 'apply_patch', { input: patch }), {})
   assert.equal(stop('c1').decision, 'block')
 })
 
-test('other shell commands pass through', () => {
+test('other shell commands pass through, and a gate command is parsed', () => {
   prompt('s6', '/agent-os-beta:work add a flag')
   assert.deepEqual(tool('s6', 'Bash', { command: 'git status --short' }), {})
-  assert.equal(parseBegin('git status'), null)
-  assert.deepEqual(parseBegin(`node 'C:/p/gate.mjs' begin --playbook bug-fix --baseline 'a b/c.txt'`), { playbook: 'bug-fix', baseline: 'a b/c.txt' })
+  assert.equal(parseCommand('git status'), null)
+  assert.equal(parseCommand('node gate.mjs endless'), null)
+  const parsed = parseCommand(`node 'C:/p/gate.mjs' begin --journey it-is-broken --stage bug-fix --run crash --baseline 'a b/c.txt'`)
+  assert.deepEqual({ ...parsed }, { verb: 'begin', journey: 'it-is-broken', stage: 'bug-fix', run: 'crash', baseline: 'a b/c.txt', noTaskList: null })
 })
 
-test('a begin command the hook could not read is picked up from the file the script leaves', () => {
-  const repo = repository()
-  const script = path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), 'gate.mjs')
-  prompt('p1', '$work change a', repo)
-  assert.ok(denied(tool('p1', 'apply_patch', { input: '*** Begin Patch\n*** Update File: a.txt\n*** End Patch\n' }, repo)))
-  assert.throws(() => execFileSync(process.execPath, [script, 'begin', '--playbook', 'no-such'], { cwd: repo, stdio: 'pipe' }))
-  execFileSync(process.execPath, [script, 'begin', '--playbook', 'feature', '--baseline', 'none:the behavior is new'], { cwd: repo, stdio: 'pipe' })
-  assert.deepEqual(tool('p1', 'apply_patch', { input: '*** Begin Patch\n*** Update File: a.txt\n*** End Patch\n' }, repo), {})
-  assert.equal(fs.existsSync(path.join(repo, '.agent-os', 'evidence', '.begin.json')), false)
+test('a gate command the hook could not read is picked up from the file the script leaves', () => {
+  const { folder } = repository()
+  prompt('p1', '$work change a', folder)
+  assert.ok(denied(tool('p1', 'apply_patch', { input: '*** Begin Patch\n*** Update File: a.txt\n*** End Patch\n' }, folder)))
+  assert.throws(() => execFileSync(process.execPath, [script, 'begin', '--journey', 'no-such', '--stage', 'feature', '--run', 'x'], { cwd: folder, stdio: 'pipe' }))
+  execFileSync(process.execPath, [script, 'begin', '--journey', 'something-new', '--stage', 'feature', '--run', 'pending'], { cwd: folder, stdio: 'pipe' })
+  const codex = { hook_event_name: 'PreToolUse', session_id: 'p1', turn_id: 't', tool_name: 'apply_patch', tool_input: { input: '*** Begin Patch\n*** Update File: a.txt\n*** End Patch\n' }, cwd: folder }
+  assert.deepEqual(handle(codex), {})
+  assert.equal(fs.existsSync(path.join(folder, '.agent-os', 'evidence', '.gate.json')), false)
+  assert.equal(runJson(folder, 'pending').stage, 'feature')
+})
+
+test('the transcript scan ignores what happened before the run started', () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gate-scan-')), 't.jsonl')
+  const line = (at, input) => JSON.stringify({ timestamp: at, message: { content: [{ type: 'tool_use', name: 'Read', input }] } })
+  fs.writeFileSync(file, [line('2026-01-01T00:00:00.000Z', { file_path: '/p/skills/work/tools/why.md' }), line('2026-03-01T00:00:00.000Z', { file_path: '/p/skills/work/principles/prove-it-works.md' })].join('\n'))
+  assert.deepEqual(scanTranscript(file, '2026-02-01T00:00:00.000Z').opened, ['principles/prove-it-works.md'])
+  assert.equal(scanTranscript(path.join(os.tmpdir(), 'no-such.jsonl')).scope, 'unknown')
 })
