@@ -100,6 +100,19 @@ test('a host with no task list tool says so in the command', () => {
   assert.deepEqual(gate('t2', `begin ${FEATURE('no-tasks')} --no-task-list "the host has none"`), {})
 })
 
+test('a run that delivered units cannot leave that stage with no run log', () => {
+  prompt('q1', '/agent-os-beta:work deliver the plan')
+  begin('q1', '--journey the-work-is-large --stage deliver-units --run log-first')
+  assert.match(reason(gate('q1', 'begin --journey the-work-is-large --stage evidence-and-pr')), /no run log/)
+  fs.writeFileSync(path.join(cwd, '.agent-os', 'evidence', 'log-first', 'run-log.md'), '| U1 | done |\n')
+  assert.deepEqual(gate('q1', 'begin --journey the-work-is-large --stage evidence-and-pr'), {})
+})
+
+test('a run name ends at the shell mark that follows it', () => {
+  assert.equal(parseCommand('node gate.mjs begin --journey something-new --stage feature --run greet-flags; git status').run, 'greet-flags')
+  assert.equal(parseCommand('node gate.mjs begin --journey something-new --stage feature --run a-b && ls').run, 'a-b')
+})
+
 test('the shared exit fits any journey', () => {
   prompt('x1', '/agent-os-beta:work add a filter')
   begin('x1', FEATURE('exit'))
@@ -366,6 +379,12 @@ test('a turn may end while a subagent works in the background, and is held again
   fs.appendFileSync(transcript, `\n${JSON.stringify({ message: { content: '<task-notification> <tool-use-id>toolu_1</tool-use-id> <status>completed</status>' } })}`)
   assert.equal(scanTranscript(transcript).working, 0)
   assert.equal(stop('b1', folder, { transcript_path: transcript }).decision, 'block')
+})
+
+test('a transcript of another shape still yields the package files it names', () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gate-codex-')), 't.jsonl')
+  fs.writeFileSync(file, `${JSON.stringify({ type: 'item.completed', item: { type: 'command_execution', command: 'Get-Content .agents/skills/work/tools/restate.md, .agents\\\\skills\\\\work\\\\playbooks\\\\feature.md' } })}\n`)
+  assert.deepEqual(scanTranscript(file).opened, ['playbooks/feature.md', 'tools/restate.md'])
 })
 
 test('a run is told which of the two cleaning tools it never opened', () => {

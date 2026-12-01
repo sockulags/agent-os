@@ -38,7 +38,19 @@ Still open:
 
 - That a file was opened does not show that its steps were followed. The hook checks the first and cannot check the second.
 - The rules on the reviewer, the two cleaning tools, and the background subagent hold in Claude Code only. A Codex transcript names these things another way.
-- Not run: `deliver-units`, Codex after its two fixes, the nine other commands, and a video of a real app with a login.
+
+The last four things that had not run were run later the same day.
+
+- **Codex after its two fixes.** The run began `feature`, opened `evidence-and-pr` as a stage, built the report, and ended with one line in the log and no refused stop. Its line listed no opened files, since a Codex transcript has another shape. The scan now takes the paths from the raw lines of such a transcript.
+- **The nine other commands, in Claude Code.** `why`, `teach`, `check`, `recall`, `catch-up`, `sharpen`, `reframe`, `personal-mode`, and `create-verify-skill` each read their tool file by path. None called the host's skill tool, and the hook wrote nothing. `personal-mode` wrote no file, since nobody said yes.
+- **`deliver-units`, in Claude Code.** A plan with three units was delivered in three commits. Each unit had a builder on a cheaper model and a reviewer on `opus`, and the run ended with one report and no refused stop. Two faults showed and are fixed. The run wrote no run log, since every turn ended while a subagent worked and the stop rule never asked for it. A run that delivered units now cannot open another stage with no run log, and the playbook names the file. A run name followed by `;` on the same shell line was read with the mark in it.
+- **A video of a real app with a login.** In e-forms, a new `.agent-os/verify/app.mjs` starts the app, logs in as a test persona through agent-id, and records four views with captions. The report played it. The first recording held a login wait of 24 seconds and showed captions over pages that were still loading. The script now runs the whole plan once before it records, starts the recording already logged in, and draws a caption when the view has settled. That work is one commit on the branch `chore/verify-video` in the e-forms repository and is not part of this package.
+
+Open after these runs:
+
+- `scripts/record-video.mjs` in this package still records a login wait and draws a caption before a view has settled. The e-forms script has the better order, and the two are not yet the same.
+- The development server's own badge still shows in a corner of the e-forms video.
+- No persona in the local e-forms tenant is a superadmin, so a superadmin page cannot be recorded yet.
 
 ## State
 

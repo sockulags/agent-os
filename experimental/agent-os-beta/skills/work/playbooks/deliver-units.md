@@ -4,7 +4,7 @@
 
 Use this when the user said yes to a plan from `playbooks/initiative.md` or `playbooks/multi-unit-plan.md`.
 
-1. Record the base branch and open the run log, with one row per unit: unit, issue, branch, pull request, check result, next step. Keep the run log in the repository, not in the session's temp folder, so a new session can resume from it.
+1. Record the base branch and open the run log, with one row per unit: unit, issue, branch, pull request, check result, next step. The run log is `.agent-os/evidence/<run>/run-log.md` in the main checkout, so a new session can resume from it. Write a unit's row when the unit is done. The hook asks for the file before the run may leave this stage.
 2. For each unit in order, run `playbooks/feature.md` steps 1 to 6 in the unit's own worktree. Put the unit's target shape in the builder's brief.
 3. End each unit with its tests and a review by a subagent that did not write it. Write one line in the run log. Give no verdict and capture no images for the user.
 4. Give a unit that cannot be undone the full `playbooks/evidence-and-pr.md` before it merges. Push, open a pull request, and merge only on the user's word.

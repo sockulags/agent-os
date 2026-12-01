@@ -94,7 +94,8 @@ export function editedPaths(input) {
 }
 
 const flag = (command, name) => {
-  const match = command.match(new RegExp(`--${name}(?:[= ]+(?:"([^"]*)"|'([^']*)'|([^\\s-]\\S*)))?`))
+  // A bare value ends at a space or at the shell's own marks, so `--run name; next command` gives `name`.
+  const match = command.match(new RegExp(`--${name}(?:[= ]+(?:"([^"]*)"|'([^']*)'|([^\\s;&|-][^\\s;&|]*)))?`))
   if (!match) return null
   return match[1] ?? match[2] ?? match[3] ?? true
 }
@@ -209,6 +210,11 @@ export function judge(command, cwd, run = null) {
   if (!fits) return `stage "${command.stage}" is not part of the journey "${command.journey}". Its stages are ${JOURNEYS[command.journey].join(', ')}.`
   const name = command.run ?? run
   if (!name) return 'begin needs --run <short-name> the first time. It names the evidence folder.'
+  // A run that delivered units leaves that stage only with its run log written.
+  const standing = readJson(runFile(cwd, name))
+  if (standing && UNIT_STAGES.has(standing.stage) && command.stage !== standing.stage && !fs.existsSync(path.join(evidenceRoot(cwd), name, 'run-log.md'))) {
+    return `this run delivered units and has no run log. Write one row per unit in ${EVIDENCE}/${name}/run-log.md first: the unit, its branch or commit, its check result, and the reviewer's status.`
+  }
   if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) return `run name "${name}" must be lower case letters, digits, and hyphens.`
   if (!BASELINE_STAGES.has(command.stage)) return null
   if (!command.baseline) return `the stage "${command.stage}" needs --baseline <path>. Save the state before the change first: the failing reproduction, the first measurement, the pin, or the captures.`
@@ -304,6 +310,8 @@ export function scanTranscript(file, since) {
       }
     }
   }
+  // A Codex transcript has another shape. When nothing was read the Claude way, the paths are taken from the raw lines.
+  if (!opened.size && !calls.size) for (const match of fs.readFileSync(file, 'utf8').matchAll(full)) opened.add(match[1].replace(/[\\/]+/g, '/'))
   return { opened: [...opened].sort(), subagents, scope: sides.length ? 'coordinator and subagents' : 'coordinator', working: background.size }
 }
 function readJson2(text) {
