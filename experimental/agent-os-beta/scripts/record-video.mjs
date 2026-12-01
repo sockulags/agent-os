@@ -121,16 +121,35 @@ export async function record(plan, playwright) {
   fs.mkdirSync(out, { recursive: true })
   const browser = await playwright.chromium.launch({ slowMo: SLOW_MO })
   const marks = []
+  const settle = async (page) => {
+    await page.waitForLoadState('networkidle', { timeout: 60_000 }).catch(() => {})
+    await page.waitForTimeout(400)
+  }
   try {
-    const context = await browser.newContext({ viewport: plan.viewport, recordVideo: { dir: out, size: plan.viewport } })
+    // The first load of a page is slow on a development server and shows nothing the viewer needs.
+    // So the whole plan runs once with no recording. That also shows a wrong selector before any video exists.
+    const warm = await browser.newContext({ viewport: plan.viewport })
+    const first = await warm.newPage()
+    for (const [index, step] of plan.steps.entries()) {
+      try {
+        await runStep(first, plan, step)
+        await settle(first)
+      } catch (error) {
+        throw new PlanError(`step ${index + 1} ("${step.caption}") failed before the recording: ${error.message.split('\n')[0]}`)
+      }
+    }
+    // A session the plan built, such as a login, carries over into the recording.
+    const session = await warm.storageState()
+    await warm.close()
+    const context = await browser.newContext({ viewport: plan.viewport, storageState: session, recordVideo: { dir: out, size: plan.viewport } })
     // The video starts with the page, so cue times are measured from here.
     const page = await context.newPage()
     const origin = Date.now()
     for (const step of plan.steps) {
-      const start = Date.now() - origin
-      // The banner is drawn before the action and again after it, since a navigation clears the page.
-      await page.evaluate(showBanner, [BANNER_ID, step.caption]).catch(() => {})
       await runStep(page, plan, step)
+      await settle(page)
+      // The caption is drawn when the view has settled, so the text and the picture change together.
+      const start = Date.now() - origin
       await page.evaluate(showBanner, [BANNER_ID, step.caption])
       await page.waitForTimeout(step.hold)
       marks.push({ caption: step.caption, start, end: Date.now() - origin })
@@ -167,7 +186,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.error('record-video: Playwright is not installed in this project. Install it here with "npm install -D playwright" and run "npx playwright install chromium".')
     process.exit(1)
   }
-  const result = await record(plan, playwright)
-  console.log(`${result.cues} caption(s). Video: ${result.video}`)
-  console.log(`Captions: ${result.captions}`)
+  try {
+    const result = await record(plan, playwright)
+    console.log(`${result.cues} caption(s). Video: ${result.video}`)
+    console.log(`Captions: ${result.captions}`)
+  } catch (error) {
+    if (!(error instanceof PlanError)) throw error
+    console.error(`record-video: ${error.message}`)
+    process.exitCode = 1
+  }
 }

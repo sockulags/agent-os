@@ -48,7 +48,7 @@ The last four things that had not run were run later the same day.
 
 Open after these runs:
 
-- `scripts/record-video.mjs` in this package still records a login wait and draws a caption before a view has settled. The e-forms script has the better order, and the two are not yet the same.
+- `scripts/record-video.mjs` in this package now has the same order as the e-forms script: the plan runs once with no recording, and a caption is drawn when the view has settled. It was recorded again against the test page. It has no login step of its own.
 - The development server's own badge still shows in a corner of the e-forms video.
 - No persona in the local e-forms tenant is a superadmin, so a superadmin page cannot be recorded yet.
 
