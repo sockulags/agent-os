@@ -28,6 +28,7 @@ Each playbook has one of two states. `built` means the file exists and has run a
 | autonomous-run | way to run a journey | written | pstack |
 | pause-safely | the work is interrupted | written | pstack |
 | figure-it-out | way to run a journey | written | pstack |
+| guide | fits any journey | written | new |
 
 The seven journeys and their stages, in order:
 
@@ -39,4 +40,4 @@ The seven journeys and their stages, in order:
 6. The work is interrupted. `pause-safely`, then `session-pickup`.
 7. The beta changes. `authoring-a-skill`, then `eval` when the file changes one that already works.
 
-Every stage that changes code ends with `evidence-and-pr`. After the push it is followed by `tend-pipeline`, and on the user's word to merge by `land`. `autonomous-run` and `figure-it-out` are not journeys. Each one wraps a journey.
+Every stage that changes code ends with `evidence-and-pr`. After the push it is followed by `tend-pipeline`, and on the user's word to merge by `land`. `autonomous-run` and `figure-it-out` are not journeys. Each one wraps a journey. `guide` fits any journey: it runs when the user asks for a guide, when a change touches something a guide describes, and before the exit of `deliver-units`.

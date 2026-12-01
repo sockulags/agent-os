@@ -1,0 +1,20 @@
+# Guide
+
+**You own a guide that one reader can act on. Every guide for the same reader and of the same type has the same form, so the user checks the content and never the presentation.**
+
+Use this when the user asks for a guide, when a change touches something a guide already describes, or when a piece of large work ends. A guide is a Markdown file in the repository. Every other format is an export of that file.
+
+1. Name the reader and the type. One guide has one reader from the roles in `guides/formats.json` and one type: `how-to`, `explain`, `troubleshoot`, `connect`, or `reference`. Facts a reader looks up, such as a list of events or settings, go in a `reference` guide that the other guide links to. Two readers get two guides. `node <plugin>/scripts/check-guide.mjs --list` prints the pairs that have a form. For a pair with none, say so and ask before you add one.
+2. Read the project's own rules for guides. When the project has a pattern for this reader, follow that pattern and its checks, and leave out steps 5 and 7. The project's rules also say where a guide lives and which language it is in. With no rule on language, use the language of the guides the project already has.
+3. Find the guide that already covers the subject. Correct it in place. Write a new guide only when none covers it.
+4. Collect the content from its source: the code and the running system, what the user tells you, or a document that exists. Ask which one when the request does not say. Run every step yourself where you may, with the project's `.agent-os/verify/verify.md` for anything a user sees. A step that changes another system is not run without the user's word. Take it from a change that was carried out, and link that change. Keep a list as you go, with one line per step and per statement: run, with what it showed, or read, with the file and line. A step you only read is a conclusion and not a result. Say what the user must start or allow for it to be run.
+5. Print the empty form with `node <plugin>/scripts/check-guide.mjs --new <type> <role> <lang>` and fill it. Keep the comment lines out of the result.
+6. Keep only what the reader does or decides. Cut the background, the history, and every part the reader needs for neither. Leave out each statement with no source, and list them in the reply. An example is copied from the product as it is, or it was run. Write no example of your own that was not run. A fault belongs in a guide when it has been seen, or when the product answers it with a message of its own. Write per `tools/technical-writing.md` and `tools/plain-voice.md`, in the voice the form names for the reader.
+7. Run `node <plugin>/scripts/check-guide.mjs <file>` until the form holds. Never change `guides/formats.json` to make a guide pass.
+8. Start one reviewer subagent, per `tools/check.md`. Its brief names `worker.md` and `workers/reviewer.md` and gives it the guide, without your notes and without this conversation. It reads the guide as the reader and checks each step against the code or the running system. It changes nothing and runs nothing that writes. It reports each place where the reader has to guess and each step whose result it could not confirm. Fix those and run step 7 again.
+9. Open `tools/deslop.md` and `tools/no-comments.md` before the report, as every run that changed files does. They clean code. When the run changed only the guide, say so in the reply.
+10. Export only when the user asks for another format, such as a document in the organisation's style or a page with pictures. Build the export from the Markdown file with a skill the host has for that format. Never edit an export. Commit the Markdown file and not the export, unless the project says otherwise.
+
+Hands over: `playbooks/evidence-and-pr.md` when the guide is the whole change. Its claims are the steps that were run. Inside another journey, the guide goes into that journey's pull request.
+
+**Reply:** the path, the reader and the type, the list from step 4 with each step marked run or read, what was left out as unproven, what the reviewer found, and the result of the form check.

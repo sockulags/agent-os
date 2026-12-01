@@ -70,6 +70,7 @@ A trigger holds in every journey. When its situation arises, do what it requires
 | Anything a user sees | The project's `.agent-os/verify/verify.md`. With none, `tools/create-verify-skill.md`. When it no longer starts the app, `tools/maintain-verify-skill.md` |
 | A change the user calls risky, or a design someone contests | `tools/blast-radius.md`, then `tools/interrogate.md` |
 | Before the report | `tools/deslop.md`, then `tools/no-comments.md`, then a reviewer subagent with `tools/check.md` |
+| A change touches something a guide describes | `playbooks/guide.md`, to correct that guide in the same change |
 | Text a person will read | `tools/plain-voice.md`. For a document, `tools/technical-writing.md` |
 | Work that is long, or that runs with the user away | `tools/decision-log.md`. When the user returns, `tools/catch-up.md` |
 | The user corrects you | `tools/record-lesson.md` |
@@ -117,6 +118,8 @@ Pick the journey the goal belongs to, and the first stage the goal needs. Skip a
 | `cleaner-code` | A new structure with the same behavior | `refactoring`, then `visual-parity` |
 | `the-work-is-interrupted` | A pause, or work another session started | `pause-safely`, then `session-pickup` |
 | `the-beta-changes` | A playbook, tool, or principle to write or test | `authoring-a-skill`, then `eval` |
+
+`playbooks/guide.md` writes a guide for one reader, in the fixed form for that reader. It fits any journey. When the user asks for a guide and nothing else, begin it with `--journey none --stage guide`.
 
 Two playbooks wrap any journey. `playbooks/autonomous-run.md` drives it while the user is away. `playbooks/figure-it-out.md` writes the phases first when no journey fits. Every journey that changes code leaves through `playbooks/evidence-and-pr.md`, then `playbooks/tend-pipeline.md`, then `playbooks/land.md`.
 

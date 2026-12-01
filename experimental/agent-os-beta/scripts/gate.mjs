@@ -46,8 +46,8 @@ export const JOURNEYS = {
   'the-work-is-interrupted': ['pause-safely', 'session-pickup'],
   'the-beta-changes': ['authoring-a-skill', 'eval'],
 }
-// These fit any journey: the two ways to run one, and the shared exit.
-const WAYS_TO_RUN = ['autonomous-run', 'figure-it-out', 'evidence-and-pr', 'tend-pipeline', 'land']
+// These fit any journey: the two ways to run one, the shared exit, and the guide a journey leaves behind.
+const WAYS_TO_RUN = ['autonomous-run', 'figure-it-out', 'evidence-and-pr', 'tend-pipeline', 'land', 'guide']
 // A stage where the state before the change is the proof.
 const BASELINE_STAGES = new Set(['bug-fix', 'perf-issue', 'hillclimb', 'refactoring', 'visual-parity'])
 // A stage that delivers several units. The report is asked for after the last one.

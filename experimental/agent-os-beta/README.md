@@ -72,8 +72,9 @@ Open after these runs:
 | Writing contract and `scripts/lint-contract.mjs` | built |
 | 24 principles | written. One run named two of them in its reply |
 | Playbooks `investigation` and `feature` | built |
-| 19 more playbooks, with `initiative`, `tend-pipeline`, and `land` among them | written, see `skills/work/playbooks/README.md` |
+| 21 more playbooks, with `initiative`, `tend-pipeline`, `land`, and `guide` among them | written, see `skills/work/playbooks/README.md` |
 | `scripts/evidence-report.mjs` | built. Ran on this package and on eForms |
+| `scripts/check-guide.mjs` with the forms in `skills/work/guides/formats.json`: five guide types, five readers, thirteen forms | written. Its tests pass. One guide was written with it as a trial, on embedding a form in eForms, from the code and with no step run. The reviewer found eight faults of fact in a guide that held the form, so the playbook now asks for each step marked run or read, and for examples that are copied or run |
 | Tools `how`, `why`, `create-verify-skill` | built |
 | 23 more tools from pstack and cursor-team-kit | written |
 | Tools from agent-os: `plan`, `shape`, `design-sketch`, `proportional-testing`, `check`, `plain-voice`, `record-lesson` | written |
@@ -149,7 +150,7 @@ To try the beta in another repository, read `trial-policy.md` first.
 
 ```
 node experimental/agent-os-beta/scripts/lint-contract.mjs
-node --test experimental/agent-os-beta/scripts/evidence-report.test.mjs experimental/agent-os-beta/scripts/gate.test.mjs
+node --test experimental/agent-os-beta/scripts/evidence-report.test.mjs experimental/agent-os-beta/scripts/gate.test.mjs experimental/agent-os-beta/scripts/check-guide.test.mjs
 ```
 
 ## Evidence reports
