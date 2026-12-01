@@ -7,15 +7,21 @@
 //                   `node <plugin>/scripts/gate.mjs begin --journey <name> --stage <playbook> --run <short-name>`.
 //                   The begin command is refused until a task list call was seen.
 // Stop:             a run that changed files may not end a turn without a current evidence report. While
-//                   `deliver-units` still has units left, the run log must be current instead.
+//                   `deliver-units` still has units left, the run log must be newer than the last commit instead.
+//                   A subagent or a command still working in the background lets the turn end.
 //                   After two refusals the turn may end, with a message to the user.
 //
 // The run's state is `.agent-os/evidence/<run>/run.json` in the main worktree, so a new session can resume it.
-// A change is an edit tool call, or a difference in the git working tree of any worktree of the repository.
+// A change is an edit tool call, or a difference in the git working tree of a worktree the run worked in.
+// A worktree is the run's when a hook call ran in it, an edit landed in it, or a shell line named it.
 // When a run ends, one line goes to `~/.agent-os/runs.jsonl`.
 // Claude Code and Codex both call this script and both read the same replies. A Codex payload carries turn_id.
 //
-// A session with no open run is never touched.
+// A gate command the hook could not read waits in a file beside the session's state, named by the session's id,
+// so no other session takes it.
+//
+// A session with no open run is never touched. A prompt that names the command inside its text is told that the
+// beta did not start.
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
@@ -23,6 +29,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { check } from './evidence-report.mjs'
+import { EVIDENCE, PLAN_PATHS, git, mainTop, real, slash, strayEvidence, treeOf, treeStamp, treesAdded, treesNamed, untouched, worktrees } from './run-folder.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const playbooks = path.join(root, 'skills', 'work', 'playbooks')
@@ -32,10 +39,11 @@ const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'apply
 const SHELL_TOOLS = new Set(['Bash', 'PowerShell', 'shell', 'exec_command', 'local_shell'])
 const isTaskTool = (name) => /^(TaskCreate|TaskUpdate|TodoWrite)$/.test(name ?? '') || /update_plan$/.test(name ?? '')
 const STOP_BLOCK_LIMIT = 2
+// A gate command nobody picked up is dropped after this long.
+const PENDING_KEPT_MS = 10 * 60 * 1000
+// A background command that never reported back stops counting as work in progress after this long.
+const BACKGROUND_KEPT_MS = 60 * 60 * 1000
 const REVIEW_AFTER = 5
-const EVIDENCE = '.agent-os/evidence'
-// Files that need a begun run and no evidence report: plans, and the policy files a lesson is recorded in.
-const PLAN_PATHS = ['intents', 'CLAUDE.md', 'AGENTS.md']
 
 export const JOURNEYS = {
   'it-is-slow': ['runtime-forensics', 'trace-forensics', 'perf-issue', 'hillclimb'],
@@ -64,9 +72,17 @@ const readJson = (file) => {
   }
 }
 const readState = (session) => readJson(stateFile(session))
+// Hook calls of one session run side by side. A whole file swapped in at once is never read half written.
 function writeJson(file, value) {
   fs.mkdirSync(path.dirname(file), { recursive: true })
-  fs.writeFileSync(file, JSON.stringify(value, null, 1))
+  const draft = `${file}.${process.pid}.tmp`
+  fs.writeFileSync(draft, JSON.stringify(value, null, 1))
+  try {
+    fs.renameSync(draft, file)
+  } catch {
+    fs.writeFileSync(file, JSON.stringify(value, null, 1))
+    fs.rmSync(draft, { force: true })
+  }
 }
 const writeState = (session, state) => writeJson(stateFile(session), state)
 
@@ -113,94 +129,108 @@ export function parseCommand(command) {
   return { verb, journey: pick('journey'), stage: pick('stage'), run: pick('run'), baseline: pick('baseline'), noTaskList: pick('no-task-list') }
 }
 
-function git(cwd, args) {
-  try {
-    return execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024 })
-  } catch {
-    return null
+// `home` is the main checkout. The session keeps it, so these ask git nothing.
+const evidenceAt = (home) => path.join(home, ...EVIDENCE.split('/'))
+const folderOf = (home, run) => path.join(evidenceAt(home), run)
+const runFile = (home, run) => path.join(folderOf(home, run), 'run.json')
+
+// A worktree that did not exist when the run opened has no earlier state to compare with.
+const MADE_LATER = 'new'
+
+// Reads the worktrees as they are now. A shell line can add a worktree and change it at once, so the first
+// stamp would already hold the change. The folders the last shell line added are therefore the run's, and
+// are marked as made later. Only those: another session may add a worktree of its own at the same moment.
+function withTrees(state, cwd, text = '') {
+  const list = worktrees(cwd)
+  const added = (state.adding ?? []).map(real)
+  const made = list.filter((top) => added.includes(real(top)))
+  const stamps = { ...(state.stamps ?? {}) }
+  for (const top of made) if (stamps[slash(top)] == null) stamps[slash(top)] = MADE_LATER
+  return touch({ ...state, stamps, trees: { list }, adding: treesAdded(text, cwd) }, made)
+}
+
+// A worktree becomes the run's the first time a hook call names it. That call has not run yet, so the
+// stamp taken here is the state before the run's own change.
+function touch(state, tops) {
+  const stamps = { ...(state.stamps ?? {}) }
+  const touched = new Set(ownTrees(state))
+  const size = touched.size
+  for (const top of tops.filter(Boolean)) {
+    const key = slash(top)
+    if (touched.has(key)) continue
+    touched.add(key)
+    if (stamps[key] == null) stamps[key] = treeStamp(top)
   }
+  return touched.size === size && state.touched ? state : { ...state, stamps, touched: [...touched] }
 }
 
-const slash = (file) => file.split(path.sep).join('/')
-// Every worktree of the repository, the main one first. Outside a repository, the folder itself.
-export function worktrees(cwd) {
-  const list = (git(cwd, ['worktree', 'list', '--porcelain']) ?? '').split('\n').filter((line) => line.startsWith('worktree ')).map((line) => path.resolve(line.slice('worktree '.length).trim()))
-  return list.length ? list : [path.resolve(cwd)]
-}
-const mainTop = (cwd) => worktrees(cwd)[0]
-const evidenceRoot = (cwd) => path.join(mainTop(cwd), ...EVIDENCE.split('/'))
-const runFile = (cwd, run) => path.join(evidenceRoot(cwd), run, 'run.json')
+// A session that began under an older hook holds a stamp for every worktree and no list of its own. It is judged on all of them.
+const ownTrees = (state) => state.touched ?? Object.keys(state.stamps ?? {})
 
-// One hash for the commit and the working tree of one worktree, with evidence and plans left out. null outside a repository.
-export function treeStamp(cwd) {
-  const top = git(cwd, ['rev-parse', '--show-toplevel'])?.trim()
-  if (!top) return null
-  const scope = ['--', ':(top)', ...[EVIDENCE, ...PLAN_PATHS].map((name) => `:(top,exclude)${name}`)]
-  const status = (git(top, ['status', '--porcelain=v1', '-uall', '--no-renames', ...scope]) ?? '').split('\n').filter(Boolean)
-  const hash = createHash('sha256')
-  hash.update(git(top, ['rev-parse', 'HEAD']) ?? 'no commit')
-  for (const line of status) {
-    const stat = fs.statSync(path.join(top, line.slice(3).replace(/^"|"$/g, '')), { throwIfNoEntry: false })
-    hash.update(`${line}:${stat?.size ?? 0}:${stat?.mtimeMs ?? 0}`)
-  }
-  return hash.digest('hex').slice(0, 16)
-}
-
-const stampAll = (cwd) => Object.fromEntries(worktrees(cwd).map((top) => [slash(top), treeStamp(top)]))
-// True when any worktree differs from what the run saw when it opened. A worktree made later counts when it is not clean or sits on a new commit.
-function treeChanged(state, cwd) {
+// A worktree that changed and was then removed stays in the list, since its change still needs a report.
+function changedTrees(state) {
   const before = state.stamps ?? {}
-  const known = new Set(Object.values(before))
-  for (const [top, stamp] of Object.entries(stampAll(cwd))) {
-    if (stamp == null) continue
-    if (top in before ? before[top] !== stamp : !known.has(stamp)) return true
+  const seen = new Set(state.changed ?? [])
+  for (const top of ownTrees(state)) {
+    if (seen.has(top) || before[top] == null) continue
+    if (before[top] === MADE_LATER) {
+      if (fs.existsSync(top) && !untouched(top, Date.parse(state.openedAt ?? '') || 0)) seen.add(top)
+      continue
+    }
+    const stamp = treeStamp(top)
+    if (stamp != null && stamp !== before[top]) seen.add(top)
   }
-  return false
+  return [...seen]
 }
 
-// The path as the file system spells it, also for a file that does not exist yet. On Windows a temp path can come in its short form.
-function real(file) {
-  let existing = path.resolve(file)
-  const rest = []
-  while (!fs.existsSync(existing) && path.dirname(existing) !== existing) {
-    rest.unshift(path.basename(existing))
-    existing = path.dirname(existing)
-  }
-  try {
-    return path.join(fs.realpathSync.native(existing), ...rest)
-  } catch {
-    return path.resolve(file)
-  }
-}
-
-// Where a path sits: in the evidence folder, among the plans, or outside the repository.
-function place(file, cwd) {
-  const target = real(path.resolve(cwd, file ?? ''))
-  const top = worktrees(cwd).map(real).find((tree) => target === tree || target.startsWith(tree + path.sep))
-  if (!top) return 'outside'
-  const relative = slash(path.relative(top, target))
-  if (relative.startsWith(`${EVIDENCE}/`)) return 'evidence'
-  return PLAN_PATHS.some((name) => relative === name || relative.startsWith(`${name}/`)) ? 'plan' : 'code'
+// Where a path sits: in the evidence folder, among the plans, in the code, or outside the repository.
+// `stray` names the linked worktree whose own evidence folder the path is in. The run's folder is never there.
+function place(file, cwd, trees) {
+  const target = path.resolve(cwd, file ?? '')
+  const top = treeOf(target, trees)
+  if (!top) return { where: 'outside', top: null, stray: null }
+  const relative = slash(path.relative(real(top), real(target)))
+  const where = relative.startsWith(`${EVIDENCE}/`) ? 'evidence' : PLAN_PATHS.some((name) => relative === name || relative.startsWith(`${name}/`)) ? 'plan' : 'code'
+  return { where, top, stray: strayEvidence(target, trees) }
 }
 
 // The evidence folder ignores itself in git, so no commit carries a screenshot or a video.
-function ignoreEvidence(cwd) {
-  const file = path.join(evidenceRoot(cwd), '.gitignore')
+function ignoreEvidence(home) {
+  const file = path.join(evidenceAt(home), '.gitignore')
   if (fs.existsSync(file)) return
   fs.mkdirSync(path.dirname(file), { recursive: true })
   fs.writeFileSync(file, `*${os.EOL}`)
 }
 
+// One hash for the names, sizes and times of what a baseline holds. It tells a finished capture from one still being written.
+export function baselineMark(target) {
+  const hash = createHash('sha256')
+  const walk = (file) => {
+    const stat = fs.statSync(file, { throwIfNoEntry: false })
+    if (!stat) return
+    if (stat.isDirectory()) for (const name of fs.readdirSync(file).sort()) walk(path.join(file, name))
+    else hash.update(`${file}:${stat.size}:${stat.mtimeMs}`)
+  }
+  walk(target)
+  return hash.digest('hex').slice(0, 16)
+}
+
+// The file a baseline path means: as written from the folder the call ran in, or from the main checkout.
+function baselineFile(baseline, home, cwd) {
+  return [path.resolve(cwd, baseline), path.resolve(home, baseline)].find((target) => fs.existsSync(target)) ?? null
+}
+
 // Says what is wrong with a gate command, or null. `run` is the run the session is on, when it has one.
-export function judge(command, cwd, run = null) {
+// `home` is the main checkout, and `cwd` the folder the command ran in.
+export function judge(command, home, run = null, cwd = home) {
   if (command.verb === 'resume') {
     if (!command.run) return 'resume needs --run <short-name>.'
-    return readJson(runFile(cwd, command.run)) ? null : `run "${command.run}" does not exist in this project.`
+    return readJson(runFile(home, command.run)) ? null : `run "${command.run}" does not exist in this project.`
   }
   if (command.verb === 'last-unit') return run ? null : 'no run is open in this session.'
   if (command.verb === 'end') {
     if (!run) return 'no run is open in this session.'
-    return readJson(runFile(cwd, run))?.paused ? 'this run is paused, and a paused run stays open. Do not end it. A new session goes on with it through the resume command.' : null
+    return readJson(runFile(home, run))?.paused ? 'this run is paused, and a paused run stays open. Do not end it. A new session goes on with it through the resume command.' : null
   }
   if (!command.journey) return `begin needs --journey <name>. The journeys are ${Object.keys(JOURNEYS).join(', ')}, and none when no journey fits.`
   if (command.journey !== 'none' && !JOURNEYS[command.journey]) return `journey "${command.journey}" does not exist. The journeys are ${Object.keys(JOURNEYS).join(', ')}, and none when no journey fits.`
@@ -211,57 +241,111 @@ export function judge(command, cwd, run = null) {
   const name = command.run ?? run
   if (!name) return 'begin needs --run <short-name> the first time. It names the evidence folder.'
   // A run that delivered units leaves that stage only with its run log written.
-  const standing = readJson(runFile(cwd, name))
-  if (standing && UNIT_STAGES.has(standing.stage) && command.stage !== standing.stage && !fs.existsSync(path.join(evidenceRoot(cwd), name, 'run-log.md'))) {
-    return `this run delivered units and has no run log. Write one row per unit in ${EVIDENCE}/${name}/run-log.md first: the unit, its branch or commit, its check result, and the reviewer's status.`
-  }
   if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) return `run name "${name}" must be lower case letters, digits, and hyphens.`
+  const standing = readJson(runFile(home, name))
+  if (standing && UNIT_STAGES.has(standing.stage) && command.stage !== standing.stage && !fs.existsSync(path.join(folderOf(home, name), 'run-log.md'))) {
+    return `this run delivered units and has no run log. Write one row per unit in ${path.join(folderOf(home, name), 'run-log.md')} first: the unit, its branch or commit, its check result, and the reviewer's status.`
+  }
   if (!BASELINE_STAGES.has(command.stage)) return null
-  if (!command.baseline) return `the stage "${command.stage}" needs --baseline <path>. Save the state before the change first: the failing reproduction, the first measurement, the pin, or the captures.`
-  const target = path.resolve(cwd, command.baseline)
-  if (!fs.existsSync(target)) return `baseline "${command.baseline}" does not exist. Capture it first.`
+  const wanted = path.join(folderOf(home, name), 'baseline')
+  if (!command.baseline) return `the stage "${command.stage}" needs --baseline <path>. Save the state before the change in ${wanted} first: the failing reproduction, the first measurement, the pin, or the captures.`
+  const target = baselineFile(command.baseline, home, cwd)
+  if (!target) return `baseline "${command.baseline}" does not exist. Capture it in ${wanted} first.`
+  // A worktree made for the change has its own evidence folder path. The run's folder is in the main checkout.
+  const stray = strayEvidence(target, worktrees(home))
+  if (stray) return `baseline "${command.baseline}" sits in the worktree ${stray}, and the run keeps its evidence in the main checkout. Move it to ${wanted} and name that path.`
   const empty = fs.statSync(target).isDirectory() ? fs.readdirSync(target).length === 0 : fs.statSync(target).size === 0
   return empty ? `baseline "${command.baseline}" is empty. Capture it first.` : null
 }
 
+// What stops a gate command the session's own state knows about: the task list, and a change with no report.
+function refusal(command, state, home, input) {
+  const needsTasks = command.verb === 'begin' || command.verb === 'resume'
+  if (needsTasks && !input.turn_id && !state.tasks && !command.noTaskList) return TASK_LIST_FIRST
+  if (command.verb === 'end' && changed(state) && !reportIsCurrent(state, home)) return `This run changed files and has no current evidence report. ${howToReport(home, state.run)}`
+  return null
+}
+
 // Carries a gate command out on the session's state and the run's file.
-function apply(session, state, command, cwd) {
+function apply(session, state, command, home, cwd = home) {
   const now = new Date().toISOString()
   if (command.verb === 'end') return save(session, { ...state, ending: true })
   if (command.verb === 'last-unit') {
-    writeJson(runFile(cwd, state.run), { ...readJson(runFile(cwd, state.run)), lastUnit: true })
+    writeJson(runFile(home, state.run), { ...readJson(runFile(home, state.run)), lastUnit: true })
     return state
   }
   const name = command.run ?? state.run
-  const file = runFile(cwd, name)
-  ignoreEvidence(cwd)
+  const file = runFile(home, name)
+  ignoreEvidence(home)
   const old = readJson(file) ?? { id: name, startedAt: now, stages: [], opened: [], subagents: [], stopRefusals: 0 }
   const stages = command.verb === 'resume' || old.stages.at(-1) === command.stage ? old.stages : [...old.stages, command.stage]
   // A pause or a pickup interrupts a run. It never replaces the journey and the stage the run stands at.
   const interrupts = JOURNEYS['the-work-is-interrupted'].includes(command.stage) && old.journey
   const run = command.verb === 'resume' ? { ...old, paused: false } : interrupts ? { ...old, stages, paused: command.stage === 'pause-safely' } : { ...old, journey: command.journey, stage: command.stage, stages, paused: false, baseline: command.baseline ?? old.baseline ?? null }
-  writeJson(file, { ...run, open: true, worktrees: worktrees(cwd).map(slash) })
-  return save(session, { ...state, phase: 'begun', run: name, ending: false })
+  // The baseline's mark lets a later edit tell that the capture was still being written when the stage began.
+  // Only a capture in the run's folder is marked. A failing test named as the baseline is code the fix may change.
+  const target = BASELINE_STAGES.has(command.stage) && command.baseline ? baselineFile(command.baseline, home, cwd) : null
+  const captured = target && real(target).startsWith(real(evidenceAt(home)) + path.sep)
+  const baseline = command.verb === 'resume' || interrupts ? (state.baseline ?? null) : captured ? { path: target, mark: baselineMark(target) } : null
+  const { worktrees: _old, ...kept } = run
+  writeJson(file, { ...kept, open: true, trees: treesOfRun(kept.trees, { ...state, run: name }) })
+  return save(session, { ...state, phase: 'begun', run: name, ending: false, baseline })
 }
 function save(session, state) {
   writeState(session, state)
   return state
 }
 
-// The gate command leaves this file when the hook could not read the command's text, such as a
-// path held in a shell variable. The hook picks it up at its next call.
-const pendingFile = (cwd) => path.join(evidenceRoot(cwd), '.gate.json')
-function takePending(session, state, cwd, input) {
-  const file = pendingFile(cwd)
-  if (!fs.existsSync(file)) return state
+// The run's worktrees and the stamp each had when the run first saw it. The report script reads this
+// to stamp the report on the code the run changed, in whichever worktree that code is.
+function treesOfRun(old, state) {
+  const stamps = state.stamps ?? {}
+  return { ...(old ?? {}), ...Object.fromEntries(ownTrees(state).filter((top) => stamps[top] != null).map((top) => [top, old?.[top] ?? stamps[top]])) }
+}
+function recordTrees(state, home) {
+  if (!state.run) return
+  const file = runFile(home, state.run)
+  const run = readJson(file)
+  if (!run) return
+  const trees = treesOfRun(run.trees, state)
+  const changed = [...new Set([...(run.changed ?? []), ...(state.changed ?? [])])]
+  if (JSON.stringify(trees) !== JSON.stringify(run.trees ?? {}) || changed.length !== (run.changed ?? []).length) writeJson(file, { ...run, trees, changed })
+}
+
+// The gate command leaves a file when the hook could not read the command's text, such as a path held in a
+// shell variable. The file sits beside the session's state and carries the session's id, so only that
+// session's hook takes it. A host that gives the shell no session id leaves a file with no owner.
+const sessionKey = (session) => String(session).replace(/[^\w-]/g, '_')
+const pendingFile = (session) => path.join(stateDir(), `pending-${sessionKey(session)}.json`)
+const loosePending = () => (fs.existsSync(stateDir()) ? fs.readdirSync(stateDir()).filter((name) => /^pending-any-.*\.json$/.test(name)).map((name) => path.join(stateDir(), name)) : [])
+
+// A file with no owner is taken only by the session of the same project whose shell call was the last to
+// start before it was written. A begin with no run name could be anyone's, so it is never taken.
+function looseFor(state, home) {
+  if (!state.shellAt) return null
+  const others = fs.readdirSync(stateDir()).filter((name) => name.endsWith('.json') && !name.startsWith('pending-')).map((name) => readJson(path.join(stateDir(), name))).filter((other) => other?.home === state.home && other.shellAt > state.shellAt)
+  for (const file of loosePending()) {
+    const command = readJson(file)
+    if (!command || Date.now() - Date.parse(command.at) > PENDING_KEPT_MS) fs.rmSync(file, { force: true })
+    else if (command.top === slash(home) && command.at >= state.shellAt && !others.some((other) => other.shellAt <= command.at) && !(command.verb === 'begin' && !command.run)) return file
+  }
+  return null
+}
+
+// Two readings of one gate command. A run name left out in one of them is the session's own run.
+const sameCommand = (one, other) => Boolean(one && other) && one.verb === other.verb && one.journey === other.journey && one.stage === other.stage && (!one.run || !other.run || one.run === other.run)
+
+function takePending(session, state, home, input) {
+  const own = pendingFile(session)
+  const file = fs.existsSync(own) ? own : looseFor(state, home)
+  if (!file) return state
   const command = readJson(file)
   fs.rmSync(file, { force: true })
-  if (!command || command.at < state.openedAt || judge(command, cwd, state.run)) return state
+  if (!command || command.at < state.openedAt || judge(command, home, state.run, command.cwd ?? home)) return state
   // The hook already carried this command out when it could read the shell line.
-  if (state.applied && parseCommand(state.applied)?.verb === command.verb && state.appliedAt > Date.parse(command.at) - 60000) return state
-  const needsTasks = command.verb === 'begin' || command.verb === 'resume'
-  if (needsTasks && !input.turn_id && !state.tasks && !command.noTaskList) return state
-  return apply(session, state, command, cwd)
+  if (sameCommand(state.applied && parseCommand(state.applied), command) && state.appliedAt > Date.parse(command.at) - 60000) return state
+  if (refusal(command, state, home, input)) return state
+  return apply(session, state, command, home, command.cwd ?? home)
 }
 
 // Reads from the session's transcript which of the package's files the run opened and which subagents it started.
@@ -271,7 +355,10 @@ export function scanTranscript(file, since) {
   const subagents = []
   if (!file || !fs.existsSync(file)) return { opened: [], subagents, scope: 'unknown' }
   const full = /skills[\\/]+work[\\/]+((?:tools|playbooks|principles)[\\/]+[a-z-]+\.md)/g
-  const bare = /(?:^|[\s"'`(])((?:tools|playbooks|principles)\/[a-z-]+\.md)/g
+  const bare = /(?:^|[\s"'`(\\/])((?:tools|playbooks|principles)\/[a-z-]+\.md)/g
+  // A shell line that moved into one of the three folders names its files with no folder at all.
+  const moved = /\bcd\s+["']?[^\s"';&|]*[\\/](tools|playbooks|principles)[\\/]?["']?(?=\s|;|&|$)/
+  const exists = (name) => fs.existsSync(path.join(root, 'skills', 'work', ...name.split('/')))
   const folder = path.join(path.dirname(file), path.basename(file, '.jsonl'), 'subagents')
   const sides = fs.existsSync(folder) ? fs.readdirSync(folder).filter((name) => name.endsWith('.jsonl')).map((name) => path.join(folder, name)) : []
   // The host writes the model each subagent really ran on in a file beside its transcript.
@@ -281,7 +368,8 @@ export function scanTranscript(file, since) {
       .filter((meta) => meta?.toolUseId)
       .map((meta) => [meta.toolUseId, meta.model]),
   )
-  const background = new Set()
+  // What still works in the background, by the id of the call that started it, with the time it started.
+  const background = new Map()
   const calls = new Set()
   for (const source of [file, ...sides]) {
     for (const line of fs.readFileSync(source, 'utf8').split('\n')) {
@@ -289,10 +377,18 @@ export function scanTranscript(file, since) {
       const entry = readJson2(line)
       if (!entry || (since && entry.timestamp && entry.timestamp < since)) continue
       const content = entry.message?.content
-      // A subagent that works in the background reports its end in a later message that names its call.
-      for (const match of JSON.stringify(content ?? '').matchAll(/<tool-use-id>([\w-]+)<\/tool-use-id>/g)) background.delete(match[1])
+      // Background work reports its end in a later message that names its call. A subagent that only
+      // waits on work of its own sends the same kind of message, and is still at work.
+      for (const note of JSON.stringify(content ?? '').split('<task-notification>').slice(1)) {
+        const id = note.match(/<tool-use-id>([\w-]+)<\/tool-use-id>/)?.[1]
+        if (id && !/is waiting on its own background work/.test(note)) background.delete(id)
+      }
       for (const part of Array.isArray(content) ? content : []) {
-        if (part.type === 'tool_result' && source === file && JSON.stringify(part.content ?? '').includes('Async agent launched')) background.add(part.tool_use_id)
+        if (part.type === 'tool_result' && source === file) {
+          const result = JSON.stringify(part.content ?? '')
+          const started = result.includes('Async agent launched') || /Command running in background with ID|was moved to the background/.test(result)
+          if (started) background.set(part.tool_use_id, Date.parse(entry.timestamp ?? '') || Date.now())
+        }
         if (part.type !== 'tool_use') continue
         // The host can write the same call twice in one transcript.
         if (part.id && calls.has(part.id)) continue
@@ -306,13 +402,17 @@ export function scanTranscript(file, since) {
         const text = `${part.input?.file_path ?? ''} ${commandText(part.input)}`
         for (const match of text.matchAll(full)) opened.add(match[1].replace(/[\\/]+/g, '/'))
         // A shell line that moved into the entry's folder names the file with no folder in front.
-        if (/skills[\\/]+work/.test(text)) for (const match of text.matchAll(bare)) opened.add(match[1])
+        // A path held in a shell variable hides the entry's folder, so a file the package really has counts as well.
+        for (const match of text.matchAll(bare)) if (/skills[\\/]+work/.test(text) || exists(match[1])) opened.add(match[1])
+        const folder = commandText(part.input).match(moved)?.[1]
+        if (folder) for (const match of commandText(part.input).matchAll(/(?:^|[\s"'`])([a-z-]+\.md)\b/g)) if (exists(`${folder}/${match[1]}`)) opened.add(`${folder}/${match[1]}`)
       }
     }
   }
+  const working = [...background.values()].filter((startedAt) => Date.now() - startedAt < BACKGROUND_KEPT_MS).length
   // A Codex transcript has another shape. When nothing was read the Claude way, the paths are taken from the raw lines.
   if (!opened.size && !calls.size) for (const match of fs.readFileSync(file, 'utf8').matchAll(full)) opened.add(match[1].replace(/[\\/]+/g, '/'))
-  return { opened: [...opened].sort(), subagents, scope: sides.length ? 'coordinator and subagents' : 'coordinator', working: background.size }
+  return { opened: [...opened].sort(), subagents, scope: sides.length ? 'coordinator and subagents' : 'coordinator', working }
 }
 function readJson2(text) {
   try {
@@ -336,82 +436,122 @@ export function runsSinceReview() {
 }
 
 // Writes the run's one line in the log. A run that ends twice replaces its line.
-function finish(session, state, cwd, input) {
-  const file = runFile(cwd, state.run)
+function finish(session, state, home, input) {
+  const file = runFile(home, state.run)
   const run = readJson(file)
   if (!run) return
   // The playbook is read before the stage begins, so the scan starts where the session opened the run.
-  const seen = scanTranscript(input.transcript_path, state.openedAt)
+  const { working: _working, ...seen } = scanTranscript(input.transcript_path, state.openedAt)
   const closed = { ...run, ...seen, open: false, endedAt: new Date().toISOString() }
   writeJson(file, closed)
-  const line = { kind: 'run', id: `${path.basename(mainTop(cwd))}/${run.id}`, project: path.basename(mainTop(cwd)), journey: run.journey, stages: run.stages, opened: seen.opened, subagents: seen.subagents, scope: seen.scope, stopRefusals: run.stopRefusals ?? 0, lessons: seen.opened.includes('tools/record-lesson.md') ? 1 : 0, endedAt: closed.endedAt }
+  const project = path.basename(home)
+  const line = { kind: 'run', id: `${project}/${run.id}`, project, journey: run.journey, stages: run.stages, opened: seen.opened, subagents: seen.subagents, scope: seen.scope, stopRefusals: run.stopRefusals ?? 0, lessons: seen.opened.includes('tools/record-lesson.md') ? 1 : 0, endedAt: closed.endedAt }
   const lines = logLines().filter((old) => old.id !== line.id)
   fs.mkdirSync(path.dirname(logFile()), { recursive: true })
   fs.writeFileSync(logFile(), [...lines, line].map((item) => JSON.stringify(item)).join('\n') + '\n')
   writeState(session, { ...state, ending: false, ended: true })
 }
 
-function openRuns(cwd) {
-  const folder = evidenceRoot(cwd)
+function openRuns(home) {
+  const folder = evidenceAt(home)
   if (!fs.existsSync(folder)) return []
   return fs.readdirSync(folder).map((name) => readJson(path.join(folder, name, 'run.json'))).filter((run) => run?.open)
 }
+
+// The command the host did not load: it stands inside the text, not first.
+const NAMED_INSIDE = /(?:^|\n)[ \t]*\/agent-os-beta:work\b/
+const NOT_STARTED =
+  '[agent-os-beta] This message names the beta\'s command inside its text. The host loads the beta only when the command is the first word the user types, so the beta did not start and nothing holds this session to it. Say that in the first line of your reply, then do the task without the beta.'
+const context = (text) => ({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: text } })
 
 export function handle(input) {
   const session = input.session_id
   if (!session) return allow()
   const cwd = input.cwd ?? process.cwd()
   if (input.hook_event_name === 'UserPromptSubmit') {
-    if (!COMMAND.test(String(input.prompt ?? '').trim())) return allow()
-    writeState(session, { phase: 'open', openedAt: new Date().toISOString(), stamps: stampAll(cwd) })
-    const open = openRuns(cwd).map((run) => `${run.id} (${run.journey}, stage ${run.stage})`)
+    const prompt = String(input.prompt ?? '')
+    if (!COMMAND.test(prompt.trim())) return NAMED_INSIDE.test(prompt) ? context(NOT_STARTED) : allow()
+    const list = worktrees(cwd)
+    const home = list[0]
+    const here = treeOf(cwd, list)
+    for (const name of fs.existsSync(stateDir()) ? fs.readdirSync(stateDir()).filter((item) => item.startsWith('pending-')) : []) {
+      const file = path.join(stateDir(), name)
+      if (Date.now() - (Date.parse(readJson(file)?.at ?? '') || 0) > PENDING_KEPT_MS) fs.rmSync(file, { force: true })
+    }
+    // The folder the session stands in is the run's from the start. The agent's own shell works there.
+    writeState(session, {
+      phase: 'open',
+      openedAt: new Date().toISOString(),
+      home,
+      trees: { list },
+      stamps: here ? { [slash(here)]: treeStamp(here) } : {},
+      touched: here ? [slash(here)] : [],
+    })
+    const open = openRuns(home).map((run) => `${run.id} (${run.journey}, stage ${run.stage})`)
     const resume = open.length ? ` Runs still open in this project: ${open.join(', ')}. To go on with one, run: node "${script}" resume --run <short-name>.` : ''
     const review = runsSinceReview() >= REVIEW_AFTER ? ` ${runsSinceReview()} runs have ended since the package was last reviewed. End your reply with one line that says a review is due. Start nothing for it yourself.` : ''
-    return { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: `[agent-os-beta] A run is open. Edits are refused until it has begun. ${HOW_TO_BEGIN}${resume}${review}` } }
+    return context(`[agent-os-beta] A run is open. Edits are refused until it has begun. ${HOW_TO_BEGIN} The run keeps its evidence in ${path.join(evidenceAt(home), '<short-name>')}, in the main checkout, also when the work is in another worktree.${resume}${review}`)
   }
   const stored = readState(session)
   if (!stored) return allow()
-  const state = takePending(session, stored, cwd, input)
-  if (input.hook_event_name === 'Stop') return handleStop(input, state, cwd)
+  const home = stored.home ?? mainTop(cwd)
+  const taken = takePending(session, stored, home, input)
+  if (input.hook_event_name === 'Stop') return handleStop(input, taken.adding?.length ? save(session, withTrees(taken, cwd)) : taken, home)
   if (input.hook_event_name !== 'PreToolUse') return allow()
   if (isTaskTool(input.tool_name)) {
-    if (!state.tasks) writeState(session, { ...state, tasks: true })
+    if (!taken.tasks) writeState(session, { ...taken, tasks: true })
     return allow()
+  }
+  const keep = (state) => {
+    if (JSON.stringify(state) === JSON.stringify(taken)) return
+    writeState(session, state)
+    recordTrees(state, home)
   }
   if (SHELL_TOOLS.has(input.tool_name)) {
     const text = commandText(input.tool_input)
     const command = parseCommand(text)
     if (command) {
-      const problem = judge(command, cwd, state.run)
+      const problem = judge(command, home, taken.run, cwd) ?? refusal(command, taken, home, input)
       if (problem) return deny(problem)
-      // The agent that begins the run owns the task list. Codex sends no hook call for its plan tool.
-      const needsTasks = command.verb === 'begin' || command.verb === 'resume'
-      if (needsTasks && !input.turn_id && !state.tasks && !command.noTaskList) return deny(TASK_LIST_FIRST)
-      if (command.verb === 'end' && changed(state, cwd) && !reportIsCurrent(state, cwd)) return deny(`This run changed files and has no current evidence report. ${HOW_TO_REPORT}`)
-      apply(session, { ...state, applied: text, appliedAt: Date.now() }, command, cwd)
+      apply(session, { ...taken, applied: text, appliedAt: Date.now() }, command, home, cwd)
       return allow()
     }
+    const state = withTrees(taken, cwd, text)
+    const here = treeOf(cwd, state.trees.list)
     // A shell command cannot be judged before it runs. The next call sees what the last one changed.
-    const here = slash(path.resolve(git(cwd, ['rev-parse', '--show-toplevel'])?.trim() ?? cwd))
-    if (state.phase === 'open' && !state.early && state.stamps?.[here] != null && treeStamp(cwd) !== state.stamps[here]) {
+    const first = here ? state.stamps?.[slash(here)] : null
+    if (state.phase === 'open' && !state.early && first != null && treeStamp(here) !== first) {
       writeState(session, { ...state, early: true })
       return deny(`A file changed before this run began. Undo that change, begin the run, then make the change again. ${HOW_TO_BEGIN}`)
     }
+    const named = touch(state, [here, ...treesNamed(text, state.trees.list)])
+    // A host that gives the shell no session id leaves a gate command with no owner. The time of this call tells whose it is.
+    keep(input.turn_id ? { ...named, shellAt: new Date().toISOString() } : named)
     return allow()
   }
   if (!EDIT_TOOLS.has(input.tool_name)) return allow()
-  const places = editedPaths(input.tool_input).map((file) => place(file, cwd))
-  if (places.length && places.every((where) => where === 'evidence')) return allow()
+  const state = withTrees(taken, cwd)
+  const places = editedPaths(input.tool_input).map((file) => place(file, cwd, state.trees.list))
+  const stray = places.find((spot) => spot.stray)?.stray
+  if (stray) return deny(`This file is in the evidence folder of the worktree ${stray}. The run keeps its evidence in ${state.run ? folderOf(home, state.run) : path.join(evidenceAt(home), '<run>')}, in the main checkout. Write it there.`)
+  if (places.length && places.every((spot) => spot.where === 'evidence')) return allow()
   if (state.phase !== 'begun') return deny(`This run has not begun, so no file may change yet. ${HOW_TO_BEGIN}`)
-  if (places.length && places.every((where) => where !== 'code')) return allow()
-  writeState(session, { ...state, edited: true, lastEditAt: Date.now() })
+  if (places.length && places.every((spot) => spot.where !== 'code')) return allow()
+  if (state.baseline && baselineMark(state.baseline.path) !== state.baseline.mark) {
+    return deny(`The baseline ${state.baseline.path} changed after the stage began, so it was still being written or was captured again. Wait until it is complete, then run the begin command for this stage again.`)
+  }
+  keep(touch({ ...state, edited: true, lastEditAt: Date.now() }, places.map((spot) => spot.top)))
   return allow()
 }
 
-const HOW_TO_REPORT = `Follow playbooks/evidence-and-pr.md, then run: node "${path.join(root, 'scripts', 'evidence-report.mjs')}" ${EVIDENCE}/<run>. Give a claim the verdict INCONCLUSIVE when no check could run.`
-const changed = (state, cwd) => Boolean(state.edited) || treeChanged(state, cwd)
-function reportIsCurrent(state, cwd) {
-  const folder = evidenceRoot(cwd)
+const reportScript = path.join(root, 'scripts', 'evidence-report.mjs')
+function howToReport(home, run) {
+  const folder = run ? folderOf(home, run) : path.join(evidenceAt(home), '<run>')
+  return `Follow playbooks/evidence-and-pr.md. The run's folder is ${folder}, in the main checkout. Then run: node "${reportScript}" "${folder}". Give a claim the verdict INCONCLUSIVE when no check could run.`
+}
+const changed = (state) => Boolean(state.edited) || changedTrees(state).length > 0
+function reportIsCurrent(state, home) {
+  const folder = evidenceAt(home)
   const names = state.run ? [state.run] : fs.existsSync(folder) ? fs.readdirSync(folder) : []
   return names.some((name) => {
     try {
@@ -423,24 +563,45 @@ function reportIsCurrent(state, cwd) {
   })
 }
 
+// Evidence saved in a linked worktree's own folder, which the report never reads.
+function strayNote(state, home) {
+  const found = ownTrees(state)
+    .filter((top) => real(top) !== real(home))
+    .map((top) => path.join(top, ...EVIDENCE.split('/')))
+    .filter((folder) => fs.existsSync(folder) && fs.readdirSync(folder).length > 0)
+  return found.length ? ` Evidence was also saved in ${found.join(' and ')}, where the report does not read it. Move what the report needs to the run's folder.` : ''
+}
+
+// When the newest commit landed in the run's worktrees, in milliseconds. 0 when none landed since the run opened.
+function lastCommitAt(state) {
+  const opened = Date.parse(state.openedAt ?? '') || 0
+  const times = ownTrees(state).map((top) => Number(git(top, ['log', '-1', '--format=%ct'])?.trim() ?? 0) * 1000)
+  const newest = Math.max(0, ...times)
+  return newest >= opened - 1000 ? newest : 0
+}
+
 // A run that changed files may not end a turn without a report built from the code as it is now.
-function handleStop(input, state, cwd) {
+function handleStop(input, before, home) {
   const session = input.session_id
-  const run = state.run ? readJson(runFile(cwd, state.run)) : null
-  if (!changed(state, cwd) || run?.paused) {
-    if (state.ending && run && !run.paused) finish(session, state, cwd, input)
+  const run = before.run ? readJson(runFile(home, before.run)) : null
+  const trees = changedTrees(before)
+  const state = trees.length === (before.changed ?? []).length ? before : save(session, { ...before, changed: trees })
+  if (state !== before) recordTrees(state, home)
+  if (!(state.edited || trees.length) || run?.paused) {
+    if (state.ending && run && !run.paused) finish(session, state, home, input)
     return allow()
   }
-  // A turn may end while a subagent still works in the background. The rule is asked again when the next turn ends.
+  // A turn may end while a subagent or a background command still works. The rule is asked again when the next turn ends.
   const seen = scanTranscript(input.transcript_path, state.openedAt)
   if (seen.working) return allow()
   let missing = null
   if (run && UNIT_STAGES.has(run.stage) && !run.lastUnit) {
-    const log = path.join(evidenceRoot(cwd), state.run, 'run-log.md')
+    // The log is the record a new session recovers from, so it is asked for when a unit has landed, not at each edit.
+    const log = path.join(folderOf(home, state.run), 'run-log.md')
     const written = fs.statSync(log, { throwIfNoEntry: false })?.mtimeMs ?? 0
-    if (written < (state.lastEditAt ?? 1)) missing = `This run delivers several units and its run log is older than its last change. Write the unit, its branch, its check result, and the next step in ${EVIDENCE}/${state.run}/run-log.md. When the last unit is in, run: node "${script}" last-unit.`
-  } else if (!reportIsCurrent(state, cwd)) {
-    missing = `This run changed files and has no evidence report built from the code as it is now. ${HOW_TO_REPORT}`
+    if (written < Math.max(1, lastCommitAt(state))) missing = `This run delivers several units, and its run log is older than the last commit. Write the unit, its branch, its check result, and the next step in ${log}. When the last unit is in, run: node "${script}" last-unit.`
+  } else if (!reportIsCurrent(state, home)) {
+    missing = `This run changed files and has no evidence report built from the code as it is now. ${howToReport(home, state.run)}${strayNote(state, home)}`
     // A Codex transcript names a subagent start another way, so the rule holds in Claude Code only.
   } else if (!input.turn_id && unreviewed(seen)) {
     missing = 'This run changed files and no reviewer subagent was started. Start one whose brief opens with worker.md and workers/reviewer.md, per tools/check.md. Act on what it finds, then rebuild the report.'
@@ -450,7 +611,7 @@ function handleStop(input, state, cwd) {
   if (!missing) {
     // The count is of refusals in a row. A stop that passes starts it again.
     const calm = state.stopBlocks ? save(session, { ...state, stopBlocks: 0 }) : state
-    if (run && !(UNIT_STAGES.has(run.stage) && !run.lastUnit)) finish(session, calm, cwd, input)
+    if (run && !(UNIT_STAGES.has(run.stage) && !run.lastUnit)) finish(session, calm, home, input)
     return allow()
   }
   const blocks = (state.stopBlocks ?? 0) + 1
@@ -458,7 +619,8 @@ function handleStop(input, state, cwd) {
   // The count then starts again, so the next turn is held to the rule as well. The first real run was
   // released once and then ended 24 turns in a row with no report.
   writeState(session, { ...state, stopBlocks: blocks > STOP_BLOCK_LIMIT ? 0 : blocks })
-  if (run) writeJson(runFile(cwd, state.run), { ...run, stopRefusals: (run.stopRefusals ?? 0) + 1 })
+  const standing = run ? readJson(runFile(home, state.run)) : null
+  if (standing) writeJson(runFile(home, state.run), { ...standing, stopRefusals: (standing.stopRefusals ?? 0) + 1 })
   if (blocks > STOP_BLOCK_LIMIT) {
     const early = state.early ? ' A file also changed before the run began.' : ''
     return { systemMessage: `[agent-os-beta] This run changed files and the turn ended without what the stop rule asks for.${early}` }
@@ -472,21 +634,30 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (['begin', 'resume', 'end', 'last-unit'].includes(mode)) {
     const text = `gate.mjs ${mode} ${args.map((arg) => (/\s/.test(arg) ? `"${arg}"` : arg)).join(' ')}`
     const command = parseCommand(text)
-    // The session's own run is not known here. The hook judges that part.
-    const problem = mode === 'begin' || mode === 'resume' ? judge(command, cwd, command.run ?? 'unknown') : null
+    // The host gives the shell the session's id. With it the command is judged on the session's own state,
+    // from whichever folder it was run in, and only that session's hook takes it.
+    const session = process.env.AGENT_OS_BETA_SESSION ?? process.env.CLAUDE_CODE_SESSION_ID ?? null
+    const state = session ? readState(session) : null
+    const home = state?.home ?? mainTop(cwd)
+    // The hook already carried the command out when it could read the shell line.
+    const done = sameCommand(state?.applied && parseCommand(state.applied), command) && Date.now() - state.appliedAt < 60000
+    const problem = done ? null : state ? (judge(command, home, state.run, cwd) ?? refusal(command, state, home, {})) : mode === 'begin' || mode === 'resume' ? judge(command, home, command.run ?? 'unknown', cwd) : null
     if (problem) {
       console.error(`[agent-os-beta] ${problem}`)
       process.exitCode = 1
     } else {
-      writeJson(pendingFile(cwd), { ...command, text, at: new Date().toISOString() })
-      console.log(mode === 'begin' ? 'stage begun. Keep the task list current and continue.' : `${mode} noted.`)
+      const file = session ? pendingFile(session) : path.join(stateDir(), `pending-any-${process.pid}-${Date.now()}.json`)
+      if (!done) writeJson(file, { ...command, text, cwd, top: slash(home), at: new Date().toISOString() })
+      const name = command.run ?? state?.run
+      const where = mode === 'begin' && name ? ` The run's folder is ${folderOf(home, name)}.` : ''
+      console.log(mode === 'begin' ? `stage begun. Keep the task list current and continue.${where}` : `${mode} noted.`)
     }
   } else if (mode === 'review') {
     fs.mkdirSync(path.dirname(logFile()), { recursive: true })
     fs.appendFileSync(logFile(), `${JSON.stringify({ kind: 'review', at: new Date().toISOString() })}\n`)
     console.log('review noted.')
   } else if (mode === 'status') {
-    const open = openRuns(cwd)
+    const open = openRuns(mainTop(cwd))
     console.log(open.length ? open.map((run) => `${run.id}: ${run.journey}, stage ${run.stage}`).join('\n') : 'no open run in this project.')
     console.log(`${runsSinceReview()} runs since the last review.`)
   } else if (mode === 'hook') {

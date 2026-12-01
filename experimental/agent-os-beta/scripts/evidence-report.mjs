@@ -1,21 +1,29 @@
 #!/usr/bin/env node
 // Builds a self-contained evidence report from an evidence folder.
 //
-//   node evidence-report.mjs <evidence-folder>           build report.html and summary.md
-//   node evidence-report.mjs <evidence-folder> --check   exit 1 when the report is older than the code
+//   node evidence-report.mjs <run>            build summary.md, the report
+//   node evidence-report.mjs <run> --html     build report.html beside it as well, a page with the artifacts and the diff
+//   node evidence-report.mjs <run> --check    exit 1 when the report is older than the code
+//
+// <run> is a run's short name or the path of its evidence folder. A run's folder is in the main checkout.
 //
 // The folder holds evidence.json and the artifacts it names. See skills/work/tools/evidence-report.md.
 // The script refuses to build a report whose claims its artifacts do not support.
-import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { git, runFolder, strayEvidence, treeStamp, untouched, worktrees } from './run-folder.mjs'
 
 const VERDICTS = ['VERIFIED', 'NOT VERIFIED', 'INCONCLUSIVE']
 const IMAGE_TYPES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif' }
-const TEXT_LINE_LIMIT = 200
+// A long text artifact shows its start and its end. A check prints its result last.
+const TEXT_HEAD_LINES = 40
+const TEXT_TAIL_LINES = 160
 const DIFF_LINE_LIMIT = 400
+// The page shows this many diffs. The files beyond it are listed by name.
+const DIFF_FILE_LIMIT = 40
+const STAMP = /<!-- agent-os-evidence: (.*?) -->/
 
 export class EvidenceError extends Error {}
 
@@ -27,34 +35,59 @@ const escapeHtml = (value) =>
     .replaceAll('"', '&quot;')
     .replaceAll("'", '&#39;')
 
-function git(cwd, args) {
+const readJson = (file) => {
   try {
-    return execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] })
+    return JSON.parse(fs.readFileSync(file, 'utf8'))
   } catch {
     return null
   }
 }
 
-// The stamp ties a report to one state of the code: the commit plus the uncommitted diff.
-// The folder whose code the report is about. A run that works in another worktree names it as "code" in evidence.json.
-function codeFolder(folder) {
-  try {
-    const named = JSON.parse(fs.readFileSync(path.join(folder, 'evidence.json'), 'utf8')).code
-    if (typeof named === 'string' && named && fs.existsSync(path.resolve(folder, named))) return path.resolve(folder, named)
-  } catch {}
-  return folder
+// The folders whose code the report is about, each as { folder } or { folder, gone: true }.
+// evidence.json may name them as "code", one path or a list. Otherwise they are the worktrees the gate
+// saw the run change, from run.json: one that differs from how the run first saw it, or one the run
+// changed and then removed. With neither, it is the repository the evidence folder sits in.
+function codeFolders(folder) {
+  const named = readJson(path.join(folder, 'evidence.json'))?.code
+  const listed = (Array.isArray(named) ? named : [named]).filter((item) => typeof item === 'string' && item).map((item) => path.resolve(folder, item)).filter((item) => fs.existsSync(item))
+  if (listed.length) return listed.map((item) => ({ folder: item }))
+  const run = readJson(path.join(folder, 'run.json'))
+  const found = []
+  for (const [top, first] of Object.entries(run?.trees ?? {}).sort(([a], [b]) => a.localeCompare(b))) {
+    if (!fs.existsSync(top)) {
+      if ((run.changed ?? []).includes(top)) found.push({ folder: top, gone: true })
+    } else if (first === 'new' ? !untouched(top, Date.parse(run.startedAt ?? '') || 0) : treeStamp(top) !== first) found.push({ folder: top })
+  }
+  return found.length ? found : [{ folder }]
 }
 
-export function codeStamp(folder) {
-  const top = git(codeFolder(folder), ['rev-parse', '--show-toplevel'])?.trim()
-  if (!top) return { commit: 'no git repository', branch: '', diffHash: '', top: null }
+function stampOne({ folder, gone }) {
+  const name = path.basename(folder)
+  if (gone) return { name, gone: true, top: null, commit: 'removed', branch: '', diffHash: '' }
+  const top = git(folder, ['rev-parse', '--show-toplevel'])?.trim()
+  if (!top) return { name, top: null, commit: 'no git repository', branch: '', diffHash: '' }
   const commit = git(top, ['rev-parse', 'HEAD'])?.trim() ?? 'no commit'
   const branch = git(top, ['rev-parse', '--abbrev-ref', 'HEAD'])?.trim() ?? ''
   const working = git(top, ['diff', 'HEAD']) ?? ''
   const untracked = git(top, ['ls-files', '--others', '--exclude-standard']) ?? ''
   const diffHash = createHash('sha256').update(working).update(untracked).digest('hex').slice(0, 12)
-  return { commit, branch, diffHash, top }
+  return { name: path.basename(top), top, commit, branch, diffHash }
 }
+
+// The stamp ties a report to one state of the code: for each folder, the commit plus the uncommitted diff.
+// `text` is what a later check compares. The first folder's fields stay at the top for a report about one.
+export function codeStamp(folder) {
+  const parts = codeFolders(folder).map(stampOne)
+  const one = (part) => (part.gone ? 'removed' : `${part.commit} ${part.diffHash}`)
+  const text = parts.length === 1 ? one(parts[0]) : parts.map((part) => `${part.name} ${one(part)}`).join('; ')
+  return { ...parts[0], parts, text }
+}
+
+// The stamp as a person reads it. A worktree goes by its branch or its folder's name, never by a local path.
+const stampLine = (stamp) =>
+  stamp.parts
+    .map((part) => (part.gone ? `${part.name} (worktree removed)` : `${part.branch && part.branch !== 'HEAD' ? part.branch : part.name} at ${part.commit.slice(0, 12)}, working diff ${part.diffHash || 'none'}`))
+    .join('; ')
 
 function artifactPath(folder, relative, where) {
   if (typeof relative !== 'string' || !relative) throw new EvidenceError(`${where}: artifact path is empty.`)
@@ -167,10 +200,11 @@ function renderArtifact(artifact) {
     const data = fs.readFileSync(artifact.file).toString('base64')
     return `<img alt="${escapeHtml(artifact.name)}" src="data:${type};base64,${data}">`
   }
-  const lines = fs.readFileSync(artifact.file, 'utf8').split(/\r?\n/)
-  const shown = lines.slice(0, TEXT_LINE_LIMIT).join('\n')
-  const cut = lines.length > TEXT_LINE_LIMIT ? `\n[${lines.length - TEXT_LINE_LIMIT} more lines in ${artifact.name}]` : ''
-  return `<pre>${escapeHtml(shown + cut)}</pre>`
+  // A log written by a terminal carries colour codes. They are not text.
+  const lines = fs.readFileSync(artifact.file, 'utf8').replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').split(/\r?\n/)
+  if (lines.length <= TEXT_HEAD_LINES + TEXT_TAIL_LINES) return `<pre>${escapeHtml(lines.join('\n'))}</pre>`
+  const left = lines.length - TEXT_HEAD_LINES - TEXT_TAIL_LINES
+  return `<pre>${escapeHtml([...lines.slice(0, TEXT_HEAD_LINES), `[${left} lines left out, all in ${artifact.name}]`, ...lines.slice(-TEXT_TAIL_LINES)].join('\n'))}</pre>`
 }
 
 function renderSide(label, side, extra = []) {
@@ -348,28 +382,44 @@ function fileDiff(top, base, file) {
   return lines.slice(0, DIFF_LINE_LIMIT).join('\n') + cut
 }
 
-function renderChanges(stamp, changes, folder) {
-  if (!stamp.top) return ''
+const nameList = (title, files) => `<details><summary>${title} (${files.length})</summary><ul>${files.map((file) => `<li><code>${escapeHtml(file)}</code></li>`).join('')}</ul></details>`
+
+// The diff of one folder the report is about. `room` is how many diffs the page may still show.
+function renderTree(part, changes, folder, room) {
   const base = typeof changes?.base === 'string' ? changes.base : null
-  const evidencePrefix = git(folder, ['rev-parse', '--show-prefix'])?.trim() || '\0'
-  const files = changedFiles(stamp.top, base).filter((file) => !file.startsWith(evidencePrefix))
-  if (files.length === 0) return ''
+  const evidencePrefix = git(folder, ['rev-parse', '--show-toplevel'])?.trim() === part.top ? git(folder, ['rev-parse', '--show-prefix'])?.trim() || '\0' : '\0'
+  const files = changedFiles(part.top, base).filter((file) => !file.startsWith(evidencePrefix))
+  if (files.length === 0) return { html: '', shown: 0 }
   const notes = new Map((changes?.core ?? []).map((entry) => [entry.file, entry.note ?? '']))
-  const core = files.filter((file) => notes.has(file))
-  const rest = files.filter((file) => !notes.has(file))
-  const block = (file, open) =>
-    `<details${open ? ' open' : ''}><summary><code>${escapeHtml(file)}</code>${notes.get(file) ? ` ${escapeHtml(notes.get(file))}` : ''}</summary><pre>${escapeHtml(fileDiff(stamp.top, base, file))}</pre></details>`
-  const coreHtml = core.length ? `<h3>Files that carry the change</h3>${core.map((file) => block(file, false)).join('')}` : ''
   // An untracked file the agent did not name may be the user's own work. Its name is listed, its content is not.
-  const untracked = new Set((git(stamp.top, ['ls-files', '--others', '--exclude-standard']) ?? '').split(/\r?\n/).filter(Boolean))
-  const tracked = rest.filter((file) => !untracked.has(file))
-  const unnamed = rest.filter((file) => untracked.has(file))
-  const trackedHtml = tracked.length ? `<h3>Other changed files (${tracked.length})</h3>${tracked.map((file) => block(file, false)).join('')}` : ''
-  const unnamedHtml = unnamed.length
-    ? `<details><summary>Untracked files not named as part of the change (${unnamed.length})</summary><ul>${unnamed.map((file) => `<li><code>${escapeHtml(file)}</code></li>`).join('')}</ul></details>`
-    : ''
-  const restHtml = trackedHtml + unnamedHtml
-  return `<section><h2>The diff</h2><p class="note">Compared with ${escapeHtml(base ?? 'the last commit')}. Closed by default. The claims above are the review.</p>${coreHtml}${restHtml}</section>`
+  const untracked = new Set((git(part.top, ['ls-files', '--others', '--exclude-standard']) ?? '').split(/\r?\n/).filter(Boolean))
+  const core = files.filter((file) => notes.has(file))
+  const tracked = files.filter((file) => !notes.has(file) && !untracked.has(file))
+  const unnamed = files.filter((file) => !notes.has(file) && untracked.has(file))
+  const block = (file) => `<details><summary><code>${escapeHtml(file)}</code>${notes.get(file) ? ` ${escapeHtml(notes.get(file))}` : ''}</summary><pre>${escapeHtml(fileDiff(part.top, base, file))}</pre></details>`
+  const shownCore = core.slice(0, room)
+  const shownTracked = tracked.slice(0, Math.max(0, room - shownCore.length))
+  const left = [...core.slice(shownCore.length), ...tracked.slice(shownTracked.length)]
+  const html = [
+    `<h3>${escapeHtml(part.branch && part.branch !== 'HEAD' ? part.branch : part.name)}, compared with ${escapeHtml(base ?? 'the last commit')}</h3>`,
+    shownCore.length ? `<h4>Files that carry the change</h4>${shownCore.map(block).join('')}` : '',
+    shownTracked.length ? `<h4>Other changed files</h4>${shownTracked.map(block).join('')}` : '',
+    left.length ? nameList('Changed files whose diff is not shown here', left) : '',
+    unnamed.length ? nameList('Untracked files not named as part of the change', unnamed) : '',
+  ].join('')
+  return { html, shown: shownCore.length + shownTracked.length }
+}
+
+function renderChanges(stamp, changes, folder) {
+  let room = DIFF_FILE_LIMIT
+  const trees = []
+  for (const part of stamp.parts.filter((item) => item.top)) {
+    const tree = renderTree(part, changes, folder, room)
+    room -= tree.shown
+    if (tree.html) trees.push(tree.html)
+  }
+  if (trees.length === 0) return ''
+  return `<section><h2>The diff</h2><p class="note">Closed by default, and at most ${DIFF_FILE_LIMIT} files. The claims above are the review.</p>${trees.join('')}</section>`
 }
 
 const STYLE = `
@@ -413,7 +463,7 @@ details{background:var(--panel);border:1px solid var(--line);border-radius:4px;p
 summary{cursor:pointer}
 `
 
-export function build(folder) {
+export function build(folder, { html = false } = {}) {
   const source = path.join(folder, 'evidence.json')
   if (!fs.existsSync(source)) throw new EvidenceError(`${source} does not exist.`)
   let evidence
@@ -453,11 +503,11 @@ export function build(folder) {
   const decision = (item) => `${escapeHtml(item.decision)}${item.reason ? `. <span class="note">${escapeHtml(item.reason)}</span>` : ''}`
   const discovery = (item) =>
     `${escapeHtml(item.what)} <span class="note">${item.done ? `Done${item.commit ? ` in ${escapeHtml(item.commit)}` : ''}.` : 'Not done.'}</span>`
-  const html = `<!doctype html>
+  const page = () => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="agent-os-evidence" content="${escapeHtml(stamp.commit)} ${escapeHtml(stamp.diffHash)}">
+<meta name="agent-os-evidence" content="${escapeHtml(stamp.text)}">
 <title>${escapeHtml(evidence.title)}</title><style>${STYLE}</style></head><body><main>
-<p class="stamp">Evidence report · ${escapeHtml(stamp.branch)} · commit ${escapeHtml(stamp.commit.slice(0, 12))} · working diff ${escapeHtml(stamp.diffHash || 'none')} · ${new Date().toISOString()}</p>
+<p class="stamp">Evidence report · ${escapeHtml(stampLine(stamp))} · ${new Date().toISOString()}</p>
 <h1>${escapeHtml(evidence.title)}</h1>
 <p class="lede">${escapeHtml(evidence.summary)}</p>
 <div class="tally">${tally}</div>
@@ -470,6 +520,7 @@ ${renderList('Not verified', evidence.unverified, escapeHtml)}
 ${renderChanges(stamp, evidence.changes, folder)}
 </main></body></html>
 `
+  const list = (title, items, render) => (Array.isArray(items) && items.length ? [title, ...items.map((item) => `- ${render(item)}`), ''] : [])
   const summary = [
     `## ${evidence.title}`,
     '',
@@ -480,42 +531,66 @@ ${renderChanges(stamp, evidence.changes, folder)}
     '|---|---|---|',
     ...claims.map((claim) => `| ${claim.claim.replaceAll('|', '\\|')} | ${claim.verdict} | ${(claim.check ?? claim.missing ?? '').replaceAll('|', '\\|')} |`),
     '',
-    ...(evidence.unverified?.length ? ['Not verified:', ...evidence.unverified.map((item) => `- ${item}`), ''] : []),
-    `Evidence built at commit ${stamp.commit.slice(0, 12)}, working diff ${stamp.diffHash || 'none'}.`,
+    ...list('Decisions the agent took alone:', evidence.decisions, (item) => `${item.decision}${item.reason ? `. ${item.reason}` : ''}`),
+    ...list('Discoveries:', evidence.discoveries, (item) => `${item.what} ${item.done ? `Done${item.commit ? ` in ${item.commit}` : ''}.` : 'Not done.'}`),
+    ...list('Not verified:', evidence.unverified, (item) => item),
+    `Evidence built on ${stampLine(stamp)}.`,
+    '',
+    `<!-- agent-os-evidence: ${stamp.text} -->`,
     '',
   ].join('\n')
-  fs.writeFileSync(path.join(folder, 'report.html'), html)
   fs.writeFileSync(path.join(folder, 'summary.md'), summary)
-  return { report: path.join(folder, 'report.html'), summary: path.join(folder, 'summary.md'), stamp, claims: claims.length }
+  // The page is built on request. One left from an earlier build would show older claims than the summary.
+  const report = path.join(folder, 'report.html')
+  if (html) fs.writeFileSync(report, page())
+  else fs.rmSync(report, { force: true })
+  return { report: html ? report : null, summary: path.join(folder, 'summary.md'), stamp, claims: claims.length }
 }
 
 // A report is current when its stamp equals the stamp of the code as it is now.
+// The stamp is in summary.md. A folder built before that has it in report.html.
 export function check(folder) {
-  const report = path.join(folder, 'report.html')
-  if (!fs.existsSync(report)) throw new EvidenceError(`${report} does not exist. Build it first.`)
-  const match = fs.readFileSync(report, 'utf8').match(/<meta name="agent-os-evidence" content="([^"]*)">/)
-  const stamp = codeStamp(folder)
-  const current = `${stamp.commit} ${stamp.diffHash}`
-  if (!match || match[1] !== current) {
-    throw new EvidenceError(`report is older than the code. Report: ${match?.[1] ?? 'no stamp'}. Code: ${current}. Rerun the checks and rebuild.`)
-  }
+  const summary = path.join(folder, 'summary.md')
+  const page = path.join(folder, 'report.html')
+  const read = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '')
+  if (!fs.existsSync(summary) && !fs.existsSync(page)) throw new EvidenceError(`${summary} does not exist. Build it first.`)
+  const built = read(summary).match(STAMP)?.[1] ?? read(page).match(/<meta name="agent-os-evidence" content="([^"]*)">/)?.[1]
+  const current = codeStamp(folder).text
+  if (built !== current) throw new EvidenceError(`report is older than the code. Report: ${built ?? 'no stamp'}. Code: ${current}. Rerun the checks and rebuild.`)
   return current
 }
 
+// The folder a command line means. A bare name is a run, and a run's folder is in the main checkout.
+// A path into a linked worktree's own evidence folder is read as the run of that name.
+export function resolveFolder(given, cwd = process.cwd()) {
+  const direct = path.resolve(cwd, given)
+  const named = !/[\\/]/.test(given)
+  const bare = named && (!fs.existsSync(direct) || fs.existsSync(runFolder(cwd, given)))
+  const stray = bare ? null : strayEvidence(direct, worktrees(cwd))
+  if (!bare && !stray) return direct
+  const folder = runFolder(cwd, path.basename(direct))
+  if (stray && fs.existsSync(path.join(direct, 'evidence.json'))) {
+    throw new EvidenceError(`${direct} is in the worktree's own evidence folder. The run keeps its evidence in ${folder}, in the main checkout. Move the files there and build that folder.`)
+  }
+  return folder
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [folderArg, flag] = process.argv.slice(2)
+  const args = process.argv.slice(2)
+  const flags = new Set(args.filter((arg) => arg.startsWith('--')))
+  const [folderArg] = args.filter((arg) => !arg.startsWith('--'))
   if (!folderArg) {
-    console.error('usage: node evidence-report.mjs <evidence-folder> [--check]')
+    console.error('usage: node evidence-report.mjs <run or evidence-folder> [--html] [--check]')
     process.exit(2)
   }
-  const folder = path.resolve(folderArg)
   try {
-    if (flag === '--check') {
+    const folder = resolveFolder(folderArg)
+    if (flags.has('--check')) {
       console.log(`report is current: ${check(folder)}`)
     } else {
-      const result = build(folder)
-      console.log(`${result.claims} claim(s). Report: ${result.report}`)
-      console.log(`Text version for the pull request: ${result.summary}`)
+      const result = build(folder, { html: flags.has('--html') })
+      console.log(`${result.claims} claim(s). Report: ${result.summary}`)
+      if (result.report) console.log(`Page: ${result.report}`)
     }
   } catch (error) {
     if (!(error instanceof EvidenceError)) throw error

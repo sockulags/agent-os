@@ -1,10 +1,10 @@
 # Evidence report
 
-Produces `report.html`, one file the user opens to judge the work without reading code, and `summary.md` for the pull request.
+Produces `summary.md`, the report the user reads to judge the work without reading code. It is also the body of the pull request.
 
 The report is built by `scripts/evidence-report.mjs` in this plugin. The entry says where `<plugin>` is. The script refuses to build when a claim lacks the artifact its verdict needs.
 
-1. Use one evidence folder per run: `.agent-os/evidence/<run>/` in the main checkout. The folder ignores itself in git. When the change lives in another worktree, add `"code": "<path to that worktree>"` to `evidence.json`, so the report is tied to that code and goes stale when it changes.
+1. Use one evidence folder per run: `.agent-os/evidence/<run>/` in the main checkout, also when the change lives in another worktree. The folder ignores itself in git. The hook records which worktrees the run changed, so the report is tied to that code and goes stale when it changes. To tie the report to other code, name it with `"code"` in `evidence.json`, as one path or a list of paths. That replaces what the hook recorded.
 2. Run `verify-claim.md` for each claim. Save the artifacts in the folder.
 3. Write `evidence.json` in the folder.
 
@@ -44,15 +44,15 @@ The report is built by `scripts/evidence-report.mjs` in this plugin. The entry s
 }
 ```
 
-4. Under `changes.core`, list only the files that carry the change. The script lists every other changed file below them, closed.
-5. When the change has a screen, name the one video of the run under `video`. `file` is the recording and `captions` is its WebVTT file. Both sit inside the evidence folder. `drive-ui.md` says how to record them. The report plays the video above the claims and points at the file by its path. It never copies the video into the HTML, so keep the video beside the report.
+4. Under `changes.core`, list only the files that carry the change. They are what the page shows first when the user asks for it.
+5. When the change has a screen, name the one video of the run under `video`. `file` is the recording and `captions` is its WebVTT file. Both sit inside the evidence folder. `drive-ui.md` says how to record them. The report names the video by its path, so keep the video in the folder.
 6. Leave out `baseline` when a claim has no before side. The claim then shows its result alone.
-7. Build the report for one folder: `node <plugin>/scripts/evidence-report.mjs .agent-os/evidence/<short-name>`. When the gate's `run.json` sits in that folder, the report also lists what the run opened and which subagents it started.
+7. Build the report: `node <plugin>/scripts/evidence-report.mjs <short-name>`. The script finds the run's folder in the main checkout from any worktree. Add `--html` only when the user asks for a page. It writes `report.html` beside the report, which shows each artifact, plays the video, and lists the diff of at most forty files.
 8. If the script refuses, fix the evidence. Do not change a verdict to make it build. The build fails when a subfolder holds files that no claim, the video, or the baseline refers to. Delete that subfolder or refer to its files from `evidence.json`. This keeps captures from an earlier fix round out of the report.
-9. Set `lang` under `video` to the language of the captions. The report has a button that reads each caption aloud with a voice the browser has, and holds the video while a line is still being read. The voice depends on the browser and the system, so say in the reply that nobody has listened to it unless someone has.
-10. Open `report.html` in a browser once and look at it. Check that each screenshot shows what its claim says. Play the video and check that each caption names the claim it shows.
+9. Set `lang` under `video` to the language of the captions. The page has a button that reads each caption aloud with a voice the browser has, and holds the video while a line is still being read. The voice depends on the browser and the system, so say in the reply that nobody has listened to it unless someone has.
+10. Read `summary.md` once as the user will. Open each screenshot and check that it shows what its claim says. Play the video and check that each caption names the claim it shows.
 11. After any later change to the code, rerun the checks and rebuild. `--check` tells you when the report is older than the code.
 
 Write for a reader who has five minutes and has not seen the diff. Put what changed for the user in `summary`. Put each thing they must decide in `decisions` or `unverified`.
 
-Returns: the path of `report.html`, the path of `summary.md`, and the count of each verdict.
+Returns: the path of `summary.md`, its claims table, and the count of each verdict.

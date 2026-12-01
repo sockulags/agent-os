@@ -42,7 +42,7 @@ function write(folder, evidence) {
 test('builds a report that needs no network and ignores itself in git', () => {
   const { folder } = repo()
   write(folder, { claims: [claim()] })
-  const result = build(folder)
+  const result = build(folder, { html: true })
   const html = fs.readFileSync(result.report, 'utf8')
   assert.match(html, /data:image\/png;base64,/)
   assert.doesNotMatch(html, /(src|href)="https?:/)
@@ -71,12 +71,12 @@ test('refuses an artifact that is missing, empty, or outside the folder', () => 
 test('a claim with only a result shows one column and no before side', () => {
   const { folder } = repo()
   write(folder, { claims: [claim({ baseline: undefined })] })
-  const html = fs.readFileSync(build(folder).report, 'utf8')
+  const html = fs.readFileSync(build(folder, { html: true }).report, 'utf8')
   assert.match(html, /<div class="sides one"><div class="side"><h4>Result<\/h4><img /)
   assert.doesNotMatch(html, /<h4>Before<\/h4>/)
   assert.doesNotMatch(html, /Nothing captured/)
   write(folder, { claims: [claim({ baseline: { image: 'treatment/after.png' } })] })
-  assert.match(fs.readFileSync(build(folder).report, 'utf8'), /<h4>Before<\/h4>/)
+  assert.match(fs.readFileSync(build(folder, { html: true }).report, 'utf8'), /<h4>Before<\/h4>/)
 })
 
 test('refuses INCONCLUSIVE that does not say what is missing', () => {
@@ -94,7 +94,7 @@ test('shows the video above the claims by relative path, with its captions as a 
   fs.writeFileSync(path.join(folder, 'video run', 'run.webm'), 'not a real video')
   fs.writeFileSync(path.join(folder, 'video run', 'run.vtt'), 'WEBVTT\n\n00:00:00.000 --> 00:00:02.500\nThe value is shown\n')
   write(folder, { video: { file: 'video run/run.webm', captions: 'video run/run.vtt', title: 'The form' }, claims: [claim()] })
-  const result = build(folder)
+  const result = build(folder, { html: true })
   const html = fs.readFileSync(result.report, 'utf8')
   // The captions sit inside the page, since a browser refuses a subtitle file beside a report opened from disk.
   assert.match(html, /<source src="video%20run\/run\.webm" type="video\/webm"><track kind="subtitles" [^>]*src="data:text\/vtt;base64,[A-Za-z0-9+/=]+">/)
@@ -103,7 +103,7 @@ test('shows the video above the claims by relative path, with its captions as a 
   assert.doesNotMatch(html, /data:video/)
   assert.match(fs.readFileSync(result.summary, 'utf8'), /^Video: video run\/run\.webm$/m)
   write(folder, { video: { file: 'video run/run.webm' }, claims: [claim()] })
-  assert.doesNotMatch(fs.readFileSync(build(folder).report, 'utf8'), /<track/)
+  assert.doesNotMatch(fs.readFileSync(build(folder, { html: true }).report, 'utf8'), /<track/)
 })
 
 test('refuses a video or captions that are missing, outside the folder, or not WebVTT', () => {
@@ -120,9 +120,9 @@ test('refuses a video or captions that are missing, outside the folder, or not W
 test('lists what run.json says the run opened and started, and builds without it', () => {
   const { folder } = repo()
   write(folder, { claims: [claim()] })
-  assert.doesNotMatch(fs.readFileSync(build(folder).report, 'utf8'), /What the run opened/)
+  assert.doesNotMatch(fs.readFileSync(build(folder, { html: true }).report, 'utf8'), /What the run opened/)
   fs.writeFileSync(path.join(folder, 'run.json'), '{ not json')
-  assert.doesNotMatch(fs.readFileSync(build(folder).report, 'utf8'), /What the run opened/)
+  assert.doesNotMatch(fs.readFileSync(build(folder, { html: true }).report, 'utf8'), /What the run opened/)
   fs.writeFileSync(
     path.join(folder, 'run.json'),
     JSON.stringify({
@@ -134,7 +134,7 @@ test('lists what run.json says the run opened and started, and builds without it
       subagents: [{ role: 'builder', model: 'opus' }, { role: 'reviewer', model: 'opus' }, { role: 'builder', model: 'opus' }, { role: '<b>x</b>' }],
     }),
   )
-  const html = fs.readFileSync(build(folder).report, 'utf8')
+  const html = fs.readFileSync(build(folder, { html: true }).report, 'utf8')
   assert.ok(html.indexOf('<h2>Claims</h2>') < html.indexOf('What the run opened and started'))
   assert.match(html, /<b>Journey:<\/b> something new/)
   assert.match(html, /<b>Stages:<\/b> investigation, feature/)
@@ -143,7 +143,7 @@ test('lists what run.json says the run opened and started, and builds without it
   assert.match(html, /<h3>Principles opened \(1\)<\/h3>/)
   assert.match(html, /<li>2 × builder on opus<\/li><li>1 × reviewer on opus<\/li><li>1 × &lt;b&gt;x&lt;\/b&gt; on no model given<\/li>/)
   fs.writeFileSync(path.join(folder, 'run.json'), JSON.stringify({ journey: 'bug', opened: 'not a list' }))
-  assert.match(fs.readFileSync(build(folder).report, 'utf8'), /<b>Journey:<\/b> bug/)
+  assert.match(fs.readFileSync(build(folder, { html: true }).report, 'utf8'), /<b>Journey:<\/b> bug/)
 })
 
 test('refuses a folder of files that nothing refers to, and accepts the run baseline', () => {
@@ -171,7 +171,7 @@ test('escapes claims, notes, artifact text, and diffs', () => {
     decisions: [{ decision: '<b>bold</b>', reason: '<script>alert(5)</script>' }],
     changes: { core: [{ file: 'app.js', note: '<script>alert(6)</script>' }] },
   })
-  const html = fs.readFileSync(build(folder).report, 'utf8')
+  const html = fs.readFileSync(build(folder, { html: true }).report, 'utf8')
   assert.doesNotMatch(html, /<script/i)
   assert.doesNotMatch(html, /<img src=x/)
   assert.match(html, /&lt;script&gt;alert\(1\)/)
@@ -191,7 +191,7 @@ test('leaves the evidence folder out of the diff section', () => {
   const { folder, top } = repo()
   fs.writeFileSync(path.join(top, 'app.js'), 'export const value = 2\n')
   write(folder, { claims: [claim()] })
-  const html = fs.readFileSync(build(folder).report, 'utf8')
+  const html = fs.readFileSync(build(folder, { html: true }).report, 'utf8')
   assert.match(html, /<code>app\.js<\/code>/)
   assert.doesNotMatch(html, /evidence\/case\/evidence\.json/)
 })

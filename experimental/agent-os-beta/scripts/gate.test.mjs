@@ -205,21 +205,6 @@ test('begin makes the evidence folder ignore itself in git', () => {
   assert.equal(execFileSync('git', ['-C', folder, 'status', '--porcelain'], { encoding: 'utf8' }), '')
 })
 
-test('a change in another worktree of the repository counts, by edit and by shell', () => {
-  const { folder, run } = repository()
-  const other = `${folder}-unit`
-  run('worktree', 'add', '-q', '-b', 'unit', other)
-  prompt('w1', '/agent-os-beta:work change a', folder)
-  begin('w1', FEATURE('worktree'), folder)
-  assert.deepEqual(stop('w1', folder), {})
-  fs.writeFileSync(path.join(other, 'a.txt'), 'two\n')
-  assert.equal(stop('w1', folder).decision, 'block')
-  prompt('w2', '/agent-os-beta:work change a', folder)
-  begin('w2', FEATURE('worktree-edit'), folder)
-  tool('w2', 'Edit', { file_path: path.join(other, 'b.txt') }, folder)
-  assert.equal(stop('w2', folder).decision, 'block')
-})
-
 test('a run that delivers units needs a current run log, and the report only after the last unit', () => {
   const { folder } = repository()
   prompt('u1', '/agent-os-beta:work deliver the plan', folder)
@@ -333,18 +318,6 @@ test('other shell commands pass through, and a gate command is parsed', () => {
   assert.equal(parseCommand('node gate.mjs endless'), null)
   const parsed = parseCommand(`node 'C:/p/gate.mjs' begin --journey it-is-broken --stage bug-fix --run crash --baseline 'a b/c.txt'`)
   assert.deepEqual({ ...parsed }, { verb: 'begin', journey: 'it-is-broken', stage: 'bug-fix', run: 'crash', baseline: 'a b/c.txt', noTaskList: null })
-})
-
-test('a gate command the hook could not read is picked up from the file the script leaves', () => {
-  const { folder } = repository()
-  prompt('p1', '$work change a', folder)
-  assert.ok(denied(tool('p1', 'apply_patch', { input: '*** Begin Patch\n*** Update File: a.txt\n*** End Patch\n' }, folder)))
-  assert.throws(() => execFileSync(process.execPath, [script, 'begin', '--journey', 'no-such', '--stage', 'feature', '--run', 'x'], { cwd: folder, stdio: 'pipe' }))
-  execFileSync(process.execPath, [script, 'begin', '--journey', 'something-new', '--stage', 'feature', '--run', 'pending'], { cwd: folder, stdio: 'pipe' })
-  const codex = { hook_event_name: 'PreToolUse', session_id: 'p1', turn_id: 't', tool_name: 'apply_patch', tool_input: { input: '*** Begin Patch\n*** Update File: a.txt\n*** End Patch\n' }, cwd: folder }
-  assert.deepEqual(handle(codex), {})
-  assert.equal(fs.existsSync(path.join(folder, '.agent-os', 'evidence', '.gate.json')), false)
-  assert.equal(runJson(folder, 'pending').stage, 'feature')
 })
 
 test('the scan reads subagent files, takes the role from the brief, and sees a bare path after a move into the entry folder', () => {

@@ -151,16 +151,17 @@ To try the beta in another repository, read `trial-policy.md` first.
 
 ```
 node experimental/agent-os-beta/scripts/lint-contract.mjs
-node --test experimental/agent-os-beta/scripts/evidence-report.test.mjs experimental/agent-os-beta/scripts/gate.test.mjs experimental/agent-os-beta/scripts/check-guide.test.mjs experimental/agent-os-beta/scripts/verify-app.test.mjs experimental/agent-os-beta/scripts/record-video.test.mjs
+node --test experimental/agent-os-beta/scripts/evidence-report.test.mjs experimental/agent-os-beta/scripts/gate.test.mjs experimental/agent-os-beta/scripts/gate-worktree.test.mjs experimental/agent-os-beta/scripts/check-guide.test.mjs experimental/agent-os-beta/scripts/verify-app.test.mjs experimental/agent-os-beta/scripts/record-video.test.mjs
 ```
 
 ## Evidence reports
 
-A run that changes code ends in `.agent-os/evidence/<short-name>/report.html` in the project. The folder ignores itself in git, so screenshots are never committed. `summary.md` beside it is the text version for a pull request.
+A run that changes code ends in `.agent-os/evidence/<short-name>/summary.md` in the project's main checkout, also when the work was done in another worktree. The folder ignores itself in git, so screenshots are never committed. `summary.md` is the report and the body of the pull request. `--html` builds `report.html` beside it, a page with the artifacts, the video, and the diff.
 
 ```
-node experimental/agent-os-beta/scripts/evidence-report.mjs <evidence-folder>
-node experimental/agent-os-beta/scripts/evidence-report.mjs <evidence-folder> --check
+node experimental/agent-os-beta/scripts/evidence-report.mjs <run>
+node experimental/agent-os-beta/scripts/evidence-report.mjs <run> --html
+node experimental/agent-os-beta/scripts/evidence-report.mjs <run> --check
 ```
 
 The script refuses to build when a verdict has no artifact behind it. `--check` fails when the code changed after the report was built.
@@ -177,7 +178,8 @@ skills/work/tools/            one file per tool
 skills/work/principles/       one file per principle
 scripts/lint-contract.mjs
 scripts/gate.mjs               the hook
-scripts/evidence-report.mjs    builds report.html
+scripts/evidence-report.mjs    builds summary.md, the report
+scripts/run-folder.mjs         where a run keeps its files, and which worktree a path is in
 scripts/install-codex.mjs      installs the beta for Codex in one project
 hooks/hooks.json
 .codex-plugin/plugin.json

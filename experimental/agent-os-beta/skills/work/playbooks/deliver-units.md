@@ -13,4 +13,4 @@ Use this when the user said yes to a plan from `playbooks/initiative.md` or `pla
 
 Hands over: nothing. `playbooks/evidence-and-pr.md` in step 6 ends the journey.
 
-**Reply:** the path of `report.html`, the run log path, one line per unit with its check result, what the review of the whole found, and the units that wait for the user's word.
+**Reply:** the claims table from `summary.md` with its path, the run log path, one line per unit with its check result, what the review of the whole found, and the units that wait for the user's word.
