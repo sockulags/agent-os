@@ -18,7 +18,9 @@ One headless run in Claude Code on 2026-12-01, against a scratch repository with
 - The run started no reviewer and opened neither `tools/deslop.md` nor `tools/no-comments.md`, although a trigger asks for all three before the report. The hook now refuses the stop of a run that changed files and started no reviewer. The two tools are still held by text only.
 - The log line missed the files the builder opened and the playbook that was read before the stage began. Both are fixed: the scan reads the subagent files beside the transcript and starts where the session opened the run.
 
-Not run after the rebuild: Codex, the ten commands, a resume in a new session, `deliver-units`, and `scripts/record-video.mjs`, which has never driven a browser.
+`scripts/record-video.mjs` recorded a real video the same day, of a small test page with three steps, with Playwright installed in a scratch project. The report played it. Two faults showed and are fixed. The caption sat at the bottom edge, under the player's controls, and now sits above them. A browser loaded no subtitle file beside a report opened from disk, so the captions now go into the page and are listed under the video.
+
+Not run after the rebuild: Codex, the ten commands, a resume in a new session, `deliver-units`, and a video of a real app with a login.
 
 ## State
 

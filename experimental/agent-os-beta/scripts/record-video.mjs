@@ -99,8 +99,9 @@ function showBanner([id, text]) {
     banner.id = id
     banner.setAttribute('aria-hidden', 'true')
     Object.assign(banner.style, {
-      position: 'fixed', left: '0', right: '0', bottom: '0', zIndex: '2147483647', padding: '14px 24px',
-      background: 'rgba(12, 14, 16, 0.86)', color: '#fff', font: '600 20px/1.35 system-ui, sans-serif', textAlign: 'center', pointerEvents: 'none',
+      // Kept clear of the bottom edge, where a video player draws its controls over the picture.
+      position: 'fixed', left: '10%', right: '10%', bottom: '84px', zIndex: '2147483647', padding: '14px 24px', borderRadius: '10px',
+      background: 'rgba(12, 14, 16, 0.9)', color: '#fff', font: '600 22px/1.35 system-ui, sans-serif', textAlign: 'center', pointerEvents: 'none',
     })
     document.documentElement.appendChild(banner)
   }

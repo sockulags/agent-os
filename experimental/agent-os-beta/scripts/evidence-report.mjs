@@ -211,10 +211,15 @@ const VIDEO_TYPES = { '.webm': 'video/webm', '.mp4': 'video/mp4', '.ogv': 'video
 function renderVideo(folder, video) {
   if (!video) return ''
   const type = VIDEO_TYPES[path.extname(video.file).toLowerCase()]
-  const track = video.captions ? `<track kind="subtitles" default srclang="en" label="Captions" src="${escapeHtml(relativeUrl(folder, video.captions))}">` : ''
+  // A browser refuses a subtitle file beside a report that is opened from disk, so the captions go into the page.
+  const vtt = video.captions ? fs.readFileSync(video.captions, 'utf8') : ''
+  const track = vtt ? `<track kind="subtitles" srclang="en" label="Captions" src="data:text/vtt;base64,${Buffer.from(vtt).toString('base64')}">` : ''
+  const cues = [...vtt.matchAll(/(\d\d:\d\d:\d\d)\.\d+ --> [^\r\n]*\r?\n([^\r\n]+)/g)]
+  const list = cues.length ? `<ol class="cues">${cues.map(([, at, text]) => `<li><code>${escapeHtml(at.replace(/^00:/, ''))}</code> ${escapeHtml(text)}</li>`).join('')}</ol>` : ''
   return `<section class="video"><h2>${escapeHtml(video.title || 'The run on video')}</h2>
 <video controls preload="metadata"><source src="${escapeHtml(relativeUrl(folder, video.file))}"${type ? ` type="${type}"` : ''}>${track}</video>
-<p class="note">The video file sits beside this report: <code>${escapeHtml(path.relative(folder, video.file).split(path.sep).join('/'))}</code>.</p>
+${list}
+<p class="note">The video file sits beside this report: <code>${escapeHtml(path.relative(folder, video.file).split(path.sep).join('/'))}</code>.${vtt ? ' Its captions are also a subtitle track you can turn on in the player.' : ''}</p>
 </section>`
 }
 

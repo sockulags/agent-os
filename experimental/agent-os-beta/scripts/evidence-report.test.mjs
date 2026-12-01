@@ -96,7 +96,9 @@ test('shows the video above the claims by relative path, with its captions as a 
   write(folder, { video: { file: 'video run/run.webm', captions: 'video run/run.vtt', title: 'The form' }, claims: [claim()] })
   const result = build(folder)
   const html = fs.readFileSync(result.report, 'utf8')
-  assert.match(html, /<source src="video%20run\/run\.webm" type="video\/webm"><track kind="subtitles" default [^>]*src="video%20run\/run\.vtt">/)
+  // The captions sit inside the page, since a browser refuses a subtitle file beside a report opened from disk.
+  assert.match(html, /<source src="video%20run\/run\.webm" type="video\/webm"><track kind="subtitles" [^>]*src="data:text\/vtt;base64,[A-Za-z0-9+/=]+">/)
+  assert.match(html, /<ol class="cues"><li><code>00:00<\/code> The value is shown<\/li><\/ol>/)
   assert.ok(html.indexOf('<video') < html.indexOf('<h2>Claims</h2>'))
   assert.doesNotMatch(html, /data:video/)
   assert.match(fs.readFileSync(result.summary, 'utf8'), /^Video: video run\/run\.webm$/m)
