@@ -17,4 +17,6 @@ Use this after a push, when the project's pipeline runs outside the host, such a
 7. Never start, rerun, or cancel a run without the user's yes in this conversation. Ask with what the run costs in time and what local check already passed.
 8. After a fix, rebuild the evidence report per `playbooks/evidence-and-pr.md` and give the pipeline result its own claim with the run's name and commit.
 
+Hands over: the pipeline result for the commit, to `playbooks/land.md` when the user says to merge.
+
 **Reply:** the run, its commit, and its state. For a failure, the task that failed, the cause with the saved log, which of the four kinds it is, and what you ran locally. Then the one thing the user must decide.

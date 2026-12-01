@@ -4,13 +4,10 @@
 
 Use this for a question about how the code works, why it was built this way, or whether a claim about it is true. The result is a cited explanation or a recommendation.
 
-1. State the question you will answer and what would count as an answer.
-2. For how the code works, run `tools/how.md`.
-3. For why the code is this way, run `tools/why.md`. Run it together with step 2 when the question asks both.
-4. Open the lines each finding cites and confirm they say what the finding claims. Drop a finding you cannot confirm.
-5. When the question is a choice between options, give a recommendation and a table with one row per option: what it gets, what it costs.
-6. When the user's premise is wrong, say so first and show the line that contradicts it.
+1. Read the code the question is about with `tools/how.md`. For a question about motive, add `tools/why.md`. Run both together when the question asks both.
+2. Write the answer: how it works, where things live, what surprised you. For a choice between options, give a recommendation and a table with one row per option: what it gets, what it costs. When the user's premise is wrong, say so first and show the line that contradicts it.
+3. Open the lines each finding cites and confirm they say what the finding claims. Drop a finding you cannot confirm. Make no commit, no branch, and no pull request.
 
-No commit, no branch, no pull request. If the answer shows a change is needed, name the playbook that would make it and stop.
+Hands over: the cited account, to `playbooks/prototype.md` when a choice is open and to `playbooks/feature.md` when the path is clear. Go on only when the goal asked for the change or the user says yes.
 
 **Reply:** the answer in the first sentence, then how it works, where things live, what surprised you, each with `file:line`. Mark each statement `read` when you opened the line and `inferred` when you did not. End with what the code and its history do not answer.

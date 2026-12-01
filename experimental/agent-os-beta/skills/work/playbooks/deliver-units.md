@@ -1,0 +1,15 @@
+# Deliver units
+
+**You own the order, the run log, and the evidence for the whole. Subagents build and review each unit.**
+
+Use this when the user said yes to a plan from `playbooks/initiative.md` or `playbooks/multi-unit-plan.md`.
+
+1. Record the base branch and open the run log, with one row per unit: unit, issue, branch, pull request, check result, next step. Keep the run log in the repository, not in the session's temp folder, so a new session can resume from it.
+2. For each unit in order, run `playbooks/feature.md` steps 1 to 6 in the unit's own worktree. Put the unit's target shape in the builder's brief.
+3. End each unit with its tests and a review by a subagent that did not write it. Write one line in the run log. Give no verdict and capture no images for the user.
+4. Give a unit that cannot be undone the full `playbooks/evidence-and-pr.md` before it merges. Push, open a pull request, and merge only on the user's word.
+5. When the last unit is in, run `playbooks/evidence-and-pr.md` once on the last commit. Its one video shows the app on the project branch and every view the units touched. Its claims test every unit's requirements again.
+
+Hands over: nothing. `playbooks/evidence-and-pr.md` in step 5 ends the journey.
+
+**Reply:** the path of `report.html`, the run log path, one line per unit with its check result, and the units that wait for the user's word.

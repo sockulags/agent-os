@@ -13,4 +13,6 @@ Use this only after the user has said, in this conversation, to merge one named 
 7. Confirm the merge on the base branch. Report the merge commit.
 8. Stop. Deploying, tagging, releasing, and closing tracker items each need their own yes.
 
+Hands over: nothing. The merge ends the journey, and each step after it needs its own yes.
+
 **Reply:** what was merged and where, the checks and approvals it rested on, and what the merge has started in the project. When you stopped early, the one thing that blocked it.

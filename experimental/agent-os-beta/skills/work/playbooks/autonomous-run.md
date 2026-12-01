@@ -2,17 +2,16 @@
 
 **You own the stop condition. You define done, then drive to it.**
 
-Use this when the user leaves and wants the work to continue. The user's words "keep going", "don't stop", or "I'm stepping away" start it.
+Use this when the user leaves and wants the work to continue. The user's words "keep going", "don't stop", or "I'm stepping away" start it. It wraps the journey the goal belongs to.
 
 1. State the stop condition as a check that passes or fails: the tests pass, the reproduction is fixed, the count of old callers is zero. A length of time is not a stop condition.
 2. Agree the limits before the user leaves: the branch or worktree, what you may commit, and when to give up. The never-list in `SKILL.md` still holds. Nothing is pushed, merged, or sent.
 3. Pick how the run continues. In a session that stays open, work through the task list. When the host offers a way to repeat a prompt on an interval, use it with the stop condition as the prompt. Say which one you used.
-4. Each round makes the smallest change the evidence supports, runs the check, keeps the change if the check moved, and reverts it if not.
-5. Log each round with `tools/decision-log.md`.
-6. A discovery that serves the goal is yours to fix, as its own unit. Return to the stop condition after each one.
-7. A plateau is not a stop. Change approach. Report a real dead end instead of spinning. Never relax the stop condition to declare success.
-8. End with `playbooks/evidence-and-pr.md` and `tools/catch-up.md`.
+4. Each round makes the smallest change the evidence supports, runs the check, keeps the change if the check moved, and reverts it if not. Log each round with `tools/decision-log.md`, as the trigger for long work requires.
+5. A discovery that serves the goal is yours to fix, as its own unit. Return to the stop condition after each one.
+6. A plateau is not a stop. Change approach. Report a real dead end instead of spinning. Never relax the stop condition to declare success.
+7. Run `playbooks/evidence-and-pr.md`.
 
-The beta has no hook that holds a session open until the stop condition is met. The run ends when the session ends.
+Hands over: nothing. It wraps a journey, and step 7 ends that journey.
 
 **Reply:** the stop condition, the rounds run, what was kept and what was reverted, the state of the stop condition, and the log path.
