@@ -12,7 +12,7 @@ The report is built by `scripts/evidence-report.mjs` in this plugin. The entry s
 {
   "title": "what was done, as the user would say it",
   "summary": "two or three sentences on what changed for the user",
-  "video": { "file": "video/run.webm", "captions": "video/run.vtt", "title": "optional, one line" },
+  "video": { "file": "video/run.webm", "captions": "video/run.vtt", "title": "optional, one line", "lang": "sv" },
   "claims": [
     {
       "claim": "a statement that could have failed",
@@ -49,8 +49,9 @@ The report is built by `scripts/evidence-report.mjs` in this plugin. The entry s
 6. Leave out `baseline` when a claim has no before side. The claim then shows its result alone.
 7. Build the report for one folder: `node <plugin>/scripts/evidence-report.mjs .agent-os/evidence/<short-name>`. When the gate's `run.json` sits in that folder, the report also lists what the run opened and which subagents it started.
 8. If the script refuses, fix the evidence. Do not change a verdict to make it build. The build fails when a subfolder holds files that no claim, the video, or the baseline refers to. Delete that subfolder or refer to its files from `evidence.json`. This keeps captures from an earlier fix round out of the report.
-9. Open `report.html` in a browser once and look at it. Check that each screenshot shows what its claim says. Play the video and check that each caption names the claim it shows.
-10. After any later change to the code, rerun the checks and rebuild. `--check` tells you when the report is older than the code.
+9. Set `lang` under `video` to the language of the captions. The report has a button that reads each caption aloud with a voice the browser has, and holds the video while a line is still being read. The voice depends on the browser and the system, so say in the reply that nobody has listened to it unless someone has.
+10. Open `report.html` in a browser once and look at it. Check that each screenshot shows what its claim says. Play the video and check that each caption names the claim it shows.
+11. After any later change to the code, rerun the checks and rebuild. `--check` tells you when the report is older than the code.
 
 Write for a reader who has five minutes and has not seen the diff. Put what changed for the user in `summary`. Put each thing they must decide in `decisions` or `unverified`.
 

@@ -105,7 +105,8 @@ export function readVideo(folder, video) {
   const file = artifactPath(folder, video.file, 'video')
   const captions = video.captions === undefined || video.captions === null ? null : artifactPath(folder, video.captions, 'video captions')
   if (captions && path.extname(captions).toLowerCase() !== '.vtt') throw new EvidenceError(`video captions: "${video.captions}" is not a .vtt file.`)
-  return { file, captions, title: typeof video.title === 'string' ? video.title.trim() : '' }
+  if (video.lang !== undefined && !/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/.test(String(video.lang))) throw new EvidenceError(`video lang: "${video.lang}" is not a language tag such as "sv" or "en-GB".`)
+  return { file, captions, title: typeof video.title === 'string' ? video.title.trim() : '', lang: video.lang ?? 'en' }
 }
 
 // run.json is written by the gate. A missing or unreadable file means the report has no run section.
@@ -213,15 +214,76 @@ function renderVideo(folder, video) {
   const type = VIDEO_TYPES[path.extname(video.file).toLowerCase()]
   // A browser refuses a subtitle file beside a report that is opened from disk, so the captions go into the page.
   const vtt = video.captions ? fs.readFileSync(video.captions, 'utf8') : ''
-  const track = vtt ? `<track kind="subtitles" srclang="en" label="Captions" src="data:text/vtt;base64,${Buffer.from(vtt).toString('base64')}">` : ''
+  const track = vtt ? `<track kind="subtitles" srclang="${escapeHtml(video.lang)}" label="Captions" src="data:text/vtt;base64,${Buffer.from(vtt).toString('base64')}">` : ''
   const cues = [...vtt.matchAll(/(\d\d:\d\d:\d\d)\.\d+ --> [^\r\n]*\r?\n([^\r\n]+)/g)]
   const list = cues.length ? `<ol class="cues">${cues.map(([, at, text]) => `<li><code>${escapeHtml(at.replace(/^00:/, ''))}</code> ${escapeHtml(text)}</li>`).join('')}</ol>` : ''
+  const narrate = vtt ? `<p class="narrate"><button type="button" id="narrate" aria-pressed="false">Read the captions aloud</button> <span id="narrate-status" role="status"></span></p>` : ''
   return `<section class="video"><h2>${escapeHtml(video.title || 'The run on video')}</h2>
-<video controls preload="metadata"><source src="${escapeHtml(relativeUrl(folder, video.file))}"${type ? ` type="${type}"` : ''}>${track}</video>
-${list}
-<p class="note">The video file sits beside this report: <code>${escapeHtml(path.relative(folder, video.file).split(path.sep).join('/'))}</code>.${vtt ? ' Its captions are also a subtitle track you can turn on in the player.' : ''}</p>
+<video controls preload="metadata" data-lang="${escapeHtml(video.lang)}"><source src="${escapeHtml(relativeUrl(folder, video.file))}"${type ? ` type="${type}"` : ''}>${track}</video>
+${narrate}${list}
+<p class="note">The video file sits beside this report: <code>${escapeHtml(path.relative(folder, video.file).split(path.sep).join('/'))}</code>.${vtt ? ' Its captions are drawn in the picture. The button reads them with a voice this browser has.' : ''}</p>
+${vtt ? `<script>${NARRATION}</script>` : ''}
 </section>`
 }
+
+// Runs in the report. Reads each caption with the browser's own voice when the video reaches it.
+// When a line is still being read as the next one starts, the video waits for the voice.
+const NARRATION = `(() => {
+  const video = document.querySelector('.video video')
+  const button = document.getElementById('narrate')
+  const status = document.getElementById('narrate-status')
+  const track = video.textTracks[0]
+  if (!track || !('speechSynthesis' in window)) {
+    button.disabled = true
+    status.textContent = 'This browser cannot read text aloud.'
+    return
+  }
+  track.mode = 'hidden'
+  const lang = video.dataset.lang
+  const voice = () => speechSynthesis.getVoices().find((item) => item.lang.toLowerCase().startsWith(lang.toLowerCase()))
+  let on = false
+  let waiting = false
+  const say = (text) => {
+    const line = new SpeechSynthesisUtterance(text)
+    line.lang = lang
+    if (voice()) line.voice = voice()
+    line.onend = () => {
+      if (!waiting) return
+      waiting = false
+      video.play()
+    }
+    speechSynthesis.speak(line)
+  }
+  track.addEventListener('cuechange', () => {
+    const cue = track.activeCues[0]
+    if (!on || !cue) return
+    if (speechSynthesis.speaking) {
+      waiting = true
+      video.pause()
+    }
+    say(cue.text)
+  })
+  video.addEventListener('pause', () => {
+    if (!waiting) speechSynthesis.cancel()
+  })
+  video.addEventListener('seeking', () => {
+    waiting = false
+    speechSynthesis.cancel()
+  })
+  button.addEventListener('click', () => {
+    on = !on
+    button.setAttribute('aria-pressed', String(on))
+    button.textContent = on ? 'Stop reading aloud' : 'Read the captions aloud'
+    if (!on) {
+      waiting = false
+      speechSynthesis.cancel()
+      return
+    }
+    status.textContent = voice() ? '' : 'This browser has no voice for "' + lang + '". It reads with its default voice.'
+    video.currentTime = 0
+    video.play()
+  })
+})()`
 
 const OPENED_GROUPS = [
   ['Playbooks', 'playbooks'],
@@ -338,6 +400,10 @@ pre{background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:
 .sides.one{grid-template-columns:1fr}
 @media (max-width:700px){.sides{grid-template-columns:1fr}}
 .video video{width:100%;max-height:80vh;background:#000;border-radius:6px;display:block}
+.narrate{margin:10px 0 0}
+.narrate button{font:inherit;padding:6px 14px;border-radius:6px;border:1px solid currentColor;background:transparent;color:inherit;cursor:pointer}
+.narrate button[aria-pressed="true"]{background:#1d2a33;color:#fff}
+.cues{margin:10px 0 0;padding-left:22px}
 .side{min-width:0}
 .side img{max-width:100%;height:auto;border:1px solid var(--line);border-radius:4px;display:block}
 .none,.note{color:var(--muted);font-size:13.5px}

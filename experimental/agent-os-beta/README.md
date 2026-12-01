@@ -46,6 +46,12 @@ The last four things that had not run were run later the same day.
 - **`deliver-units`, in Claude Code.** A plan with three units was delivered in three commits. Each unit had a builder on a cheaper model and a reviewer on `opus`, and the run ended with one report and no refused stop. Two faults showed and are fixed. The run wrote no run log, since every turn ended while a subagent worked and the stop rule never asked for it. A run that delivered units now cannot open another stage with no run log, and the playbook names the file. A run name followed by `;` on the same shell line was read with the mark in it.
 - **A video of a real app with a login.** In e-forms, a new `.agent-os/verify/app.mjs` starts the app, logs in as a test persona through agent-id, and records four views with captions. The report played it. The first recording held a login wait of 24 seconds and showed captions over pages that were still loading. The script now runs the whole plan once before it records, starts the recording already logged in, and draws a caption when the view has settled. That work is one commit on the branch `chore/verify-video` in the e-forms repository and is not part of this package.
 
+After the user had watched the e-forms video, three things changed in both video scripts and in the report.
+
+- **Subtitles as on film.** A caption is cut into short lines, two at most at a time, shown one after the other near the bottom while the view stays. Each line stays for its reading time. A long sentence is cut into parts of even length.
+- **A text the view must show.** One caption in the first video named the wrong thing, since it was written before anyone had seen the view. A step now takes `expect`, and the run stops before any video exists when the view does not show that text. This was tried with the wrong caption and stopped it.
+- **Read aloud.** The report has a button that reads each caption with a voice the browser has, and holds the video while a line is still being read. This was tried with a stand-in voice in a test browser: each line was sent to the voice in Swedish when the video reached it. Nobody has listened to a real voice yet.
+
 Open after these runs:
 
 - `scripts/record-video.mjs` in this package now has the same order as the e-forms script: the plan runs once with no recording, and a caption is drawn when the view has settled. It was recorded again against the test page. It has no login step of its own.

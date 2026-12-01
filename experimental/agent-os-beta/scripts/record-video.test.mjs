@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
-import { DEFAULT_HOLD, PlanError, cueTimes, loadPlaywright, toVtt, validatePlan, vttTimestamp } from './record-video.mjs'
+import { DEFAULT_HOLD, PlanError, cueTimes, loadPlaywright, toVtt, validatePlan, vttTimestamp, subtitleLines, readingTime } from './record-video.mjs'
 
 const plan = (extra = {}) => ({
   url: 'http://localhost:3000',
@@ -61,4 +61,27 @@ test('WebVTT has one numbered cue per step with HH:MM:SS.mmm times', () => {
 test('loadPlaywright returns null in a project without Playwright', () => {
   const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'record-video-'))
   assert.equal(loadPlaywright(empty), null)
+})
+
+test('a caption is cut into film subtitles of even length, at a sentence end first', () => {
+  assert.deepEqual(subtitleLines('The list shows three rows. A new row is added at the top.'), ['The list shows three rows.', 'A new row is added at the top.'])
+  const long = subtitleLines('The overview shows how many submissions came in and how many forms are published right now.')
+  assert.equal(long.length, 2)
+  assert.ok(long.every((line) => line.length <= 84))
+  assert.ok(Math.abs(long[0].length - long[1].length) < 30)
+  assert.deepEqual(subtitleLines('Short line.'), ['Short line.'])
+})
+
+test('a subtitle stays for its reading time, within limits', () => {
+  assert.equal(readingTime('Hi.'), 1600)
+  assert.equal(readingTime('x'.repeat(60)), 4000)
+  assert.equal(readingTime('x'.repeat(400)), 7000)
+})
+
+test('a step takes a list of subtitle lines and a text the view must show', () => {
+  const plan = validatePlan({ out: 'o', url: 'http://localhost:1', steps: [{ caption: ['First line', ' Second line '], expect: ' Heading ', action: 'goto' }] })
+  assert.deepEqual(plan.steps[0].lines, ['First line', 'Second line'])
+  assert.equal(plan.steps[0].expect, 'Heading')
+  assert.throws(() => validatePlan({ out: 'o', url: 'http://localhost:1', steps: [{ caption: 'x', expect: '', action: 'goto' }] }), /expect/)
+  assert.throws(() => validatePlan({ out: 'o', url: 'http://localhost:1', steps: [{ caption: [], action: 'goto' }] }), /caption/)
 })

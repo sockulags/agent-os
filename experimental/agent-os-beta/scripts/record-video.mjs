@@ -3,7 +3,9 @@
 //
 //   node record-video.mjs <plan.json>
 //
-// The plan: { "url", "viewport": { "width", "height" }, "out", "steps": [{ "caption", "action", "target", "value", "hold" }] }.
+// The plan: { "url", "viewport": { "width", "height" }, "out", "steps": [{ "caption", "expect", "action", "target", "value", "hold" }] }.
+// A caption is one text, cut into film subtitles, or a list of subtitle lines. Each line stays for its reading time.
+// "expect" is a text the view must show. The run stops before any video exists when the view does not show it.
 // Actions: goto, click, fill, press, wait. All steps run in one browser context, so the run is one video file.
 // Writes <out>/run.webm and <out>/run.vtt. Playwright comes from the project the script runs in. This package adds no dependency.
 // See skills/work/tools/drive-ui.md. A project's verify skill can copy this file or call it.
@@ -13,7 +15,13 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 export const ACTIONS = ['goto', 'click', 'fill', 'press', 'wait']
-export const DEFAULT_HOLD = 2500
+// Extra time the last subtitle line of a step stays, after its reading time.
+export const DEFAULT_HOLD = 800
+// A subtitle is two lines of about this many characters at most, as on film.
+export const LINE_LENGTH = 42
+const SUBTITLE_LENGTH = LINE_LENGTH * 2
+// A person reads about this many characters a second.
+const READING_SPEED = 15
 export const DEFAULT_VIEWPORT = { width: 1280, height: 720 }
 // Playwright waits this long between its own actions, so a viewer can follow each one.
 export const SLOW_MO = 400
@@ -34,7 +42,9 @@ export function validatePlan(plan) {
   const steps = plan.steps.map((step, index) => {
     const where = `step ${index + 1}`
     if (!step || typeof step !== 'object') throw new PlanError(`${where}: not an object.`)
-    if (typeof step.caption !== 'string' || !step.caption.trim()) throw new PlanError(`${where}: "caption" must say what the viewer sees.`)
+    const given = Array.isArray(step.caption) ? step.caption : [step.caption]
+    if (!given.length || given.some((line) => typeof line !== 'string' || !line.trim())) throw new PlanError(`${where}: "caption" must say what the viewer sees, as one text or a list of subtitle lines.`)
+    if (step.expect !== undefined && (typeof step.expect !== 'string' || !step.expect.trim())) throw new PlanError(`${where}: "expect" must be a text the view shows.`)
     if (!ACTIONS.includes(step.action)) throw new PlanError(`${where}: "action" must be one of ${ACTIONS.join(', ')}.`)
     const target = typeof step.target === 'string' ? step.target.trim() : ''
     if (step.action === 'goto' && !target && !plan.url) throw new PlanError(`${where}: goto needs "target" or a plan "url".`)
@@ -43,10 +53,41 @@ export function validatePlan(plan) {
     if (step.action === 'press' && !step.value) throw new PlanError(`${where}: press needs "value", the key.`)
     const hold = step.hold ?? DEFAULT_HOLD
     if (!Number.isFinite(hold) || hold < 0) throw new PlanError(`${where}: "hold" must be zero or more milliseconds.`)
-    return { caption: step.caption.trim(), action: step.action, target, value: step.value ?? '', hold }
+    const lines = Array.isArray(step.caption) ? given.map((line) => line.trim()) : subtitleLines(step.caption)
+    return { caption: lines.join(' '), lines, expect: step.expect?.trim() ?? '', action: step.action, target, value: step.value ?? '', hold }
   })
   return { url: plan.url ?? '', viewport: { width: viewport.width, height: viewport.height }, out: plan.out, steps }
 }
+
+// Cuts a text into subtitles of two short lines at most. It breaks at a sentence end first, and cuts a long sentence into even parts at a comma or a space.
+export function subtitleLines(text) {
+  const lines = []
+  for (const sentence of text.trim().split(/(?<=[.!?:])\s+/).filter(Boolean)) {
+    let rest = sentence
+    // A long sentence is cut into parts of even length, so no subtitle ends on a stray word.
+    // The cut goes to the comma or the space nearest to the even point.
+    while (rest.length > SUBTITLE_LENGTH) {
+      const parts = Math.ceil(rest.length / SUBTITLE_LENGTH)
+      const even = Math.round(rest.length / parts)
+      const near = (mark) => {
+        const before = rest.lastIndexOf(mark, even)
+        const after = rest.indexOf(mark, even)
+        const options = [before, after].filter((at) => at > 0 && at < SUBTITLE_LENGTH)
+        return options.sort((x, y) => Math.abs(x - even) - Math.abs(y - even))[0] ?? -1
+      }
+      const comma = near(', ')
+      const cut = comma > 0 && Math.abs(comma - even) <= 15 ? comma + 1 : near(' ')
+      if (cut <= 0) break
+      lines.push(rest.slice(0, cut).trim())
+      rest = rest.slice(cut).trim()
+    }
+    if (rest) lines.push(rest)
+  }
+  return lines
+}
+
+// How long a subtitle stays, from its length. Never so short that it flashes, never so long that the film stalls.
+export const readingTime = (text) => Math.min(7000, Math.max(1600, Math.round((text.length / READING_SPEED) * 1000)))
 
 // Turns step times, measured in milliseconds from the start of the video, into cues. Each cue lasts at least 1 ms.
 export function cueTimes(marks) {
@@ -91,21 +132,24 @@ export function loadPlaywright(cwd = process.cwd()) {
   return null
 }
 
-// Runs in the page. Shows the caption as a fixed banner at the bottom.
-function showBanner([id, text]) {
-  let banner = document.getElementById(id)
-  if (!banner) {
-    banner = document.createElement('div')
-    banner.id = id
-    banner.setAttribute('aria-hidden', 'true')
-    Object.assign(banner.style, {
-      // Kept clear of the bottom edge, where a video player draws its controls over the picture.
-      position: 'fixed', left: '10%', right: '10%', bottom: '84px', zIndex: '2147483647', padding: '14px 24px', borderRadius: '10px',
-      background: 'rgba(12, 14, 16, 0.9)', color: '#fff', font: '600 22px/1.35 system-ui, sans-serif', textAlign: 'center', pointerEvents: 'none',
-    })
-    document.documentElement.appendChild(banner)
+// Runs in the page. Shows one subtitle the way a film does: white text on a dark strip that hugs the words,
+// centred near the bottom, and kept clear of the edge where a video player draws its controls.
+function showBanner([id, text, width]) {
+  let holder = document.getElementById(id)
+  if (!holder) {
+    holder = document.createElement('div')
+    holder.id = id
+    holder.setAttribute('aria-hidden', 'true')
+    Object.assign(holder.style, { position: 'fixed', left: '0', right: '0', bottom: '84px', zIndex: '2147483647', textAlign: 'center', pointerEvents: 'none' })
+    const frame = document.createElement('div')
+    Object.assign(frame.style, { display: 'inline-block', maxWidth: width + 6 + 'ch', textWrap: 'balance', font: '500 24px/1.6 system-ui, sans-serif' })
+    const words = document.createElement('span')
+    Object.assign(words.style, { padding: '3px 12px', background: 'rgba(0, 0, 0, 0.78)', color: '#fff', boxDecorationBreak: 'clone', webkitBoxDecorationBreak: 'clone' })
+    frame.appendChild(words)
+    holder.appendChild(frame)
+    document.documentElement.appendChild(holder)
   }
-  banner.textContent = text
+  holder.querySelector('span').textContent = text
 }
 
 async function runStep(page, plan, step) {
@@ -114,6 +158,14 @@ async function runStep(page, plan, step) {
   if (step.action === 'fill') await page.fill(step.target, step.value)
   if (step.action === 'press') await (step.target ? page.press(step.target, step.value) : page.keyboard.press(step.value))
   if (step.action === 'wait') await (step.target ? page.waitForSelector(step.target, { state: 'visible' }) : page.waitForTimeout(0))
+}
+
+// A caption is written before anyone has seen the view. This holds the step to a text the view must show.
+async function shows(page, step) {
+  if (!step.expect) return
+  await page.getByText(step.expect).first().waitFor({ state: 'visible', timeout: 15_000 }).catch(() => {
+    throw new Error('the view does not show "' + step.expect + '", so the caption would sit on the wrong view')
+  })
 }
 
 export async function record(plan, playwright) {
@@ -134,6 +186,7 @@ export async function record(plan, playwright) {
       try {
         await runStep(first, plan, step)
         await settle(first)
+        await shows(first, step)
       } catch (error) {
         throw new PlanError(`step ${index + 1} ("${step.caption}") failed before the recording: ${error.message.split('\n')[0]}`)
       }
@@ -148,11 +201,14 @@ export async function record(plan, playwright) {
     for (const step of plan.steps) {
       await runStep(page, plan, step)
       await settle(page)
-      // The caption is drawn when the view has settled, so the text and the picture change together.
-      const start = Date.now() - origin
-      await page.evaluate(showBanner, [BANNER_ID, step.caption])
-      await page.waitForTimeout(step.hold)
-      marks.push({ caption: step.caption, start, end: Date.now() - origin })
+      await shows(page, step)
+      // A subtitle is drawn when the view has settled, so the text and the picture change together.
+      for (const [index, line] of step.lines.entries()) {
+        const start = Date.now() - origin
+        await page.evaluate(showBanner, [BANNER_ID, line, LINE_LENGTH])
+        await page.waitForTimeout(readingTime(line) + (index === step.lines.length - 1 ? step.hold : 0))
+        marks.push({ caption: line, start, end: Date.now() - origin })
+      }
     }
     const video = page.video()
     // The video file is complete only after the context closes.

@@ -20,8 +20,11 @@ Record the evidence video when the change has a screen. `scripts/record-video.mj
 - Record all views in one browser session, so the run is one video and no clip has to be joined. Record the login as part of the video, since one session cannot switch persona without a new login.
 - Drive the real app, not a component gallery such as Storybook.
 - Keep a calm, slowed pace. Hold each view for two to three seconds after it settles.
-- Draw a caption on the page for each step. It says what the viewer sees and which claim it proves.
-- Write the same captions as a WebVTT text track, timed from when each step started and ended.
+- Write a caption for each step. It says what the viewer sees and which claim it proves. Write it as you would tell it: one or more full sentences.
+- Show the caption the way a film shows subtitles: short lines near the bottom, two at most at a time, one after the other while the view stays. Each line stays for its reading time, about 15 characters a second.
+- Give each step an `expect`: a text the view must show, such as its heading. A caption is written before anyone has seen the view. The run stops before any video exists when the view does not show that text.
+- Run the whole plan once with no recording first. That loads every page and catches a wrong selector. Draw a subtitle only when the view has settled.
+- Write the same lines as a WebVTT text track, timed from when each line was shown.
 - Show only the changed code. The video has no before side.
 - Draw a caption only for the evidence video. A capture for `playbooks/visual-parity.md` never carries a caption, since the caption would differ between the two sides.
 - Save the video and its captions in the evidence folder and name them under `video` in `evidence.json`. `evidence-report.md` says how.
