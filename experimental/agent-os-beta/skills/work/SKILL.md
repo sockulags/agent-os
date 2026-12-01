@@ -32,6 +32,7 @@ This file's folder is the base directory the host printed when it loaded this sk
 - When the check has not passed and the playbook hands over to a next stage, open it with the begin command, without `--run`. Copy its steps into the task list and go on. Do not ask.
 - When a stage shows that the goal belongs to another journey, finish the stage and say so in one line. Begin the other journey only when the goal needs it.
 - A run that changed no code ends with `node <plugin>/scripts/gate.mjs end`. A run that changed code ends with the report.
+- In `deliver-units`, the hook asks for a current run log while units are left. When the last unit is in and the whole has been reviewed, run `node <plugin>/scripts/gate.mjs last-unit`. From then on the hook asks for the report.
 - A paused run stays open. Open the pause with the begin command and the stage `pause-safely`, and do not end the run.
 - In a new session, the hook lists the runs that are still open. Go on with one through `node <plugin>/scripts/gate.mjs resume --run <short-name>`, then read `playbooks/session-pickup.md`.
 - When the reply context says a review is due, end the reply with one line that says so. Start nothing for it.
