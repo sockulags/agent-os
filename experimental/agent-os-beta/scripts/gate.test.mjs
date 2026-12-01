@@ -8,7 +8,7 @@ import { test } from 'node:test'
 
 process.env.AGENT_OS_BETA_STATE = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-state-'))
 process.env.AGENT_OS_BETA_LOG = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gate-log-')), 'runs.jsonl')
-const { handle, parseCommand, editedPaths, scanTranscript, runsSinceReview, unreviewed } = await import('./gate.mjs')
+const { handle, parseCommand, editedPaths, scanTranscript, runsSinceReview, unreviewed, untidied } = await import('./gate.mjs')
 
 const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-cwd-'))
 const script = path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), 'gate.mjs')
@@ -272,7 +272,7 @@ test('a run with no change ends with the end command and leaves exactly one line
   const lines = logLines().filter((line) => line.id?.endsWith('/answer'))
   assert.equal(lines.length, 1)
   assert.deepEqual(lines[0].opened, ['playbooks/investigation.md', 'tools/how.md'])
-  assert.deepEqual(lines[0].subagents, [{ role: 'reader', model: 'haiku' }])
+  assert.deepEqual(lines[0].subagents, [{ role: 'reader', model: 'haiku', named: true }])
   assert.equal(lines[0].journey, 'something-new')
   assert.equal(runJson(folder, 'answer').open, false)
 })
@@ -338,11 +338,40 @@ test('the scan reads subagent files, takes the role from the brief, and sees a b
   fs.writeFileSync(path.join(dir, 'main', 'subagents', 'agent-1.jsonl'), use('Read', { file_path: 'C:\\p\\skills\\work\\tools\\language-rules.md' }))
   const seen = scanTranscript(file)
   assert.deepEqual(seen.opened, ['playbooks/evidence-and-pr.md', 'tools/language-rules.md'])
-  assert.deepEqual(seen.subagents, [{ role: 'reviewer', model: 'default' }])
+  assert.deepEqual(seen.subagents, [{ role: 'reviewer', model: 'default', named: false }])
   assert.equal(seen.scope, 'coordinator and subagents')
   assert.equal(unreviewed(seen), false)
   assert.equal(unreviewed({ scope: 'coordinator', subagents: [{ role: 'builder', model: 'opus' }] }), true)
   assert.equal(unreviewed({ scope: 'unknown', subagents: [] }), false)
+})
+
+test('a turn may end while a subagent works in the background, and is held again when it has reported', () => {
+  const { folder } = repository()
+  const transcript = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gate-bg-')), 'main.jsonl')
+  const started = [
+    JSON.stringify({ message: { content: [{ type: 'tool_use', id: 'toolu_1', name: 'Agent', input: { subagent_type: 'builder', prompt: 'Read w/worker.md and w/workers/builder.md before anything else.' } }] } }),
+    JSON.stringify({ message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: [{ type: 'text', text: 'Async agent launched successfully.' }] }] } }),
+  ]
+  // The same call written a second time must count once.
+  fs.writeFileSync(transcript, [...started, started[0]].join('\n'))
+  fs.mkdirSync(path.join(path.dirname(transcript), 'main', 'subagents'), { recursive: true })
+  fs.writeFileSync(path.join(path.dirname(transcript), 'main', 'subagents', 'agent-a.meta.json'), JSON.stringify({ toolUseId: 'toolu_1', model: 'claude-sonnet-5-5' }))
+  prompt('b1', '/agent-os-beta:work add a filter', folder)
+  begin('b1', FEATURE('background'), folder)
+  fs.writeFileSync(path.join(folder, 'a.txt'), 'two\n')
+  assert.equal(scanTranscript(transcript).working, 1)
+  assert.deepEqual(scanTranscript(transcript).subagents, [{ role: 'builder', model: 'claude-sonnet-5-5', named: false }])
+  assert.deepEqual(stop('b1', folder, { transcript_path: transcript }), {})
+  assert.equal(runJson(folder, 'background').stopRefusals, 0)
+  fs.appendFileSync(transcript, `\n${JSON.stringify({ message: { content: '<task-notification> <tool-use-id>toolu_1</tool-use-id> <status>completed</status>' } })}`)
+  assert.equal(scanTranscript(transcript).working, 0)
+  assert.equal(stop('b1', folder, { transcript_path: transcript }).decision, 'block')
+})
+
+test('a run is told which of the two cleaning tools it never opened', () => {
+  assert.deepEqual(untidied({ scope: 'coordinator', opened: ['tools/deslop.md'] }), ['tools/no-comments.md'])
+  assert.deepEqual(untidied({ scope: 'coordinator', opened: ['tools/deslop.md', 'tools/no-comments.md'] }), [])
+  assert.deepEqual(untidied({ scope: 'unknown', opened: [] }), [])
 })
 
 test('the transcript scan ignores what happened before the run started', () => {

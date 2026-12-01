@@ -4,7 +4,7 @@
 
 Every playbook that changes code ends here. Where the journey saved a baseline, it was captured before the first edit.
 
-1. List the claims. One claim per thing the user asked for, plus one per discovery you acted on. Write each so it can fail.
+1. Clean and review the change first. Run `tools/deslop.md`, then `tools/no-comments.md`, then start a reviewer subagent per `tools/check.md`. Act on what it finds. Then list the claims. One claim per thing the user asked for, plus one per discovery you acted on. Write each so it can fail.
 2. Run `tools/verify-claim.md` for each claim. Use the project's verify skill for what a user sees. If the project has none, say so and offer `tools/create-verify-skill.md`.
 3. Record one video of the real app that shows every view the change touches, as clips joined into one when there are several. Give it subtitles and a calm pace, and no before side. Watch it yourself, open each screenshot, and read each transcript. A capture of the wrong screen is not evidence. Where the journey saved a baseline, show it beside the result in the report.
 4. Find what the change could break elsewhere. Name the one fact its safety rests on and run something that proves it. Add it as a claim.

@@ -26,12 +26,19 @@ Three more runs followed on 2026-12-01, each headless against a scratch reposito
 - **A pause and a resume, in Claude Code.** The first try showed a fault: the pause ended the run and replaced its journey. A pause now keeps the journey and the stage, the end command is refused for a paused run, and a paused run writes no line in the log. The second try passed. A new session saw the open run, was refused the resume command until it had used the task list, resumed, and finished the work. That run started a reviewer and opened `tools/check.md` and `tools/no-comments.md`. Its line in the log lists nine files and the roles builder and reviewer.
 - **Codex.** The run read the entry, named the journey, began the stage with `--no-task-list`, built the change, and built the report. Two faults showed and are fixed. The hook did not recognise the reviewer Codex started and refused the stop, so the reviewer rule now holds in Claude Code only. The hook refused `evidence-and-pr` as a stage, so the shared exit now fits any journey.
 
-Still open after these runs:
+Those runs left three faults, and all three are fixed and were tried in one more run in Claude Code the same day.
 
-- The resumed run counts three refused stops. A turn that ends while a subagent works in the background is refused, since the files changed and no report exists yet.
-- No run opened `tools/deslop.md`.
-- The builder ran on the host's default model in every run. The entry names a role and no run passed a model.
-- Not run: `deliver-units`, Codex after the two fixes, the nine other commands, and a video of a real app with a login.
+- **A refused stop while a subagent worked.** A turn that ended while a subagent ran in the background was refused, three times in the resumed run. The hook now reads from the transcript whether a background subagent has reported, and lets the turn end until it has. The last run counts one refused stop, for a turn that ended with no report.
+- **`tools/deslop.md` was never opened.** The hook now refuses the stop of a run that changed files and opened neither that file nor `tools/no-comments.md`, and `playbooks/evidence-and-pr.md` names both in its first step. The last run opened both, and `tools/check.md`.
+- **No run passed a model.** `roles.md` now names the model to pass for each role, and the entry says to pass it. The last run named a model in all three subagent calls: the builder one level below the session's model, and the independent reviewer on `opus`. The log line carries the model each subagent really ran on, read from the file the host writes beside the transcript.
+
+The last run also showed that the host can write one subagent call twice in a transcript. The scan now counts a call once.
+
+Still open:
+
+- That a file was opened does not show that its steps were followed. The hook checks the first and cannot check the second.
+- The rules on the reviewer, the two cleaning tools, and the background subagent hold in Claude Code only. A Codex transcript names these things another way.
+- Not run: `deliver-units`, Codex after its two fixes, the nine other commands, and a video of a real app with a login.
 
 ## State
 

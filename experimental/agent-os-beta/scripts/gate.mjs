@@ -268,17 +268,33 @@ export function scanTranscript(file, since) {
   const bare = /(?:^|[\s"'`(])((?:tools|playbooks|principles)\/[a-z-]+\.md)/g
   const folder = path.join(path.dirname(file), path.basename(file, '.jsonl'), 'subagents')
   const sides = fs.existsSync(folder) ? fs.readdirSync(folder).filter((name) => name.endsWith('.jsonl')).map((name) => path.join(folder, name)) : []
+  // The host writes the model each subagent really ran on in a file beside its transcript.
+  const models = Object.fromEntries(
+    (fs.existsSync(folder) ? fs.readdirSync(folder).filter((name) => name.endsWith('.meta.json')) : [])
+      .map((name) => readJson(path.join(folder, name)))
+      .filter((meta) => meta?.toolUseId)
+      .map((meta) => [meta.toolUseId, meta.model]),
+  )
+  const background = new Set()
+  const calls = new Set()
   for (const source of [file, ...sides]) {
     for (const line of fs.readFileSync(source, 'utf8').split('\n')) {
-      if (!line.includes('tool_use')) continue
+      if (!line.includes('tool_use') && !line.includes('task-notification')) continue
       const entry = readJson2(line)
       if (!entry || (since && entry.timestamp && entry.timestamp < since)) continue
-      for (const part of Array.isArray(entry.message?.content) ? entry.message.content : []) {
+      const content = entry.message?.content
+      // A subagent that works in the background reports its end in a later message that names its call.
+      for (const match of JSON.stringify(content ?? '').matchAll(/<tool-use-id>([\w-]+)<\/tool-use-id>/g)) background.delete(match[1])
+      for (const part of Array.isArray(content) ? content : []) {
+        if (part.type === 'tool_result' && source === file && JSON.stringify(part.content ?? '').includes('Async agent launched')) background.add(part.tool_use_id)
         if (part.type !== 'tool_use') continue
+        // The host can write the same call twice in one transcript.
+        if (part.id && calls.has(part.id)) continue
+        if (part.id) calls.add(part.id)
         if (part.name === 'Agent' || part.name === 'Task') {
           // The brief names the role's file. The host's own agent type is the fallback.
           const role = String(part.input?.prompt ?? '').match(/workers[\\/]+(reader|builder|verifier|reviewer|judge)\.md/)?.[1] ?? part.input?.subagent_type ?? 'default'
-          subagents.push({ role, model: part.input?.model ?? 'default' })
+          subagents.push({ role, model: models[part.id] ?? part.input?.model ?? 'default', named: Boolean(part.input?.model) })
           continue
         }
         const text = `${part.input?.file_path ?? ''} ${commandText(part.input)}`
@@ -288,7 +304,7 @@ export function scanTranscript(file, since) {
       }
     }
   }
-  return { opened: [...opened].sort(), subagents, scope: sides.length ? 'coordinator and subagents' : 'coordinator' }
+  return { opened: [...opened].sort(), subagents, scope: sides.length ? 'coordinator and subagents' : 'coordinator', working: background.size }
 }
 function readJson2(text) {
   try {
@@ -300,6 +316,9 @@ function readJson2(text) {
 
 // A run that changed code needs a reviewer that did not write it. A host with no readable transcript is not judged.
 export const unreviewed = (seen) => seen.scope !== 'unknown' && !seen.subagents.some((agent) => agent.role === 'reviewer')
+
+// The two tools that clean a change before anyone is shown it. Which of them the run never opened.
+export const untidied = (seen) => (seen.scope === 'unknown' ? [] : ['tools/deslop.md', 'tools/no-comments.md'].filter((file) => !seen.opened.includes(file)))
 
 const logLines = () => (fs.existsSync(logFile()) ? fs.readFileSync(logFile(), 'utf8').split('\n').filter(Boolean).map(readJson2).filter(Boolean) : [])
 // The number of runs that ended since the package was last reviewed.
@@ -404,6 +423,9 @@ function handleStop(input, state, cwd) {
     if (state.ending && run && !run.paused) finish(session, state, cwd, input)
     return allow()
   }
+  // A turn may end while a subagent still works in the background. The rule is asked again when the next turn ends.
+  const seen = scanTranscript(input.transcript_path, state.openedAt)
+  if (seen.working) return allow()
   let missing = null
   if (run && UNIT_STAGES.has(run.stage) && !run.lastUnit) {
     const log = path.join(evidenceRoot(cwd), state.run, 'run-log.md')
@@ -412,8 +434,10 @@ function handleStop(input, state, cwd) {
   } else if (!reportIsCurrent(state, cwd)) {
     missing = `This run changed files and has no evidence report built from the code as it is now. ${HOW_TO_REPORT}`
     // A Codex transcript names a subagent start another way, so the rule holds in Claude Code only.
-  } else if (!input.turn_id && unreviewed(scanTranscript(input.transcript_path, state.openedAt))) {
+  } else if (!input.turn_id && unreviewed(seen)) {
     missing = 'This run changed files and no reviewer subagent was started. Start one whose brief opens with worker.md and workers/reviewer.md, per tools/check.md. Act on what it finds, then rebuild the report.'
+  } else if (!input.turn_id && untidied(seen).length) {
+    missing = `This run changed files and never opened ${untidied(seen).join(' and ')}. Read each one, run it on the change, then rebuild the report.`
   }
   if (!missing) {
     if (run && !(UNIT_STAGES.has(run.stage) && !run.lastUnit)) finish(session, state, cwd, input)

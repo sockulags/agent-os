@@ -26,7 +26,8 @@ This file's folder is the base directory the host printed when it loaded this sk
 
 - Begin every stage, also one that changes no file. The run's line in the log lists only the stages that were begun.
 - A stage ends with what its playbook's `Hands over` line names. Say in the reply what was handed over.
-- A run that changed code needs a reviewer subagent before it ends. The hook refuses the stop when none was started.
+- A run that changed code needs three things before the report: `tools/deslop.md` and `tools/no-comments.md` run on the change, and a reviewer subagent. The hook refuses the stop when the run opened neither file or started no reviewer.
+- A turn may end while a subagent works in the background. The hook holds the run again when the subagent has reported.
 - The run ends at the stage where the check from your first four lines passes. Going past that stage needs the user's yes.
 - When the check has not passed and the playbook hands over to a next stage, open it with the begin command, without `--run`. Copy its steps into the task list and go on. Do not ask.
 - When a stage shows that the goal belongs to another journey, finish the stage and say so in one line. Begin the other journey only when the goal needs it.
@@ -78,7 +79,8 @@ The user starts these by name, and no step calls them: `tools/teach.md`, `tools/
 
 ## Subagents
 
-- A subagent has a role: reader, builder, verifier, reviewer, or judge. `roles.md` says what each role does and which model level it runs at.
+- A subagent has a role: reader, builder, verifier, reviewer, or judge. Read `roles.md` before you start the first one. It says what each role does and which model to pass.
+- Pass that model in the call that starts the subagent. A call with no model runs on the host's own pick.
 - The first line of every brief is `Read <folder>/worker.md and <folder>/workers/<role>.md before anything else.` with `<folder>` the absolute path of this file's folder. Rules reach a subagent no other way.
 - The rest of the brief is the goal, the task, the files, the target shape for a builder, and the check that decides done.
 - Start a fresh subagent for each task. A fix round gets the first brief, every later instruction, and the earlier report.
