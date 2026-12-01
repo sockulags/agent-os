@@ -5,7 +5,7 @@ Produces a review of one change by a reviewer who did not write it, with finding
 Report the findings. Fix nothing unless the user asked for fixes.
 
 1. Fix what is reviewed: a diff, a commit, a branch, or a pull request, at one named commit. State the goal, the boundaries, and the check for done, from the request and the project's policy. Read `REVIEW.md` at the repository root when it exists.
-2. Start one read-only subagent with a fresh context. Give it the goal, the boundaries, the check, the commit, and the evidence that exists. Tell it to read the diff and the code around it, to run the check, and to report only what the code, the tests, or a run supports. You did the work, so you are not the reviewer.
+2. Start one read-only subagent with a fresh context. Give it the goal, the boundaries, the check, the commit, and the evidence that exists. The first line of its brief names `worker.md` and `workers/reviewer.md`. That second file holds the questions it must answer. Tell it to read the diff and the code around it, to run the check, and to report only what the code, the tests, or a run supports. You did the work, so you are not the reviewer.
 3. When no subagent can start or it returns nothing, the status is `BLOCKED`. Never present your own reading as an independent review.
 4. Read each finding against the code yourself. Keep a finding the code supports. Drop style, taste, and risks that need a later change to matter.
 5. Write each kept finding with a priority, the file and line, the evidence, the effect on a user or a caller, and the change it requires.

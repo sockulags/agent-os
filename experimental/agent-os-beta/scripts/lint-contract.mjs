@@ -4,6 +4,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { JOURNEYS } from './gate.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const entry = path.join(root, 'skills', 'work')
@@ -61,6 +62,40 @@ function checkPlaybook(file, text) {
   const lines = text.trim().split(/\r?\n/).filter(Boolean)
   if (!/^\*\*You own /.test(lines[1] ?? '')) fail(file, 'second line must be a bold line starting "You own".')
   if (!/^\*\*Reply:\*\* /.test(lines.at(-1) ?? '')) fail(file, 'last line must start with "**Reply:** ".')
+  if (lines.filter((line) => line.startsWith('Hands over: ')).length !== 1) fail(file, 'needs exactly one line that starts "Hands over: ". Write "Hands over: nothing." with the reason when no stage follows.')
+}
+
+// A thin skill starts one tool outside a run. It holds no method of its own.
+function checkCommand(file, text, name) {
+  const match = text.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n/)
+  if (!match) return fail(file, 'no frontmatter.')
+  if (!match[1].split(/\r?\n/).includes(`name: ${name}`)) fail(file, `name must be "${name}", the name of its folder.`)
+  const description = match[1].match(/^description:\s*(.+)$/m)
+  if (!description) fail(file, 'no description.')
+  else if (words(description[1]) > DESCRIPTION_MAX_WORDS) fail(file, `description is ${words(description[1])} words, limit ${DESCRIPTION_MAX_WORDS}.`)
+  if (!match[1].split(/\r?\n/).includes('disable-model-invocation: true')) fail(file, 'must turn automatic start off with "disable-model-invocation: true".')
+  if (!text.includes(`../work/tools/${name}.md`)) fail(file, `must point at ../work/tools/${name}.md.`)
+  if (!fs.existsSync(path.join(entry, 'tools', `${name}.md`))) fail(file, `tools/${name}.md does not exist.`)
+  const yaml = path.join(path.dirname(file), 'agents', 'openai.yaml')
+  if (!fs.existsSync(yaml) || !fs.readFileSync(yaml, 'utf8').includes('allow_implicit_invocation: false')) fail(file, 'needs agents/openai.yaml with allow_implicit_invocation: false.')
+  if (!commandNames().includes(name)) fail(file, 'is not in skills/work/commands.md.')
+}
+const commandNames = () => [...fs.readFileSync(path.join(entry, 'commands.md'), 'utf8').matchAll(/^\| `([a-z-]+)` \|/gm)].map((match) => match[1])
+
+// The journeys in the entry and in the hook must be the same.
+function checkJourneys(file, text) {
+  const rows = text.split(/\r?\n/)
+  for (const [journey, stages] of Object.entries(JOURNEYS)) {
+    const row = rows.find((line) => line.startsWith('| `' + journey + '` |'))
+    if (!row) {
+      fail(file, `the journey "${journey}" from scripts/gate.mjs has no row in the Journeys table.`)
+      continue
+    }
+    for (const stage of stages) {
+      if (!row.includes('`' + stage + '`')) fail(file, `the journey "${journey}" does not name its stage "${stage}".`)
+      if (!fs.existsSync(path.join(entry, 'playbooks', `${stage}.md`))) fail(file, `the stage "${stage}" has no playbook file.`)
+    }
+  }
 }
 
 function checkTool(file, text) {
@@ -104,21 +139,34 @@ for (const file of markdownUnder(root)) {
   if (relative[0] === 'SKILL.md') {
     checkEntry(file, text)
     checkIndex(file, text)
+    checkJourneys(file, text)
   }
+  if (relative.length === 3 && relative[0] === '..' && relative[2] === 'SKILL.md') checkCommand(file, text, relative[1])
   if (relative[0] === 'principles') checkPrinciple(file, text)
   if (relative[0] === 'playbooks' && relative[1] !== 'README.md') checkPlaybook(file, text)
   if (relative[0] === 'tools') checkTool(file, text)
 }
 
-// Every playbook and tool must be named by another file. A file nothing names never runs.
-const everything = markdownUnder(entry).map((file) => [file, fs.readFileSync(file, 'utf8')])
+// Every playbook and tool must be named by a file an agent reads on its way: the entry, a playbook step,
+// a tool, a role file, or the command list. A file nothing names never runs. The table of states is no such file.
+const readers = markdownUnder(entry)
+  .filter((file) => file !== path.join(entry, 'playbooks', 'README.md'))
+  .map((file) => [file, fs.readFileSync(file, 'utf8')])
+const entryText = fs.readFileSync(path.join(entry, 'SKILL.md'), 'utf8')
+const stages = Object.values(JOURNEYS).flat()
 for (const kind of ['playbooks', 'tools']) {
   for (const name of fs.readdirSync(path.join(entry, kind))) {
     if (name === 'README.md') continue
     const target = path.join(entry, kind, name)
-    const named = everything.some(([file, text]) => file !== target && (text.includes(`${kind}/${name}`) || text.includes(`\`${name}\``)))
-    if (!named) fail(target, 'no other file names this file.')
+    const stem = name.replace(/\.md$/, '')
+    const isStage = kind === 'playbooks' && stages.includes(stem) && entryText.includes('`' + stem + '`')
+    const named = isStage || readers.some(([file, text]) => file !== target && (text.includes(`${kind}/${name}`) || (kind === 'tools' && path.dirname(file) === path.dirname(target) && text.includes('`' + name + '`'))))
+    if (!named) fail(target, 'no trigger, step, or command names this file.')
   }
+}
+// Every command in the list has its thin skill.
+for (const name of commandNames()) {
+  if (!fs.existsSync(path.join(root, 'skills', name, 'SKILL.md'))) fail(path.join(entry, 'commands.md'), `the command "${name}" has no skills/${name}/SKILL.md.`)
 }
 
 checkPlaybookStates()

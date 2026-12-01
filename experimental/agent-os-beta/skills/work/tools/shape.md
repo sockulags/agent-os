@@ -15,7 +15,7 @@ Produces the units a piece of work is built in. Each unit is a work order someon
    - Depends on. What the unit uses from each unit before it.
    - Decisions. Only the ones a builder could get wrong, one line each.
    - Risks. Three at most, each with what to do.
-5. Match the length to the unit. A one-line change gets one-line fields. A unit past about 4,000 characters is too broad or retells the plan. Cut it or split it.
+5. Match the length to the unit. A one-line change gets one-line fields. A unit past about 4,000 characters is too broad or retells the plan. Cut it or split it. A unit whose change one reviewer could not read as one is too large as well. Split it.
 6. Read each unit as a builder who has only that unit. Add what they would have to guess. Remove what would not change what they build or check.
 7. Check the set. The whole outcome is covered, each unit adds something, and each dependency is real.
 8. Put the units where the work lives: `plan.md` for an initiative, the reply for anything else. Create tracker issues only when the user said to in this conversation.

@@ -25,6 +25,12 @@ for (const event of Object.keys(config.hooks)) {
   if (!config.hooks[event].length) delete config.hooks[event]
 }
 fs.rmSync(skill, { recursive: true, force: true })
+// The thin skills that start one tool outside a run. Each sits beside the entry, so its path to the tool file holds.
+const commands = fs.readdirSync(path.join(root, 'skills')).filter((name) => name !== 'work' && fs.existsSync(path.join(root, 'skills', name, 'SKILL.md')))
+for (const name of commands) {
+  const copy = path.join(project, '.agents', 'skills', name)
+  if (fs.existsSync(path.join(copy, 'SKILL.md')) && fs.readFileSync(path.join(copy, 'SKILL.md'), 'utf8').includes(`../work/tools/${name}.md`)) fs.rmSync(copy, { recursive: true, force: true })
+}
 
 if (flag === '--remove') {
   if (fs.existsSync(hookFile)) fs.writeFileSync(hookFile, `${JSON.stringify(config, null, 2)}\n`)
@@ -32,6 +38,11 @@ if (flag === '--remove') {
 } else {
   fs.cpSync(path.join(root, 'skills', 'work'), skill, { recursive: true })
   fs.writeFileSync(path.join(skill, 'plugin-root.txt'), `${root.split(path.sep).join('/')}\n`)
+  for (const name of commands) {
+    const copy = path.join(project, '.agents', 'skills', name)
+    if (fs.existsSync(copy)) console.log(`kept the project's own skill "${name}". The beta's command of that name is not installed.`)
+    else fs.cpSync(path.join(root, 'skills', name), copy, { recursive: true })
+  }
   const entry = (matcher) => ({ ...(matcher ? { matcher } : {}), hooks: [{ type: 'command', command, timeout: 20 }] })
   for (const [event, matcher] of [['UserPromptSubmit', null], ['PreToolUse', null], ['Stop', null]]) {
     config.hooks[event] = [...(config.hooks[event] ?? []), entry(matcher)]
