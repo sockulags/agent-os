@@ -50,6 +50,14 @@ test('readConfig names the field that is wrong', () => {
   refused({ start: 'x', url: 'http://localhost:3000', login: './login.mjs' }, /login module .* does not exist/)
 })
 
+test('readConfig reads the settings and the login module from another folder when one is named', () => {
+  const elsewhere = project({ start: 'x', url: 'http://localhost:3000', login: './login.mjs' }, { 'login.mjs': 'export default async () => {}' })
+  const settings = path.join(elsewhere, '.agent-os', 'verify')
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'verify-bare-'))
+  assert.equal(readConfig(root, settings).login, path.join(settings, 'login.mjs'))
+  assert.throws(() => readConfig(root), /does not exist/)
+})
+
 test('readConfig resolves the login module beside the settings', () => {
   const root = project({ start: 'x', url: 'http://localhost:3000', ready: '/login', login: './login.mjs' }, { 'login.mjs': 'export default async () => {}' })
   const config = readConfig(root)

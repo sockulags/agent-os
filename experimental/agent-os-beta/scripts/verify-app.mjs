@@ -8,6 +8,10 @@
 //   node <plugin>/scripts/verify-app.mjs record <plan.json>
 //   node <plugin>/scripts/verify-app.mjs stop
 //
+// Add --settings <folder> to any command when the settings sit in another checkout than the one the app runs in,
+// such as a worktree with no environment file of its own. The app, its state, and the video stay in the folder the
+// command is run in. The settings and the login module come from <folder>.
+//
 // .agent-os/verify/app.json:
 //   "start"    the command that starts the app, as one line. Required.
 //   "url"      where the app answers. Required. Its port must be free when "start" runs.
@@ -32,19 +36,21 @@ import { pathToFileURL } from 'node:url'
 import { PlanError, loadPlaywright, record, validatePlan } from './record-video.mjs'
 
 export class Stop extends Error {}
+// The folder named with --settings, or '' for the project's own.
+let SETTINGS = ''
 const fail = (message) => {
   throw new Stop(message)
 }
 
-const folder = (root) => path.join(root, '.agent-os', 'verify')
+const folder = (root, settings) => (settings ? path.resolve(settings) : path.join(root, '.agent-os', 'verify'))
 // The state sits in the evidence folder, which ignores itself in git.
 const stateDir = (root) => path.join(root, '.agent-os', 'evidence', '.verify')
 const stateFile = (root) => path.join(stateDir(root), 'app.json')
 const logFile = (root) => path.join(stateDir(root), 'app.log')
 
 // Returns the project's settings with defaults filled in, or throws a Stop that names the field.
-export function readConfig(root = process.cwd()) {
-  const file = path.join(folder(root), 'app.json')
+export function readConfig(root = process.cwd(), settings = '') {
+  const file = path.join(folder(root, settings), 'app.json')
   if (!fs.existsSync(file)) fail(`${file} does not exist. It names the start command and the address of this project's app.`)
   let given
   try {
@@ -67,7 +73,7 @@ export function readConfig(root = process.cwd()) {
   const needs = given.needs ?? []
   if (!Array.isArray(needs) || needs.some((item) => typeof item?.name !== 'string' || typeof item?.url !== 'string')) fail('"needs" must be a list of { "name", "url" }.')
   if (given.login !== undefined && (typeof given.login !== 'string' || !given.login.trim())) fail('"login" must name a module beside app.json.')
-  const login = given.login ? path.resolve(folder(root), given.login) : null
+  const login = given.login ? path.resolve(folder(root, settings), given.login) : null
   if (login && !fs.existsSync(login)) fail(`the login module ${login} does not exist.`)
   if (given.hide !== undefined && typeof given.hide !== 'string') fail('"hide" must be a selector.')
   const origin = url.origin
@@ -151,7 +157,7 @@ function keepStateOutOfGit(root) {
 }
 
 async function start(root) {
-  const config = readConfig(root)
+  const config = readConfig(root, SETTINGS)
   // A second start would write over the only handle on the first app and leave it running with no owner.
   const before = readState(root)
   if (before && alive(before.pid)) fail(`the app this script started ${before.startedAt} still runs as process ${before.pid}. Run "stop" first.`)
@@ -193,7 +199,7 @@ function running(root) {
 }
 
 async function doctor(root) {
-  const config = readConfig(root)
+  const config = readConfig(root, SETTINGS)
   const state = running(root)
   if (!(await answers(config.ready))) fail(`nothing usable at ${config.ready}. Read ${logFile(root)}.`)
   for (const need of config.needs) {
@@ -234,7 +240,7 @@ async function stop(root) {
 
 async function recordPlan(root, file) {
   if (!file || !fs.existsSync(file)) fail('usage: record <plan.json>')
-  const config = readConfig(root)
+  const config = readConfig(root, SETTINGS)
   running(root)
   if (!(await answers(config.ready))) fail(`nothing usable at ${config.ready}. Read ${logFile(root)}.`)
   let written
@@ -260,9 +266,13 @@ async function recordPlan(root, file) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [command, ...rest] = process.argv.slice(2)
+  const args = process.argv.slice(2)
+  const flag = args.indexOf('--settings')
+  if (flag !== -1) SETTINGS = args.splice(flag, 2)[1] ?? ''
+  const [command, ...rest] = args
   const root = process.cwd()
   try {
+    if (flag !== -1 && !SETTINGS) fail('--settings needs a folder.')
     if (command === 'start') await start(root)
     else if (command === 'doctor') await doctor(root)
     else if (command === 'record') await recordPlan(root, rest[0])
