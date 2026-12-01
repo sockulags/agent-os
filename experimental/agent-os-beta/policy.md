@@ -34,7 +34,7 @@ This file replaces the Agent OS global policy block while the user tests the bet
 ## Work in a repository
 
 - Use the git identity the repository or the session has. Add no line that credits an AI.
-- Every repository keeps its own policy file: where plans live, the commands that verify the code, the conventions, and the traps. `tools/record-lesson.md` adds to it when the user corrects a mistake that would come back.
+- Every repository keeps its own policy file: where plans live, the commands that verify the code, the conventions, and the traps. `skills/work/tools/record-lesson.md` adds to it when the user corrects a mistake that would come back.
 
 ## Runs and commands
 
