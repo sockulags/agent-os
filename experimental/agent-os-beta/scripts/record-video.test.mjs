@@ -1,0 +1,64 @@
+// Run: node --test experimental/agent-os-beta/scripts/record-video.test.mjs
+// Tests the pure parts only. No browser starts here.
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { test } from 'node:test'
+import { DEFAULT_HOLD, PlanError, cueTimes, loadPlaywright, toVtt, validatePlan, vttTimestamp } from './record-video.mjs'
+
+const plan = (extra = {}) => ({
+  url: 'http://localhost:3000',
+  out: '.agent-os/evidence/case',
+  steps: [{ caption: 'The start page opens', action: 'goto', target: '/' }],
+  ...extra,
+})
+
+test('validatePlan fills the defaults', () => {
+  const result = validatePlan(plan())
+  assert.deepEqual(result.viewport, { width: 1280, height: 720 })
+  assert.equal(result.steps[0].hold, DEFAULT_HOLD)
+  assert.equal(validatePlan(plan({ steps: [{ caption: 'x', action: 'wait', hold: 0 }] })).steps[0].hold, 0)
+})
+
+test('validatePlan refuses a plan a recording cannot follow', () => {
+  const step = (extra) => plan({ steps: [{ caption: 'x', action: 'click', target: '#a', ...extra }] })
+  const cases = [
+    [null, /not an object/],
+    [plan({ out: '' }), /"out"/],
+    [plan({ steps: [] }), /at least one step/],
+    [plan({ viewport: { width: 0, height: 720 } }), /viewport\.width/],
+    [step({ caption: ' ' }), /step 1: "caption"/],
+    [step({ action: 'hover' }), /must be one of goto, click, fill, press, wait/],
+    [step({ target: undefined }), /click needs "target"/],
+    [step({ action: 'fill' }), /fill needs "value"/],
+    [step({ action: 'press', value: '' }), /press needs "value", the key/],
+    [step({ hold: -1 }), /"hold"/],
+    [plan({ url: undefined, steps: [{ caption: 'x', action: 'goto' }] }), /goto needs "target" or a plan "url"/],
+  ]
+  for (const [input, message] of cases) assert.throws(() => validatePlan(input), (error) => error instanceof PlanError && message.test(error.message))
+})
+
+test('cue times are whole milliseconds and each cue ends after it starts', () => {
+  assert.deepEqual(cueTimes([{ caption: 'a', start: -3, end: 2500.4 }, { caption: 'b', start: 2600, end: 2600 }]), [
+    { caption: 'a', start: 0, end: 2500 },
+    { caption: 'b', start: 2600, end: 2601 },
+  ])
+})
+
+test('WebVTT has one numbered cue per step with HH:MM:SS.mmm times', () => {
+  assert.equal(vttTimestamp(3723004), '01:02:03.004')
+  const text = toVtt([
+    { caption: 'Log in as the test persona', start: 0, end: 2500 },
+    { caption: 'The list --> shows\n\n two rows', start: 2500, end: 61000 },
+  ])
+  assert.equal(
+    text,
+    'WEBVTT\n\n1\n00:00:00.000 --> 00:00:02.500\nLog in as the test persona\n\n2\n00:00:02.500 --> 00:01:01.000\nThe list -> shows\ntwo rows\n',
+  )
+})
+
+test('loadPlaywright returns null in a project without Playwright', () => {
+  const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'record-video-'))
+  assert.equal(loadPlaywright(empty), null)
+})

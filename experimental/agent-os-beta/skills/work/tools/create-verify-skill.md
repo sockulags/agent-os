@@ -24,8 +24,9 @@ Write `.agent-os/verify/verify.md` in the project. It is a plain file that agent
 - **Doctor.** One read-only check that tells whether this instance is worth driving: it runs, it is the build under test, the port is yours, the login works.
 - **Drive.** The recipe with real routes, labels, and commands from this repository.
 - **Evidence.** What to capture and where it goes. Drive the real user path. Capture the action and the state it leads to. Check the stored result as well as the screen.
+- **Record.** How the skill records the evidence video. Record all views in one browser session, including the login. Drive the real app, not a component gallery. Keep a calm, slowed pace. Draw a caption on the page for each claim and write the same captions as a WebVTT text track. The video shows the changed code only and has no before side. Captions are for the evidence video only and never for a capture used by `playbooks/visual-parity.md`. Start from `scripts/record-video.mjs` in this plugin. Copy it into the skill's helpers or call it with a plan file. `drive-ui.md` has the full list.
 - **Cleanup.** How to stop what the run started, by process id. Cleanup never removes the captures.
-- **Helpers.** Each script the skill ships, with the command that runs it. Put start, doctor, capture, and stop in one script, so every agent runs the same commands.
+- **Helpers.** Each script the skill ships, with the command that runs it. Put start, doctor, capture, record, and stop in one script, so every agent runs the same commands.
 - **Not covered yet.** What the skill cannot prove, and what a claim needs instead.
 
 Read the project's own rules for verification first. When they name the surface to use, use it. When they rule a surface out, do not drive it. Record a rule that looks out of date as a question for the maintainers.
@@ -36,7 +37,7 @@ Write `.agent-os/verify/features/README.md` and one file for each of the three t
 
 ## 4. Prove it
 
-Follow the skill you wrote, from an empty state: launch, doctor, drive one mapped feature, capture, clean up. Confirm the captures still exist after cleanup. Fix each step that failed and run it again. A skill that was never run is a draft.
+Follow the skill you wrote, from an empty state: launch, doctor, drive one mapped feature, capture, record, clean up. Confirm the captures and the video still exist after cleanup. Play the video and check that each caption shows while its step runs. Fix each step that failed and run it again. A skill that was never run is a draft.
 
 Run the whole chain again from a stopped state after every change to a helper. The first capture on a freshly started instance is the one that fails: a dev server compiles on the first request, and a wait that is long enough for a warm instance times out on a cold one.
 

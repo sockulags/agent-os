@@ -36,8 +36,17 @@ function git(cwd, args) {
 }
 
 // The stamp ties a report to one state of the code: the commit plus the uncommitted diff.
+// The folder whose code the report is about. A run that works in another worktree names it as "code" in evidence.json.
+function codeFolder(folder) {
+  try {
+    const named = JSON.parse(fs.readFileSync(path.join(folder, 'evidence.json'), 'utf8')).code
+    if (typeof named === 'string' && named && fs.existsSync(path.resolve(folder, named))) return path.resolve(folder, named)
+  } catch {}
+  return folder
+}
+
 export function codeStamp(folder) {
-  const top = git(folder, ['rev-parse', '--show-toplevel'])?.trim()
+  const top = git(codeFolder(folder), ['rev-parse', '--show-toplevel'])?.trim()
   if (!top) return { commit: 'no git repository', branch: '', diffHash: '', top: null }
   const commit = git(top, ['rev-parse', 'HEAD'])?.trim() ?? 'no commit'
   const branch = git(top, ['rev-parse', '--abbrev-ref', 'HEAD'])?.trim() ?? ''
@@ -76,19 +85,78 @@ export function validate(folder, evidence) {
     const where = `claim ${index + 1}`
     if (typeof claim.claim !== 'string' || !claim.claim.trim()) throw new EvidenceError(`${where}: "claim" is required.`)
     if (!VERDICTS.includes(claim.verdict)) throw new EvidenceError(`${where}: verdict must be one of ${VERDICTS.join(', ')}.`)
+    // The before side is optional. The run's gate asks for a baseline on the journeys where it is the proof.
     const baseline = readSide(folder, claim.baseline, `${where} baseline`)
     const treatment = readSide(folder, claim.treatment, `${where} treatment`)
     if (claim.verdict !== 'INCONCLUSIVE') {
       if (treatment.artifacts.length === 0) throw new EvidenceError(`${where}: ${claim.verdict} needs a treatment artifact that shows it.`)
-      if (baseline.artifacts.length === 0 && !baseline.none) {
-        throw new EvidenceError(`${where}: ${claim.verdict} needs a baseline artifact, or "baseline": {"none": "<reason>"}.`)
-      }
       if (typeof claim.check !== 'string' || !claim.check.trim()) throw new EvidenceError(`${where}: "check" must say what was run.`)
     } else if (typeof claim.missing !== 'string' || !claim.missing.trim()) {
       throw new EvidenceError(`${where}: INCONCLUSIVE needs "missing", what a valid check would require.`)
     }
     return { ...claim, baseline, treatment }
   })
+}
+
+// The one video of the run, with an optional text track. Both stay files beside the report.
+export function readVideo(folder, video) {
+  if (video === undefined || video === null) return null
+  if (typeof video !== 'object') throw new EvidenceError('"video" must be an object with "file".')
+  const file = artifactPath(folder, video.file, 'video')
+  const captions = video.captions === undefined || video.captions === null ? null : artifactPath(folder, video.captions, 'video captions')
+  if (captions && path.extname(captions).toLowerCase() !== '.vtt') throw new EvidenceError(`video captions: "${video.captions}" is not a .vtt file.`)
+  return { file, captions, title: typeof video.title === 'string' ? video.title.trim() : '' }
+}
+
+// run.json is written by the gate. A missing or unreadable file means the report has no run section.
+export function readRun(folder) {
+  try {
+    const run = JSON.parse(fs.readFileSync(path.join(folder, 'run.json'), 'utf8'))
+    return run && typeof run === 'object' && !Array.isArray(run) ? run : null
+  } catch {
+    return null
+  }
+}
+
+const isInside = (parent, child) => {
+  const relative = path.relative(parent, child)
+  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative))
+}
+
+const hasFiles = (dir) =>
+  fs.readdirSync(dir, { withFileTypes: true }).some((item) => item.isFile() || (item.isDirectory() && hasFiles(path.join(dir, item.name))))
+
+// Each folder that holds files must hold something the report refers to. Old captures beside new ones mislead the reader.
+// Paths are compared in their real form, since git reports a long Windows path where the temp folder may use a short one.
+const realPath = (target) => {
+  try {
+    return fs.realpathSync.native(target)
+  } catch {
+    return path.resolve(target)
+  }
+}
+
+function staleFolders(start, references) {
+  const folder = realPath(start)
+  const referenced = references.map(realPath)
+  const stale = []
+  const walk = (dir) => {
+    for (const item of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (!item.isDirectory()) continue
+      const sub = path.join(dir, item.name)
+      const used = referenced.some((target) => isInside(sub, target) || isInside(target, sub))
+      if (used) walk(sub)
+      else if (hasFiles(sub)) stale.push(path.relative(folder, sub).split(path.sep).join('/'))
+    }
+  }
+  walk(folder)
+  return stale
+}
+
+function baselinePaths(folder, top, baseline) {
+  if (typeof baseline !== 'string' || !baseline.trim() || baseline.startsWith('none:')) return []
+  if (path.isAbsolute(baseline)) return [path.resolve(baseline)]
+  return [path.resolve(folder, baseline), ...(top ? [path.resolve(top, baseline)] : [])]
 }
 
 function renderArtifact(artifact) {
@@ -104,12 +172,26 @@ function renderArtifact(artifact) {
   return `<pre>${escapeHtml(shown + cut)}</pre>`
 }
 
-function renderSide(label, side) {
+function renderSide(label, side, extra = []) {
   const parts = side.artifacts.map(renderArtifact)
-  if (side.none) parts.push(`<p class="none">No baseline: ${escapeHtml(side.none)}</p>`)
   if (side.note) parts.push(`<p class="note">${escapeHtml(side.note)}</p>`)
+  parts.push(...extra)
   if (parts.length === 0) parts.push('<p class="none">Nothing captured.</p>')
   return `<div class="side"><h4>${label}</h4>${parts.join('')}</div>`
+}
+
+// A claim shows a before column only when the before side has an artifact. Otherwise its reason or note goes under the result.
+function renderSides(claim) {
+  const { baseline, treatment } = claim
+  if (baseline.artifacts.length > 0) {
+    const none = baseline.none ? [`<p class="none">No baseline: ${escapeHtml(baseline.none)}</p>`] : []
+    return `<div class="sides">${renderSide('Before', baseline, none)}${renderSide('After', treatment)}</div>`
+  }
+  const extra = []
+  if (baseline.none) extra.push(`<p class="none">No before side: ${escapeHtml(baseline.none)}</p>`)
+  if (baseline.note) extra.push(`<p class="note">${escapeHtml(baseline.note)}</p>`)
+  if (treatment.artifacts.length === 0 && !treatment.note && extra.length === 0) return ''
+  return `<div class="sides one">${renderSide('Result', treatment, extra)}</div>`
 }
 
 function renderClaim(claim, index) {
@@ -119,8 +201,59 @@ function renderClaim(claim, index) {
   return `<section class="claim ${tone}">
 <header><span class="verdict">${escapeHtml(claim.verdict)}</span><h3>${index + 1}. ${escapeHtml(claim.claim)}</h3></header>
 ${check}${missing}
-<div class="sides">${renderSide('Before', claim.baseline)}${renderSide('After', claim.treatment)}</div>
+${renderSides(claim)}
 </section>`
+}
+
+const relativeUrl = (folder, file) => encodeURI(path.relative(folder, file).split(path.sep).join('/'))
+const VIDEO_TYPES = { '.webm': 'video/webm', '.mp4': 'video/mp4', '.ogv': 'video/ogg', '.mov': 'video/quicktime' }
+
+function renderVideo(folder, video) {
+  if (!video) return ''
+  const type = VIDEO_TYPES[path.extname(video.file).toLowerCase()]
+  const track = video.captions ? `<track kind="subtitles" default srclang="en" label="Captions" src="${escapeHtml(relativeUrl(folder, video.captions))}">` : ''
+  return `<section class="video"><h2>${escapeHtml(video.title || 'The run on video')}</h2>
+<video controls preload="metadata"><source src="${escapeHtml(relativeUrl(folder, video.file))}"${type ? ` type="${type}"` : ''}>${track}</video>
+<p class="note">The video file sits beside this report: <code>${escapeHtml(path.relative(folder, video.file).split(path.sep).join('/'))}</code>.</p>
+</section>`
+}
+
+const OPENED_GROUPS = [
+  ['Playbooks', 'playbooks'],
+  ['Tools', 'tools'],
+  ['Principles', 'principles'],
+]
+
+// What the run opened and which subagents it started, from run.json. Missing fields leave their line out.
+function renderRun(run) {
+  if (!run) return ''
+  const strings = (value) => (Array.isArray(value) ? value.filter((item) => typeof item === 'string' && item.trim()) : [])
+  const parts = []
+  const stages = strings(run.stages)
+  if (typeof run.journey === 'string' && run.journey.trim()) parts.push(`<p><b>Journey:</b> ${escapeHtml(run.journey)}</p>`)
+  if (stages.length) parts.push(`<p><b>Stages:</b> ${stages.map(escapeHtml).join(', ')}</p>`)
+  if (typeof run.stage === 'string' && run.stage.trim()) parts.push(`<p><b>Stage at build:</b> ${escapeHtml(run.stage)}</p>`)
+  const opened = [...new Set(strings(run.opened).map((file) => file.replaceAll('\\', '/')))]
+  const groupOf = (file) => OPENED_GROUPS.find(([, folder]) => file.split('/').includes(folder))?.[0] ?? 'Other files'
+  for (const label of [...OPENED_GROUPS.map(([name]) => name), 'Other files']) {
+    const files = opened.filter((file) => groupOf(file) === label)
+    if (files.length) parts.push(`<h3>${label} opened (${files.length})</h3><ul>${files.map((file) => `<li><code>${escapeHtml(file)}</code></li>`).join('')}</ul>`)
+  }
+  const counts = new Map()
+  for (const agent of Array.isArray(run.subagents) ? run.subagents : []) {
+    if (!agent || typeof agent !== 'object') continue
+    const key = `${typeof agent.role === 'string' && agent.role ? agent.role : 'no role'}\0${typeof agent.model === 'string' && agent.model ? agent.model : 'no model given'}`
+    counts.set(key, (counts.get(key) ?? 0) + 1)
+  }
+  if (counts.size) {
+    const rows = [...counts].map(([key, count]) => {
+      const [role, model] = key.split('\0')
+      return `<li>${count} × ${escapeHtml(role)} on ${escapeHtml(model)}</li>`
+    })
+    parts.push(`<h3>Subagents started</h3><ul>${rows.join('')}</ul>`)
+  }
+  if (parts.length === 0) return ''
+  return `<section class="run"><h2>What the run opened and started</h2>${parts.join('')}</section>`
 }
 
 function renderList(title, items, render) {
@@ -197,7 +330,9 @@ pre{background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:
 .bad{border-left-color:var(--bad)} .bad .verdict,.tally .bad{background:var(--bad-soft);color:var(--bad)}
 .open{border-left-color:var(--open)} .open .verdict,.tally .open{background:var(--open-soft);color:var(--open)}
 .sides{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:10px}
+.sides.one{grid-template-columns:1fr}
 @media (max-width:700px){.sides{grid-template-columns:1fr}}
+.video video{width:100%;max-height:80vh;background:#000;border-radius:6px;display:block}
 .side{min-width:0}
 .side img{max-width:100%;height:auto;border:1px solid var(--line);border-radius:4px;display:block}
 .none,.note{color:var(--muted);font-size:13.5px}
@@ -217,6 +352,20 @@ export function build(folder) {
     throw new EvidenceError(`evidence.json is not valid JSON: ${error.message}`)
   }
   const claims = validate(folder, evidence)
+  const video = readVideo(folder, evidence.video)
+  const run = readRun(folder)
+  const top = git(folder, ['rev-parse', '--show-toplevel'])?.trim() || null
+  const referenced = [
+    ...claims.flatMap((claim) => [...claim.baseline.artifacts, ...claim.treatment.artifacts].map((artifact) => artifact.file)),
+    ...(video ? [video.file, video.captions].filter(Boolean) : []),
+    ...baselinePaths(folder, top, run?.baseline),
+  ]
+  const stale = staleFolders(folder, referenced)
+  if (stale.length) {
+    throw new EvidenceError(
+      `the evidence folder holds ${stale.map((name) => `"${name}"`).join(', ')}, which no claim, the video, or the baseline refers to. Delete it or refer to it from evidence.json.`,
+    )
+  }
   // The folder ignores itself before the stamp is taken, so evidence never counts as a code change.
   const ignore = path.join(folder, '.gitignore')
   if (!fs.existsSync(ignore)) fs.writeFileSync(ignore, '*\n')
@@ -241,7 +390,9 @@ export function build(folder) {
 <h1>${escapeHtml(evidence.title)}</h1>
 <p class="lede">${escapeHtml(evidence.summary)}</p>
 <div class="tally">${tally}</div>
+${renderVideo(folder, video)}
 <section><h2>Claims</h2>${claims.map(renderClaim).join('\n')}</section>
+${renderRun(run)}
 ${renderList('Decisions the agent took alone', evidence.decisions, decision)}
 ${renderList('Discoveries', evidence.discoveries, discovery)}
 ${renderList('Not verified', evidence.unverified, escapeHtml)}
@@ -253,6 +404,7 @@ ${renderChanges(stamp, evidence.changes, folder)}
     '',
     evidence.summary,
     '',
+    ...(video ? [`Video: ${path.relative(folder, video.file).split(path.sep).join('/')}`, ''] : []),
     '| Claim | Verdict | Check |',
     '|---|---|---|',
     ...claims.map((claim) => `| ${claim.claim.replaceAll('|', '\\|')} | ${claim.verdict} | ${(claim.check ?? claim.missing ?? '').replaceAll('|', '\\|')} |`),
