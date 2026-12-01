@@ -100,6 +100,13 @@ test('a host with no task list tool says so in the command', () => {
   assert.deepEqual(gate('t2', `begin ${FEATURE('no-tasks')} --no-task-list "the host has none"`), {})
 })
 
+test('the shared exit fits any journey', () => {
+  prompt('x1', '/agent-os-beta:work add a filter')
+  begin('x1', FEATURE('exit'))
+  assert.deepEqual(gate('x1', 'begin --journey something-new --stage evidence-and-pr'), {})
+  assert.deepEqual(runJson(cwd, 'exit').stages, ['feature', 'evidence-and-pr'])
+})
+
 test('the next stage opens with the same command and keeps the run', () => {
   prompt('n1', '/agent-os-beta:work how does the list work, then add a filter')
   begin('n1', '--journey something-new --stage investigation --run filter')
@@ -221,10 +228,33 @@ test('a new session sees the open run and resumes it', () => {
   const opened = prompt('r2', '/agent-os-beta:work', folder)
   assert.match(opened.hookSpecificOutput.additionalContext, /resume-me \(something-new, stage feature\)/)
   assert.ok(denied(tool('r2', 'Edit', { file_path: 'a.txt' }, folder)))
-  assert.match(reason(gate('r2', 'resume --run no-such', folder)), /not open/)
+  assert.match(reason(gate('r2', 'resume --run no-such', folder)), /does not exist/)
   tasks('r2')
   assert.deepEqual(gate('r2', 'resume --run resume-me', folder), {})
   assert.deepEqual(tool('r2', 'Edit', { file_path: 'a.txt' }, folder), {})
+})
+
+test('a pause keeps the journey and the stage, keeps the run open, and lets a turn end with a change and no report', () => {
+  const { folder } = repository()
+  prompt('z1', '/agent-os-beta:work add a filter', folder)
+  begin('z1', FEATURE('paused'), folder)
+  tool('z1', 'Edit', { file_path: 'a.txt' }, folder)
+  fs.writeFileSync(path.join(folder, 'a.txt'), 'half done\n')
+  assert.deepEqual(gate('z1', 'begin --journey the-work-is-interrupted --stage pause-safely', folder), {})
+  const run = runJson(folder, 'paused')
+  assert.equal(run.journey, 'something-new')
+  assert.equal(run.stage, 'feature')
+  assert.equal(run.paused, true)
+  assert.deepEqual(run.stages, ['feature', 'pause-safely'])
+  assert.match(reason(gate('z1', 'end', folder)), /paused run stays open/)
+  assert.deepEqual(stop('z1', folder), {})
+  assert.equal(runJson(folder, 'paused').open, true)
+  assert.equal(logLines().some((line) => line.id?.endsWith('/paused')), false)
+  const next = prompt('z2', '/agent-os-beta:work', folder)
+  assert.match(next.hookSpecificOutput.additionalContext, /paused \(something-new, stage feature\)/)
+  tasks('z2')
+  assert.deepEqual(gate('z2', 'resume --run paused', folder), {})
+  assert.equal(runJson(folder, 'paused').paused, false)
 })
 
 test('a run with no change ends with the end command and leaves exactly one line in the log', () => {

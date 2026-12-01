@@ -46,8 +46,8 @@ export const JOURNEYS = {
   'the-work-is-interrupted': ['pause-safely', 'session-pickup'],
   'the-beta-changes': ['authoring-a-skill', 'eval'],
 }
-// These wrap any journey.
-const WAYS_TO_RUN = ['autonomous-run', 'figure-it-out']
+// These fit any journey: the two ways to run one, and the shared exit.
+const WAYS_TO_RUN = ['autonomous-run', 'figure-it-out', 'evidence-and-pr', 'tend-pipeline', 'land']
 // A stage where the state before the change is the proof.
 const BASELINE_STAGES = new Set(['bug-fix', 'perf-issue', 'hillclimb', 'refactoring', 'visual-parity'])
 // A stage that delivers several units. The report is asked for after the last one.
@@ -194,12 +194,12 @@ function ignoreEvidence(cwd) {
 export function judge(command, cwd, run = null) {
   if (command.verb === 'resume') {
     if (!command.run) return 'resume needs --run <short-name>.'
-    return readJson(runFile(cwd, command.run))?.open ? null : `run "${command.run}" is not open in this project.`
+    return readJson(runFile(cwd, command.run)) ? null : `run "${command.run}" does not exist in this project.`
   }
   if (command.verb === 'last-unit') return run ? null : 'no run is open in this session.'
   if (command.verb === 'end') {
     if (!run) return 'no run is open in this session.'
-    return null
+    return readJson(runFile(cwd, run))?.paused ? 'this run is paused, and a paused run stays open. Do not end it. A new session goes on with it through the resume command.' : null
   }
   if (!command.journey) return `begin needs --journey <name>. The journeys are ${Object.keys(JOURNEYS).join(', ')}, and none when no journey fits.`
   if (command.journey !== 'none' && !JOURNEYS[command.journey]) return `journey "${command.journey}" does not exist. The journeys are ${Object.keys(JOURNEYS).join(', ')}, and none when no journey fits.`
@@ -230,7 +230,10 @@ function apply(session, state, command, cwd) {
   const file = runFile(cwd, name)
   ignoreEvidence(cwd)
   const old = readJson(file) ?? { id: name, startedAt: now, stages: [], opened: [], subagents: [], stopRefusals: 0 }
-  const run = command.verb === 'resume' ? old : { ...old, journey: command.journey, stage: command.stage, stages: old.stages.at(-1) === command.stage ? old.stages : [...old.stages, command.stage], baseline: command.baseline ?? old.baseline ?? null }
+  const stages = command.verb === 'resume' || old.stages.at(-1) === command.stage ? old.stages : [...old.stages, command.stage]
+  // A pause or a pickup interrupts a run. It never replaces the journey and the stage the run stands at.
+  const interrupts = JOURNEYS['the-work-is-interrupted'].includes(command.stage) && old.journey
+  const run = command.verb === 'resume' ? { ...old, paused: false } : interrupts ? { ...old, stages, paused: command.stage === 'pause-safely' } : { ...old, journey: command.journey, stage: command.stage, stages, paused: false, baseline: command.baseline ?? old.baseline ?? null }
   writeJson(file, { ...run, open: true, worktrees: worktrees(cwd).map(slash) })
   return save(session, { ...state, phase: 'begun', run: name, ending: false })
 }
@@ -397,8 +400,8 @@ function reportIsCurrent(state, cwd) {
 function handleStop(input, state, cwd) {
   const session = input.session_id
   const run = state.run ? readJson(runFile(cwd, state.run)) : null
-  if (!changed(state, cwd)) {
-    if (state.ending && run) finish(session, state, cwd, input)
+  if (!changed(state, cwd) || run?.paused) {
+    if (state.ending && run && !run.paused) finish(session, state, cwd, input)
     return allow()
   }
   let missing = null
@@ -408,7 +411,8 @@ function handleStop(input, state, cwd) {
     if (written < (state.lastEditAt ?? 1)) missing = `This run delivers several units and its run log is older than its last change. Write the unit, its branch, its check result, and the next step in ${EVIDENCE}/${state.run}/run-log.md. When the last unit is in, run: node "${script}" last-unit.`
   } else if (!reportIsCurrent(state, cwd)) {
     missing = `This run changed files and has no evidence report built from the code as it is now. ${HOW_TO_REPORT}`
-  } else if (unreviewed(scanTranscript(input.transcript_path, state.openedAt))) {
+    // A Codex transcript names a subagent start another way, so the rule holds in Claude Code only.
+  } else if (!input.turn_id && unreviewed(scanTranscript(input.transcript_path, state.openedAt))) {
     missing = 'This run changed files and no reviewer subagent was started. Start one whose brief opens with worker.md and workers/reviewer.md, per tools/check.md. Act on what it finds, then rebuild the report.'
   }
   if (!missing) {
