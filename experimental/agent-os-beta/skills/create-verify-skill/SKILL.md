@@ -1,6 +1,6 @@
 ---
 name: create-verify-skill
-description: Writes the way agents start and drive this project, with a feature map. Start it once per project.
+description: Writes the way agents start and drive this project, and record a video of it. Start it once per project.
 disable-model-invocation: true
 ---
 
