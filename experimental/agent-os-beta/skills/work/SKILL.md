@@ -14,7 +14,7 @@ This file's folder is the base directory the host printed when it loaded this sk
 
 ## Start of every run
 
-1. Before any tool call, write four lines: the goal in your own words, the smallest change that meets it, the check that decides done, and the journey with the stage the goal starts at. If the user gave no check, propose one. `tools/restate.md` says how.
+1. Before any tool call, write four lines: the goal in your own words, the shape the code needs as if the requirement had been there from the start and the shortest route to that shape, the check that decides done, and the journey with the stage the goal starts at. If the user gave no check, propose one. `tools/restate.md` says how.
 2. List the material the goal depends on: a spec, an external requirement, a system outside this repository. Find each one. If any is missing, ask for all of them in one message and wait. Ask nothing else.
 3. Read the playbook of the stage, `playbooks/<stage>.md`. The table under Journeys names the stages.
 4. Copy the playbook's steps into the host's task list tool, word for word, with the playbook's path as the first item. After a context compaction the task list is what you resume from.
