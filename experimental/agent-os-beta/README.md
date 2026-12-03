@@ -21,8 +21,7 @@ This folder is not part of the published package. `npm` ships `cli/`, `plugins/`
 | Principles | written. Runs name the ones they applied in their reply |
 | `scripts/evidence-report.mjs` | built. Ran on this package and on e-forms |
 | `scripts/check-guide.mjs` with the forms in `skills/work/guides/formats.json` | built. One guide on embedding a form in e-forms was written with it |
-| `scripts/record-video.mjs` | built against a test page. It has no login step |
-| `scripts/verify-app.mjs` | built against a small test app with a login. The e-forms copy is one local branch there and is not merged |
+| `tools/record-video.md` with the `agent-video` command | written. The command recorded a test app with a login. No run has recorded a real project with it |
 | The ten commands in `skills/work/commands.md` | built. Each read its tool file by path in a run |
 | The tools those commands and the built playbooks name | built |
 | The other tools | written |
@@ -35,6 +34,7 @@ This folder is not part of the published package. `npm` ships `cli/`, `plugins/`
 - The first real run delivered an e-forms epic in four units and one pull request. It showed that a count of refused stops must start again after a stop that passes, and that a review of the whole branch after the last unit finds faults the unit reviews miss.
 - Sessions that ran side by side in e-forms showed three faults. A run counted the changes of every worktree of the repository. A gate command from one session reached another session's run. A run in a linked worktree kept its evidence in that worktree. All three are fixed. A run now counts only the worktrees it touched, a gate command reaches the session that sent it, and every run keeps its files in the main checkout.
 - Nobody read `report.html`. `summary.md` is now the report, and the page is built only with `--html`.
+- The video scripts of this package grew into a recorder of their own. `agent-video` replaced them on 2026-12-02. It adds a pointer, checks that stop the recording, a frame per step to review, and a GIF. The report reads its `run.json`.
 
 ## Open
 
@@ -48,12 +48,15 @@ This folder is not part of the published package. `npm` ships `cli/`, `plugins/`
 - A reply can drift to English after the hook's English messages, although the user writes another language.
 - A write to the session's own temporary folder is refused before the run has begun.
 - No persona in the local e-forms tenant is a superadmin, so a superadmin page cannot be recorded.
+- `agent-video` is installed apart from this package, from `https://github.com/sockulags/video`. Its messages and its voices are Swedish.
+- The verify files on the e-forms branch `chore/verify-engine` call the removed `scripts/verify-app.mjs`. They need a `video.yaml` and a login module in the new form.
 
 ## Hooks
 
 `hooks/hooks.json` registers one script for three events. It acts only in a session where the user started a run with the beta's command.
 
 - A prompt that starts with the command opens a run. A prompt that holds the command later in its text is told that the beta did not start.
+- Every later message inside a begun run is reminded that a correction goes through `tools/record-lesson.md` into the repository's policy file, not into private memory.
 - Until `gate.mjs begin --journey <name> --stage <playbook> --run <short-name>` has run, every edit outside `.agent-os/evidence/` is refused. In Claude Code the command is refused until a task list call was seen. The same command opens each later stage.
 - The run's state is `.agent-os/evidence/<run>/run.json` in the main checkout, also when the session works in a linked worktree. A new session sees the open runs and joins one with `gate.mjs resume --run <short-name>`.
 - A baseline is asked for at the stages `bug-fix`, `perf-issue`, `hillclimb`, `refactoring`, and `visual-parity` only.
@@ -107,7 +110,7 @@ To try the beta in another repository, read `trial-policy.md` first.
 
 ```
 node experimental/agent-os-beta/scripts/lint-contract.mjs
-node --test experimental/agent-os-beta/scripts/evidence-report.test.mjs experimental/agent-os-beta/scripts/gate.test.mjs experimental/agent-os-beta/scripts/gate-worktree.test.mjs experimental/agent-os-beta/scripts/check-guide.test.mjs experimental/agent-os-beta/scripts/verify-app.test.mjs experimental/agent-os-beta/scripts/record-video.test.mjs
+node --test experimental/agent-os-beta/scripts/evidence-report.test.mjs experimental/agent-os-beta/scripts/gate.test.mjs experimental/agent-os-beta/scripts/gate-worktree.test.mjs experimental/agent-os-beta/scripts/check-guide.test.mjs
 ```
 
 ## Evidence reports
@@ -120,7 +123,7 @@ node experimental/agent-os-beta/scripts/evidence-report.mjs <run> --html
 node experimental/agent-os-beta/scripts/evidence-report.mjs <run> --check
 ```
 
-The script refuses to build when a verdict has no artifact behind it. `--check` fails when the code changed after the report was built.
+The script refuses to build when a verdict has no artifact behind it, and when `evidence.json` has no `video`: the video of every UI change, or `{ "none": "<why>" }` for a change with no UI. `--check` fails when the code changed after the report was built.
 
 ## Layout
 
@@ -142,8 +145,6 @@ scripts/gate.mjs              the hook
 scripts/run-folder.mjs        where a run keeps its files, and which worktree a path is in
 scripts/evidence-report.mjs   builds summary.md, the report
 scripts/check-guide.mjs       checks a guide against its form
-scripts/record-video.mjs      records a video of a page with captions
-scripts/verify-app.mjs        starts an app, logs in, records, and stops it
 scripts/decision-log.mjs      keeps the decisions of a run
 scripts/lint-contract.mjs     checks the writing contract
 scripts/install-codex.mjs     installs the beta for Codex in one project

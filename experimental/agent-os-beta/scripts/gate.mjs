@@ -289,7 +289,7 @@ function apply(session, state, command, home, cwd = home) {
   const baseline = command.verb === 'resume' || interrupts ? (state.baseline ?? null) : captured ? { path: target, mark: baselineMark(target) } : null
   const { worktrees: _old, ...kept } = run
   writeJson(file, { ...kept, open: true, trees: treesOfRun(kept.trees, { ...state, run: name }) })
-  return save(session, { ...state, phase: 'begun', run: name, ending: false, baseline })
+  return save(session, { ...state, phase: 'begun', run: name, ending: false, closed: false, baseline })
 }
 function save(session, state) {
   writeState(session, state)
@@ -449,7 +449,7 @@ function finish(session, state, home, input) {
   const lines = logLines().filter((old) => old.id !== line.id)
   fs.mkdirSync(path.dirname(logFile()), { recursive: true })
   fs.writeFileSync(logFile(), [...lines, line].map((item) => JSON.stringify(item)).join('\n') + '\n')
-  writeState(session, { ...state, ending: false, ended: true })
+  writeState(session, { ...state, ending: false, ended: true, closed: Boolean(state.ending) })
 }
 
 function openRuns(home) {
@@ -463,6 +463,15 @@ const NAMED_INSIDE = /(?:^|\n)[ \t]*\/agent-os-beta:work\b/
 const NOT_STARTED =
   '[agent-os-beta] This message names the beta\'s command inside its text. The host loads the beta only when the command is the first word the user types, so the beta did not start and nothing holds this session to it. Say that in the first line of your reply, then do the task without the beta.'
 const context = (text) => ({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: text } })
+// Every message inside a begun run may be a correction. No run in the log had recorded one, also where the user corrected the agent.
+const LESSON =
+  '[agent-os-beta] A run is open. When this message corrects you, follow tools/record-lesson.md. A mistake a later session would repeat goes into the repository\'s policy file, not into private memory, which no other agent sees.'
+// The session's own state, not run.json: a passing stop closes run.json while the session is still held to the run.
+// Only the end command closes the run for the reminder.
+const inBegunRun = (session) => {
+  const state = readState(session)
+  return state?.phase === 'begun' && Boolean(state.run) && !state.closed
+}
 
 export function handle(input) {
   const session = input.session_id
@@ -470,7 +479,10 @@ export function handle(input) {
   const cwd = input.cwd ?? process.cwd()
   if (input.hook_event_name === 'UserPromptSubmit') {
     const prompt = String(input.prompt ?? '')
-    if (!COMMAND.test(prompt.trim())) return NAMED_INSIDE.test(prompt) ? context(NOT_STARTED) : allow()
+    if (!COMMAND.test(prompt.trim())) {
+      if (NAMED_INSIDE.test(prompt)) return context(NOT_STARTED)
+      return inBegunRun(session) ? context(LESSON) : allow()
+    }
     const list = worktrees(cwd)
     const home = list[0]
     const here = treeOf(cwd, list)
@@ -563,11 +575,12 @@ function reportIsCurrent(state, home) {
   })
 }
 
-// Evidence saved in a linked worktree's own folder, which the report never reads.
+// This run's evidence saved in a linked worktree's own folder, which the report never reads. Another run's folder there is not this run's.
 function strayNote(state, home) {
+  if (!state.run) return ''
   const found = ownTrees(state)
     .filter((top) => real(top) !== real(home))
-    .map((top) => path.join(top, ...EVIDENCE.split('/')))
+    .map((top) => path.join(top, ...EVIDENCE.split('/'), state.run))
     .filter((folder) => fs.existsSync(folder) && fs.readdirSync(folder).length > 0)
   return found.length ? ` Evidence was also saved in ${found.join(' and ')}, where the report does not read it. Move what the report needs to the run's folder.` : ''
 }

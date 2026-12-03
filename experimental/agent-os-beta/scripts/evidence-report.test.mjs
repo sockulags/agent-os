@@ -36,7 +36,7 @@ const claim = (extra = {}) => ({
 })
 
 function write(folder, evidence) {
-  fs.writeFileSync(path.join(folder, 'evidence.json'), JSON.stringify({ title: 'Case', summary: 'It changed.', ...evidence }))
+  fs.writeFileSync(path.join(folder, 'evidence.json'), JSON.stringify({ title: 'Case', summary: 'It changed.', video: { none: 'The change has no UI.' }, ...evidence }))
 }
 
 test('builds a report that needs no network and ignores itself in git', () => {
@@ -106,6 +106,38 @@ test('shows the video above the claims by relative path, with its captions as a 
   assert.doesNotMatch(fs.readFileSync(build(folder, { html: true }).report, 'utf8'), /<track/)
 })
 
+test('puts what the recording checked and did outside the picture into the summary', () => {
+  const { folder } = repo()
+  fs.mkdirSync(path.join(folder, 'video'))
+  fs.writeFileSync(path.join(folder, 'video', 'run.mp4'), 'not a real video')
+  const facts = (report) => {
+    fs.writeFileSync(path.join(folder, 'video', 'run.json'), JSON.stringify(report))
+    write(folder, { video: { file: 'video/run.mp4' }, claims: [claim()] })
+    return fs.readFileSync(build(folder).summary, 'utf8')
+  }
+  const own = facts({
+    checks: [{ passed: true }, { passed: true }],
+    setup: { module: 'login.mjs', actions: ['goto: /login'] },
+    hidden: ['nextjs-portal'],
+    evals: [{ step: 1, code: 'localStorage.clear()' }],
+    server: { url: 'http://localhost:3000', started: true, cwd: 'C:/work/app-worktrees/fix' },
+  })
+  assert.match(own, /^Video: video\/run\.mp4\n- Checks in the video: 2 passed\.$/m)
+  assert.match(own, /^- Done before the recording, outside the picture: the module login\.mjs and 1 action\.$/m)
+  assert.match(own, /^- Hidden in the video: nextjs-portal\.$/m)
+  assert.match(own, /^- Page scripts the video does not show: 1\.$/m)
+  assert.match(own, /^- The recorded app was started by the recording, in C:\/work\/app-worktrees\/fix\.$/m)
+  const noServer = facts({ checks: [], setup: { module: 'C:/Users/someone/project/.agent-os/verify/login.mjs', actions: [] } })
+  assert.match(noServer, /^- The recording did not start the app\. Nothing in the video shows which checkout it ran\.$/m)
+  assert.match(noServer, /^- Done before the recording, outside the picture: the module login\.mjs\.$/m)
+  assert.doesNotMatch(noServer, /someone/)
+  assert.throws(() => facts({ checks: [], server: { url: 'http://localhost:3000', started: false } }), /used an app that already answered/)
+  // A file beside the video that is not the recorder's report adds nothing.
+  fs.writeFileSync(path.join(folder, 'video', 'run.json'), 'not json')
+  write(folder, { video: { file: 'video/run.mp4' }, claims: [claim()] })
+  assert.doesNotMatch(fs.readFileSync(build(folder).summary, 'utf8'), /Checks in the video/)
+})
+
 test('refuses a video or captions that are missing, outside the folder, or not WebVTT', () => {
   const { folder, top } = repo()
   write(folder, { video: { file: 'run.webm' }, claims: [claim()] })
@@ -115,6 +147,18 @@ test('refuses a video or captions that are missing, outside the folder, or not W
   fs.writeFileSync(path.join(folder, 'run.webm'), 'bytes')
   write(folder, { video: { file: 'run.webm', captions: 'evidence.json' }, claims: [claim()] })
   assert.throws(() => build(folder), /not a \.vtt file/)
+})
+
+test('needs the video of a UI change, or a sentence on why the change has no UI', () => {
+  const { folder } = repo()
+  write(folder, { video: undefined, claims: [claim()] })
+  assert.throws(() => build(folder), /has no "video"/)
+  write(folder, { video: { none: ' ' }, claims: [claim()] })
+  assert.throws(() => build(folder), /why the change has no UI/)
+  write(folder, { video: { none: 'Only the hook changed.' }, claims: [claim()] })
+  const result = build(folder, { html: true })
+  assert.match(fs.readFileSync(result.summary, 'utf8'), /^No video: Only the hook changed\.$/m)
+  assert.match(fs.readFileSync(result.report, 'utf8'), /<h2>No video<\/h2><p class="note">Only the hook changed\.<\/p>/)
 })
 
 test('lists what run.json says the run opened and started, and builds without it', () => {

@@ -12,7 +12,7 @@ The report is built by `scripts/evidence-report.mjs` in this plugin. The entry s
 {
   "title": "what was done, as the user would say it",
   "summary": "two or three sentences on what changed for the user",
-  "video": { "file": "video/run.webm", "captions": "video/run.vtt", "title": "optional, one line", "lang": "sv" },
+  "video": { "file": "video/run.mp4", "captions": "video/run.vtt", "title": "optional, one line", "lang": "sv" },
   "claims": [
     {
       "claim": "a statement that could have failed",
@@ -45,12 +45,12 @@ The report is built by `scripts/evidence-report.mjs` in this plugin. The entry s
 ```
 
 4. Under `changes.core`, list only the files that carry the change. They are what the page shows first when the user asks for it.
-5. When the change has a screen, name the one video of the run under `video`. `file` is the recording and `captions` is its WebVTT file. Both sit inside the evidence folder. `drive-ui.md` says how to record them. The report names the video by its path, so keep the video in the folder.
+5. `video` is required. When the change touches the UI, name the one video of the run there, which shows every UI change. When it has none, write `"video": { "none": "<why the change has no UI>" }`, and the report says so in one line. The build fails when `video` is missing. `file` is the recording and `captions` is its WebVTT file. Both sit inside the evidence folder. `record-video.md` says how to record them. The report names the video by its path, so keep the video in the folder. Keep the recorder's `video/run.json` beside the video as well. The report lists from it the checks that passed, what was done before the recording, what was hidden, and whether the recording started the app. The build fails when that file says the recording used an app that already answered.
 6. Leave out `baseline` when a claim has no before side. The claim then shows its result alone.
 7. Build the report: `node <plugin>/scripts/evidence-report.mjs <short-name>`. The script finds the run's folder in the main checkout from any worktree. Add `--html` only when the user asks for a page. It writes `report.html` beside the report, which shows each artifact, plays the video, and lists the diff of at most forty files.
 8. If the script refuses, fix the evidence. Do not change a verdict to make it build. The build fails when a subfolder holds files that no claim, the video, or the baseline refers to. Delete that subfolder or refer to its files from `evidence.json`. This keeps captures from an earlier fix round out of the report.
 9. Set `lang` under `video` to the language of the captions. The page has a button that reads each caption aloud with a voice the browser has, and holds the video while a line is still being read. The voice depends on the browser and the system, so say in the reply that nobody has listened to it unless someone has.
-10. Read `summary.md` once as the user will. Open each screenshot and check that it shows what its claim says. Play the video and check that each caption names the claim it shows.
+10. Read `summary.md` once as the user will. Open each screenshot and check that it shows what its claim says. When there is a video, play it and check that each caption names the claim it shows and that each new or changed element is highlighted.
 11. After any later change to the code, rerun the checks and rebuild. `--check` tells you when the report is older than the code.
 
 Write for a reader who has five minutes and has not seen the diff. Put what changed for the user in `summary`. Put each thing they must decide in `decisions` or `unverified`.

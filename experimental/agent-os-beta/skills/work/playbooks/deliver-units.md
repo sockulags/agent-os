@@ -9,7 +9,7 @@ Use this when the user said yes to a plan from `playbooks/initiative.md` or `pla
 3. End each unit with its tests and a review by a subagent that did not write it. Write one line in the run log. Give no verdict and capture no images for the user.
 4. Give a unit that cannot be undone the full `playbooks/evidence-and-pr.md` before it merges. Push, open a pull request, and merge only on the user's word.
 5. When the last unit is in, review the whole. Start one reviewer subagent on the full diff from the base branch, per `tools/check.md`. A review of one unit cannot see what the units do to each other. Fix what it finds as a unit of its own, with its own review, and write the result in the run log. Then run the script's `last-unit` command.
-6. Run `playbooks/guide.md` for each reader the finished work changes something for. Then run `playbooks/evidence-and-pr.md` once on the last commit. Its one video shows the app on the project branch and every view the units touched. Its claims test every unit's requirements again.
+6. Run `playbooks/guide.md` for each reader the finished work changes something for. Then run `playbooks/evidence-and-pr.md` once on the last commit. When the units touched the UI, its one video shows the app on the project branch and every UI change the units made. Its claims test every unit's requirements again.
 
 Hands over: nothing. `playbooks/evidence-and-pr.md` in step 6 ends the journey.
 

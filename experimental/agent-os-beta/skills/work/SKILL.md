@@ -99,7 +99,7 @@ Done means each claim in your reply has evidence from the final state of the wor
 
 A passing build is evidence that the code compiles. It is evidence of nothing else. Never hand the user a check you could run yourself.
 
-A run that changed code ends with `playbooks/evidence-and-pr.md`. It builds one report per run, with one video of the real app. The user opens the report and not the diff.
+A run that changed code ends with `playbooks/evidence-and-pr.md`. It builds one report per run, with one video that shows every UI change and highlights each new or changed element. A change with no UI says so in the report and has no video. The user opens the report and not the diff.
 
 ## Reply
 

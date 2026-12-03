@@ -6,13 +6,13 @@ A verify skill goes stale when the app changes how it starts, how a user logs in
 
 1. Find the verify skill at `.agent-os/verify/verify.md`. With none, stop and point at `create-verify-skill.md`.
 2. Read the skill against the repository: the start command, the ports, the login, and each command the skill names. List what no longer matches.
-3. Follow the skill yourself, from a stopped state: launch, doctor, drive one view a user reaches, capture, record, clean up. Run the doctor before the first drive and after any drive that failed. Play the video.
-   - Check that the plan runs once with no recording first, and that the recording starts already logged in.
-   - Check that the skill records all views in one browser session, at a calm, slowed pace, in the real app and not a component gallery.
-   - Check that each caption shows as film subtitles and that the same lines are in the WebVTT text track.
-   - Check that the video has no before side, and that no capture for `playbooks/visual-parity.md` carries a caption.
-   - Check that the helper refuses an output folder git does not ignore.
-   - When the record helper is missing or differs from these rules, fix it from `scripts/verify-app.mjs` and `scripts/record-video.mjs` in this plugin. `drive-ui.md` has the full list.
+3. Follow the skill yourself, from a stopped state: launch, doctor, drive one view a user reaches, capture, record, clean up. Run the doctor before the first drive and after any drive that failed. Open the frame of each step of the video.
+   - Check that `video.yaml` sets `reuseExisting: false`, so the recording starts the app itself.
+   - Check that the login is under `setup`, and that the first frame of the video is already logged in.
+   - Check that the video shows the real app and not a component gallery, and that it has no before side.
+   - Check that `hide` names what is not the app, and nothing a claim is about.
+   - Check that no capture for `playbooks/visual-parity.md` carries a caption.
+   - When `video.yaml` is missing or differs from these rules, fix it from `record-video.md`.
 4. Sort what you found.
    - The skill describes the app wrongly. Fix the skill.
    - The app works and the skill cannot drive it. Fix the skill and drive it again.

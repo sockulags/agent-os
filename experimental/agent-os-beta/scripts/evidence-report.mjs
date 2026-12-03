@@ -132,14 +132,55 @@ export function validate(folder, evidence) {
 }
 
 // The one video of the run, with an optional text track. Both stay files beside the report.
+// A run states either: a change to the UI has its video, and one with no UI change says so under "none".
 export function readVideo(folder, video) {
-  if (video === undefined || video === null) return null
-  if (typeof video !== 'object') throw new EvidenceError('"video" must be an object with "file".')
+  if (video === undefined || video === null) {
+    throw new EvidenceError('evidence.json has no "video". Name the video of every UI change, or write { "none": "why the change has no UI" }.')
+  }
+  if (typeof video !== 'object') throw new EvidenceError('"video" must be an object with "file", or with "none".')
+  if (video.none !== undefined) {
+    if (typeof video.none !== 'string' || !video.none.trim()) throw new EvidenceError('video none: say in a sentence why the change has no UI.')
+    return { none: video.none.trim() }
+  }
   const file = artifactPath(folder, video.file, 'video')
   const captions = video.captions === undefined || video.captions === null ? null : artifactPath(folder, video.captions, 'video captions')
   if (captions && path.extname(captions).toLowerCase() !== '.vtt') throw new EvidenceError(`video captions: "${video.captions}" is not a .vtt file.`)
   if (video.lang !== undefined && !/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/.test(String(video.lang))) throw new EvidenceError(`video lang: "${video.lang}" is not a language tag such as "sv" or "en-GB".`)
-  return { file, captions, title: typeof video.title === 'string' ? video.title.trim() : '', lang: video.lang ?? 'en' }
+  return { file, captions, title: typeof video.title === 'string' ? video.title.trim() : '', lang: video.lang ?? 'en', facts: readVideoFacts(file) }
+}
+
+// agent-video writes <name>.json beside <name>.mp4. It says what the recording checked and what it did that the
+// picture does not show. The lines go into summary.md, so a reader need not open the file.
+export function readVideoFacts(file) {
+  const report = file.replace(/\.[^.\\/]+$/, '.json')
+  let data
+  try {
+    data = JSON.parse(fs.readFileSync(report, 'utf8'))
+  } catch {
+    return []
+  }
+  if (!data || !Array.isArray(data.checks)) return []
+  const facts = []
+  const failed = data.checks.filter((item) => item.passed === false).length
+  facts.push(failed ? `Checks in the video: ${data.checks.length - failed} passed, ${failed} failed.` : `Checks in the video: ${data.checks.length} passed.`)
+  if (data.setup) {
+    const actions = Array.isArray(data.setup.actions) ? data.setup.actions.length : 0
+    // The module is named without its folder, since the report may be pasted into a pull request.
+    const parts = [data.setup.module ? `the module ${String(data.setup.module).split(/[\\/]/).pop()}` : null, actions ? `${actions} action${actions === 1 ? '' : 's'}` : null].filter(Boolean)
+    if (parts.length) facts.push(`Done before the recording, outside the picture: ${parts.join(' and ')}.`)
+  }
+  if (Array.isArray(data.hidden) && data.hidden.length) facts.push(`Hidden in the video: ${data.hidden.join(', ')}.`)
+  if (Array.isArray(data.evals) && data.evals.length) facts.push(`Page scripts the video does not show: ${data.evals.length}.`)
+  if (data.server && data.server.started === true) {
+    facts.push(typeof data.server.cwd === 'string' && data.server.cwd ? `The recorded app was started by the recording, in ${data.server.cwd}.` : 'The recorded app was started by the recording.')
+  }
+  if (data.server && data.server.started === false) {
+    throw new EvidenceError(
+      `video: ${path.basename(report)} says the recording used an app that already answered, so the video does not prove the code of this checkout. Record again with "reuseExisting: false" under "server".`,
+    )
+  }
+  if (!data.server) facts.push('The recording did not start the app. Nothing in the video shows which checkout it ran.')
+  return facts
 }
 
 // run.json is written by the gate. A missing or unreadable file means the report has no run section.
@@ -244,7 +285,7 @@ const relativeUrl = (folder, file) => encodeURI(path.relative(folder, file).spli
 const VIDEO_TYPES = { '.webm': 'video/webm', '.mp4': 'video/mp4', '.ogv': 'video/ogg', '.mov': 'video/quicktime' }
 
 function renderVideo(folder, video) {
-  if (!video) return ''
+  if (video.none) return `<section class="video"><h2>No video</h2><p class="note">${escapeHtml(video.none)}</p></section>`
   const type = VIDEO_TYPES[path.extname(video.file).toLowerCase()]
   // A browser refuses a subtitle file beside a report that is opened from disk, so the captions go into the page.
   const vtt = video.captions ? fs.readFileSync(video.captions, 'utf8') : ''
@@ -478,7 +519,7 @@ export function build(folder, { html = false } = {}) {
   const top = git(folder, ['rev-parse', '--show-toplevel'])?.trim() || null
   const referenced = [
     ...claims.flatMap((claim) => [...claim.baseline.artifacts, ...claim.treatment.artifacts].map((artifact) => artifact.file)),
-    ...(video ? [video.file, video.captions].filter(Boolean) : []),
+    ...[video.file, video.captions].filter(Boolean),
     ...baselinePaths(folder, top, run?.baseline),
   ]
   const stale = staleFolders(folder, referenced)
@@ -526,7 +567,7 @@ ${renderChanges(stamp, evidence.changes, folder)}
     '',
     evidence.summary,
     '',
-    ...(video ? [`Video: ${path.relative(folder, video.file).split(path.sep).join('/')}`, ''] : []),
+    ...(video.none ? [`No video: ${video.none}`, ''] : [`Video: ${path.relative(folder, video.file).split(path.sep).join('/')}`, ...video.facts.map((fact) => `- ${fact}`), '']),
     '| Claim | Verdict | Check |',
     '|---|---|---|',
     ...claims.map((claim) => `| ${claim.claim.replaceAll('|', '\\|')} | ${claim.verdict} | ${(claim.check ?? claim.missing ?? '').replaceAll('|', '\\|')} |`),

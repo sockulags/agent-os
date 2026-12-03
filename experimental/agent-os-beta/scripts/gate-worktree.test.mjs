@@ -54,7 +54,7 @@ function repository() {
 function evidence(folder, run) {
   const dir = path.join(folder, '.agent-os', 'evidence', run)
   fs.mkdirSync(dir, { recursive: true })
-  fs.writeFileSync(path.join(dir, 'evidence.json'), JSON.stringify({ title: 't', summary: 's', claims: [{ claim: 'c', verdict: 'INCONCLUSIVE', missing: 'm' }] }))
+  fs.writeFileSync(path.join(dir, 'evidence.json'), JSON.stringify({ title: 't', summary: 's', video: { none: 'no UI' }, claims: [{ claim: 'c', verdict: 'INCONCLUSIVE', missing: 'm' }] }))
   return dir
 }
 
@@ -398,4 +398,43 @@ test('a worktree another session makes while the run adds its own is not the run
   commit(theirs)
   assert.deepEqual(stop('q1', folder), {})
   assert.deepEqual(state('q1').touched.sort(), [slash(folder), `${slash(folder)}-side`].sort())
+})
+
+test('evidence in a linked worktree is named only when it is this run\'s, not another run\'s', () => {
+  const { folder, linked } = repository()
+  const unit = linked('stray')
+  prompt('st1', '/agent-os-beta:work change a', folder)
+  begin('st1', FEATURE('mine'), folder)
+  shell('st1', `cd "${slash(unit)}" && echo two > a.txt`, folder)
+  fs.writeFileSync(path.join(unit, 'a.txt'), 'two\n')
+  fs.mkdirSync(path.join(unit, '.agent-os', 'evidence', 'other-run'), { recursive: true })
+  fs.writeFileSync(path.join(unit, '.agent-os', 'evidence', 'other-run', 'note.txt'), 'theirs\n')
+  const other = stop('st1', folder)
+  assert.equal(other.decision, 'block')
+  assert.doesNotMatch(other.reason, /also saved/)
+  fs.mkdirSync(path.join(unit, '.agent-os', 'evidence', 'mine'), { recursive: true })
+  fs.writeFileSync(path.join(unit, '.agent-os', 'evidence', 'mine', 'note.txt'), 'mine\n')
+  const own = stop('st1', folder)
+  assert.equal(own.decision, 'block')
+  assert.ok(own.reason.includes(`also saved in ${path.join(unit, '.agent-os', 'evidence', 'mine')}`))
+})
+
+test('a message inside a begun run is reminded to record a correction in the policy, and one outside a run is not', () => {
+  const { folder } = repository()
+  const lesson = (output) => output.hookSpecificOutput?.additionalContext ?? ''
+  assert.deepEqual(prompt('ls1', 'just a question', folder), {})
+  prompt('ls1', '/agent-os-beta:work change a', folder)
+  assert.deepEqual(prompt('ls1', 'before the stage began', folder), {})
+  begin('ls1', FEATURE('lessons'), folder)
+  assert.match(lesson(prompt('ls1', 'no, the built-in providers are going away', folder)), /tools\/record-lesson\.md/)
+  assert.deepEqual(prompt('ls2', 'another session', folder), {})
+  fs.writeFileSync(path.join(folder, 'a.txt'), 'two\n')
+  tool('ls1', 'Edit', { file_path: path.join(folder, 'a.txt') }, folder)
+  build(evidence(folder, 'lessons'))
+  assert.deepEqual(stop('ls1', folder), {})
+  assert.equal(runJson(folder, 'lessons').open, false)
+  assert.match(lesson(prompt('ls1', 'no, the button is wrong', folder)), /tools\/record-lesson\.md/)
+  assert.deepEqual(shell('ls1', 'node "C:/x/scripts/gate.mjs" end', folder), {})
+  assert.deepEqual(stop('ls1', folder), {})
+  assert.deepEqual(prompt('ls1', 'thanks, now something else', folder), {})
 })
