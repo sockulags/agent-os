@@ -51,6 +51,50 @@ test('builds a report that needs no network and ignores itself in git', () => {
   assert.match(fs.readFileSync(result.summary, 'utf8'), /\| The value is shown \| VERIFIED \|/)
 })
 
+test('a registered code report needs a deslop receipt and shows both receipts', () => {
+  const { folder } = repo()
+  const run = { hookReceipt: { event: 'PreToolUse', stage: 'feature', at: new Date(Date.now() - 1000).toISOString() } }
+  fs.writeFileSync(path.join(folder, 'run.json'), JSON.stringify(run))
+  write(folder, { claims: [claim()] })
+  assert.throws(() => build(folder), /needs a deslop receipt/)
+
+  const deslop = {
+    removed: ['Removed the duplicate validation after the parser.'],
+    check: 'node --test',
+    result: 'exit 0',
+    text: 'treatment/after.txt',
+  }
+  write(folder, { claims: [claim()], deslop: { ...deslop, result: '' } })
+  assert.throws(() => build(folder), /deslop\."result" is required/)
+  write(folder, { claims: [claim()], deslop: { ...deslop, text: 'treatment/missing.txt' } })
+  assert.throws(() => build(folder), /deslop: .* does not exist/)
+
+  write(folder, { claims: [claim()], deslop })
+  const result = build(folder, { html: true })
+  for (const file of [result.summary, result.report]) {
+    const report = fs.readFileSync(file, 'utf8')
+    assert.match(report, /Hook registration recorded by PreToolUse for feature/)
+    assert.match(report, /Removed the duplicate validation/)
+    assert.match(report, /node --test.*exit 0.*treatment\/after.txt/)
+  }
+  assert.equal(check(folder), result.stamp.text)
+  const future = new Date(Date.now() + 5000)
+  const runFile = path.join(folder, 'run.json')
+  fs.writeFileSync(runFile, JSON.stringify({ hookReceipt: { ...run.hookReceipt, stage: 'evidence-and-pr', at: future.toISOString() } }))
+  assert.throws(() => check(folder), /hook receipt changed/)
+  fs.writeFileSync(runFile, JSON.stringify(run))
+  fs.utimesSync(path.join(folder, deslop.text), future, future)
+  assert.throws(() => check(folder), /deslop output changed/)
+})
+
+test('a manual report can record the cleanup and leave hook registration unverified', () => {
+  const { folder } = repo()
+  write(folder, { claims: [claim()], deslop: { none: 'No duplicated code', check: 'node --test', result: 'exit 0', text: 'treatment/after.txt' } })
+  const summary = fs.readFileSync(build(folder).summary, 'utf8')
+  assert.match(summary, /Hook registration unverified/)
+  assert.match(summary, /Deslop left the diff as it was.*No duplicated code/)
+})
+
 test('refuses VERIFIED without a treatment artifact', () => {
   const { folder } = repo()
   write(folder, { claims: [claim({ treatment: { note: 'looked fine' } })] })

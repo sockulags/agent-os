@@ -39,7 +39,8 @@ This folder is not part of the published package. `npm` ships `cli/`, `plugins/`
 ## Open
 
 - That a file was opened does not show that its steps were followed. The hook checks the first and cannot check the second. For a principle the report now asks for the answer to its test and what shows it, and the reviewer judges the answer. A wrong answer that the reviewer misses still passes.
-- The rules on the reviewer, the two cleaning tools, and the background subagent hold in Claude Code only. A Codex transcript names these things another way.
+- The transcript rules for the reviewer, cleaning tools, and background subagents hold in Claude Code. The report's deslop receipt applies in both hosts.
+- A stage request can wait for a hook. The gate writes a stage receipt to the run file only when a hook applies the request. The receipt command checks that stage before editing.
 - Codex sends no hook call for its plan tool, so the hook cannot require a task list there.
 - One hook call takes about 350 ms on Windows. The time is the start of the launcher and of Node, not the script.
 - A worktree made with its path in a variable, with `~`, after a `cd` on the same line, or with global git flags is not seen as the run's own until the run touches it.
@@ -104,11 +105,13 @@ codex plugin remove agent-os-beta@agent-os-beta-local
 codex plugin add agent-os-beta@agent-os-beta-local
 ```
 
-Open Codex in a project, run `/hooks`, and trust the three hooks. Then give it a goal:
+Open Codex in a project, run `/hooks`, and trust the three hooks. Start with `$work` or the beta skill mention.
 
 ```
 $work add a --shout flag to greet.mjs
 ```
+
+After `gate.mjs begin`, run `gate.mjs receipt --run <short-name> --stage <playbook>` through the same Codex chat. A pending stage request means the hook has yet to confirm it. If the receipt stays missing, inspect the loaded hooks in `/hooks` and check their trust. An enabled plugin can supply hooks from its own bundle.
 
 `scripts/install-codex.mjs <project>` installs the beta into one project in place of the whole account. Add `--remove` to take it out.
 

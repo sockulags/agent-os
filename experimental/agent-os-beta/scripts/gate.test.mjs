@@ -25,6 +25,11 @@ const { build, check } = await import('./evidence-report.mjs')
 const runJson = (at, run) => JSON.parse(fs.readFileSync(path.join(at, '.agent-os', 'evidence', run, 'run.json'), 'utf8'))
 const logLines = () => (fs.existsSync(process.env.AGENT_OS_BETA_LOG) ? fs.readFileSync(process.env.AGENT_OS_BETA_LOG, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [])
 
+function cleanupReceipt(folder) {
+  fs.writeFileSync(path.join(folder, 'cleanup.txt'), 'checks passed\n')
+  return { none: 'No duplicated code', check: 'node --test', result: 'exit 0', text: 'cleanup.txt' }
+}
+
 function repository() {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-repo-'))
   const run = (...args) => execFileSync('git', ['-C', folder, '-c', 'user.name=t', '-c', 'user.email=t@example.test', ...args], { stdio: 'ignore' })
@@ -392,7 +397,7 @@ test('a stop with a current report is refused for no reviewer and for a cleaning
     const dir = path.join(folder, '.agent-os', 'evidence', code)
     // The feature playbook names three principles, and tools/no-comments.md names redesign-from-the-requirement.
     const principles = ['separate-shared-state', 'model-the-domain', 'verifiable-units', 'experience-first', 'idempotent-operations', 'redesign-from-the-requirement'].map((principle) => ({ principle, none: 'one line changed' }))
-    fs.writeFileSync(path.join(dir, 'evidence.json'), JSON.stringify({ title: 't', summary: 's', video: { none: 'no UI' }, claims: [{ claim: 'c', verdict: 'INCONCLUSIVE', missing: 'm' }], principles }))
+    fs.writeFileSync(path.join(dir, 'evidence.json'), JSON.stringify({ title: 't', summary: 's', video: { none: 'no UI' }, claims: [{ claim: 'c', verdict: 'INCONCLUSIVE', missing: 'm' }], principles, deslop: cleanupReceipt(dir) }))
     build(dir)
     assert.match(stop(code, folder, { transcript_path: transcript }).reason, refused, code)
     assert.deepEqual(runJson(folder, code).stopRefusalCodes, { [code]: 1 })
@@ -430,7 +435,7 @@ test('a stop asks for the principles of every playbook the run used, and a run o
   fs.writeFileSync(transcript, JSON.stringify({ message: { content: [{ type: 'tool_use', name: 'Read', input: { file_path: 'C:\\p\\skills\\work\\playbooks\\prototype.md' } }] } }))
   const evidence = (run, principles) => {
     const file = path.join(folder, '.agent-os', 'evidence', run, 'evidence.json')
-    fs.writeFileSync(file, JSON.stringify({ title: 't', summary: 's', video: { none: 'no UI' }, claims: [{ claim: 'c', verdict: 'INCONCLUSIVE', missing: 'm' }], principles }))
+    fs.writeFileSync(file, JSON.stringify({ title: 't', summary: 's', video: { none: 'no UI' }, claims: [{ claim: 'c', verdict: 'INCONCLUSIVE', missing: 'm' }], principles, deslop: cleanupReceipt(path.dirname(file)) }))
   }
   const answered = (names) => names.map((principle) => ({ principle, answer: 'yes', evidence: 'the diff' }))
   const feature = ['separate-shared-state', 'model-the-domain', 'verifiable-units', 'experience-first', 'idempotent-operations']

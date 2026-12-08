@@ -37,6 +37,13 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const playbooks = path.join(root, 'skills', 'work', 'playbooks')
 const script = path.join(root, 'scripts', 'gate.mjs')
 const COMMAND = /^[/$](agent-os-beta:)?work\b/
+const CODEX_MENTION = /^\[\$(?:agent-os-beta:)?work\]\((?:<([^>\r\n]+)>|([^()\r\n]+))\)(?=\s|$)/
+function startsRun(prompt) {
+  const text = prompt.trim()
+  if (COMMAND.test(text)) return true
+  const mention = text.match(CODEX_MENTION)
+  return Boolean(mention && /(?:^|[\\/])skills[\\/]work[\\/]SKILL\.md$/i.test(mention[1] ?? mention[2]))
+}
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'apply_patch'])
 const SHELL_TOOLS = new Set(['Bash', 'PowerShell', 'shell', 'exec_command', 'local_shell'])
 const SUBAGENT_TOOLS = new Set(['Agent', 'Task'])
@@ -288,7 +295,7 @@ function principlesOwed(state, home, input) {
 }
 
 // Carries a gate command out on the session's state and the run's file.
-function apply(session, state, command, home, cwd = home) {
+function apply(session, state, command, home, cwd, input) {
   const now = new Date().toISOString()
   if (command.verb === 'end') return save(session, { ...state, ending: true })
   if (command.verb === 'last-unit') {
@@ -311,7 +318,8 @@ function apply(session, state, command, home, cwd = home) {
   const baseline = command.verb === 'resume' || interrupts ? (state.baseline ?? null) : captured ? { path: target, mark: baselineMark(target) } : null
   // A run the close command closed is held to the stop rule again once a session begins or resumes it.
   const { worktrees: _old, closedBy: _closedBy, ...kept } = run
-  writeJson(file, { ...kept, open: true, trees: treesOfRun(kept.trees, { ...state, run: name }) })
+  const hookReceipt = { stage: command.stage ?? run.stage, event: input.hook_event_name, at: now }
+  writeJson(file, { ...kept, open: true, hookReceipt, trees: treesOfRun(kept.trees, { ...state, run: name }) })
   return save(session, { ...state, phase: 'begun', run: name, ending: false, closed: false, baseline })
 }
 function save(session, state) {
@@ -358,6 +366,19 @@ function looseFor(state, home) {
 // Two readings of one gate command. A run name left out in one of them is the session's own run.
 const sameCommand = (one, other) => Boolean(one && other) && one.verb === other.verb && one.journey === other.journey && one.stage === other.stage && (!one.run || !other.run || one.run === other.run)
 
+function registration(home, name, stage) {
+  const run = readJson(runFile(home, name))
+  const receipt = run?.hookReceipt
+  if (!run?.open || receipt?.stage !== stage) return null
+  const requested = (fs.existsSync(stateDir()) ? fs.readdirSync(stateDir()) : [])
+    .filter((file) => file.startsWith('pending-'))
+    .map((file) => readJson(path.join(stateDir(), file)))
+    .some((pending) => pending?.run === name && pending.top === slash(home)
+      && (pending.stage === stage || pending.verb === 'resume')
+      && Date.now() - Date.parse(pending.at) <= PENDING_KEPT_MS)
+  return requested ? null : receipt
+}
+
 function takePending(session, state, home, input) {
   const own = pendingFile(session)
   const file = fs.existsSync(own) ? own : looseFor(state, home)
@@ -368,7 +389,7 @@ function takePending(session, state, home, input) {
   // The hook already carried this command out when it could read the shell line.
   if (sameCommand(state.applied && parseCommand(state.applied), command) && state.appliedAt > Date.parse(command.at) - 60000) return state
   if (refusal(command, state, home, input)) return state
-  return apply(session, state, command, home, command.cwd ?? home)
+  return apply(session, state, command, home, command.cwd ?? home, input)
 }
 
 // Reads from the session's transcript which of the package's files the run opened and which subagents it started.
@@ -581,7 +602,7 @@ export function handle(input) {
   const cwd = input.cwd ?? process.cwd()
   if (input.hook_event_name === 'UserPromptSubmit') {
     const prompt = String(input.prompt ?? '')
-    if (!COMMAND.test(prompt.trim())) {
+    if (!startsRun(prompt)) {
       if (NAMED_INSIDE.test(prompt)) return context(NOT_STARTED)
       return inBegunRun(session) ? context(LESSON) : allow()
     }
@@ -634,7 +655,9 @@ export function handle(input) {
     if (command) {
       const problem = judge(command, home, taken.run, cwd) ?? refusal(command, taken, home, input)
       if (problem) return deny(problem)
-      apply(session, { ...taken, applied: text, appliedAt: Date.now() }, command, home, cwd)
+      const started = Date.now()
+      const shellAt = new Date(started).toISOString()
+      apply(session, { ...taken, applied: text, appliedAt: started, shellAt }, command, home, cwd, input)
       return allow()
     }
     const state = withTrees(taken, cwd, text)
@@ -808,7 +831,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       const name = command.run ?? state?.run
       const where = mode === 'begin' && name ? ` The run's folder is ${folderOf(home, name)}.` : ''
       const answers = mode === 'end' && name && fs.existsSync(path.join(folderOf(home, name), 'evidence.json')) ? ` The run's answers to its principles are in ${path.join(folderOf(home, name), 'evidence.json')}. Put them in the reply too.` : ''
-      console.log(mode === 'begin' ? `stage begun. Keep the task list current and continue.${where}` : `${mode} noted.${answers}`)
+      if (mode === 'begin') {
+        console.log(done ? `Stage registered by the hook.${where}` : `Stage requested. Hook acknowledgement is pending.${where}`)
+      } else console.log(`${mode} noted.${answers}`)
     }
   } else if (mode === 'close') {
     const text = args.map((arg) => (/\s/.test(arg) ? `"${arg}"` : arg)).join(' ')
@@ -823,6 +848,21 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     fs.mkdirSync(path.dirname(logFile()), { recursive: true })
     fs.appendFileSync(logFile(), `${JSON.stringify({ kind: 'review', at: new Date().toISOString() })}\n`)
     console.log('review noted.')
+  } else if (mode === 'receipt') {
+    const text = args.join(' ')
+    const name = flag(text, 'run')
+    const stage = flag(text, 'stage')
+    if (typeof name !== 'string' || !/^[\w-]+$/.test(name) || typeof stage !== 'string') {
+      console.error('receipt needs --run <short-name> and --stage <playbook>.')
+      process.exitCode = 2
+    } else {
+      const home = mainTop(cwd)
+      const receipt = registration(home, name, stage)
+      if (!receipt) {
+        console.error(`[agent-os-beta] No hook acknowledgement for run "${name}", stage "${stage}". Inspect the loaded and trusted hooks before treating the run as registered.`)
+        process.exitCode = 1
+      } else console.log(JSON.stringify({ run: name, ...receipt, file: runFile(home, name) }))
+    }
   } else if (mode === 'status') {
     const open = openRuns(mainTop(cwd))
     console.log(open.length ? open.map((run) => `${run.id}: ${run.journey}, stage ${run.stage}`).join('\n') : 'no open run in this project.')
@@ -841,7 +881,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     }
     process.stdout.write(JSON.stringify(output))
   } else {
-    console.error('usage: gate.mjs hook | begin --journey <name> --stage <playbook> --run <short-name> [--baseline <path>] | resume --run <short-name> | last-unit | end | close --run <short-name> [--force] | review | status')
+    console.error('usage: gate.mjs hook | begin --journey <name> --stage <playbook> --run <short-name> [--baseline <path>] | resume --run <short-name> | last-unit | end | close --run <short-name> [--force] | review | status | receipt --run <short-name> --stage <playbook>')
     process.exitCode = 2
   }
 }
