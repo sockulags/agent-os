@@ -11,7 +11,7 @@ process.env.AGENT_OS_BETA_STATE = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-wt
 process.env.AGENT_OS_BETA_LOG = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gate-wt-log-')), 'runs.jsonl')
 const { handle, scanTranscript, baselineMark } = await import('./gate.mjs')
 const { build, check, resolveFolder } = await import('./evidence-report.mjs')
-const { treeOf, treesNamed, strayEvidence } = await import('./run-folder.mjs')
+const { treeOf, treesNamed, strayEvidence, untouched, git } = await import('./run-folder.mjs')
 
 const script = path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), 'gate.mjs')
 const denied = (output) => output.hookSpecificOutput?.permissionDecision === 'deny'
@@ -43,7 +43,9 @@ function repository() {
   fs.writeFileSync(path.join(folder, '.gitignore'), '.claude/\n')
   run('init', '-q')
   run('add', '-A')
-  run('commit', '-q', '-m', 'first')
+  // The repository is older than every run in it. Git counts a commit in the same second as a run as the run's own.
+  const hourAgo = new Date(Date.now() - 3600 * 1000).toISOString()
+  execFileSync('git', ['-C', folder, '-c', 'user.name=t', '-c', 'user.email=t@example.test', 'commit', '-q', '-m', 'first'], { stdio: 'ignore', env: { ...process.env, GIT_COMMITTER_DATE: hourAgo, GIT_AUTHOR_DATE: hourAgo } })
   const linked = (name, at = `${folder}-${name}`) => {
     run('worktree', 'add', '-q', '-b', name, at)
     return at
@@ -304,6 +306,13 @@ test('while units are delivered the run log is asked for when a commit has lande
   fs.writeFileSync(log, '| U1 | done |\n')
   fs.utimesSync(log, new Date(Date.now() + 5000), new Date(Date.now() + 5000))
   assert.deepEqual(stop('l1', folder), {})
+})
+
+test('a commit in the same second as the run opened is the run\'s, since git keeps whole seconds', () => {
+  const { folder } = repository()
+  const second = Number(git(folder, ['log', '-1', '--format=%ct']).trim()) * 1000
+  assert.equal(untouched(folder, second + 999), false)
+  assert.equal(untouched(folder, second + 1000), true)
 })
 
 test('a worktree the run makes is the run\'s, also by a relative path or with its first change in the same line', () => {
