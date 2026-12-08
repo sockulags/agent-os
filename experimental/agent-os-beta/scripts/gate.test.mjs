@@ -462,6 +462,52 @@ test('a stop asks for the principles of every playbook the run used, and a run o
   assert.deepEqual(logLines().find((line) => line.id?.endsWith('/older')).stopRefusalCodes, { 'no-report': 1 })
 })
 
+test('a run that changed no files ends only once evidence.json answers the principles its playbooks name', () => {
+  const { folder } = repository()
+  const PLAN = (run) => `--journey the-work-is-large --stage multi-unit-plan --run ${run}`
+  const answer = (run, principles) => fs.writeFileSync(path.join(folder, '.agent-os', 'evidence', run, 'evidence.json'), JSON.stringify({ principles }))
+  const lineOf = (run) => logLines().find((line) => line.id === `${path.basename(folder)}/${run}`)
+  // The multi-unit-plan playbook names verifiable-units.
+  for (const [run, principles] of [
+    ['answered', [{ principle: 'verifiable-units', answer: 'yes, each unit ends in a check', evidence: 'the plan file' }]],
+    ['not-applied', [{ principle: 'verifiable-units', none: 'the plan has one unit' }]],
+  ]) {
+    prompt(run, '/agent-os-beta:work plan it', folder)
+    begin(run, PLAN(run), folder)
+    assert.match(reason(gate(run, 'end', folder)), /verifiable-units \(named in playbooks\/multi-unit-plan\.md step \d\)/)
+    answer(run, principles)
+    assert.deepEqual(gate(run, 'end', folder), {})
+    assert.deepEqual(stop(run, folder), {})
+    assert.ok(lineOf(run), run)
+  }
+  // The stop sees the prototype playbook that the end command did not, and asks for its principle.
+  const transcript = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gate-owed-')), 'main.jsonl')
+  prompt('late', '/agent-os-beta:work plan it', folder)
+  begin('late', PLAN('late'), folder)
+  answer('late', [{ principle: 'verifiable-units', none: 'one unit' }])
+  assert.deepEqual(gate('late', 'end', folder), {})
+  fs.writeFileSync(transcript, JSON.stringify({ message: { content: [{ type: 'tool_use', name: 'Read', input: { file_path: 'C:\\p\\skills\\work\\playbooks\\prototype.md' } }] } }))
+  const held = stop('late', folder, { transcript_path: transcript })
+  assert.match(held.reason, /changed no files.*compare-prototypes/)
+  assert.deepEqual(runJson(folder, 'late').stopRefusalCodes, { 'principles-unanswered': 1 })
+  assert.equal(lineOf('late'), undefined)
+  answer('late', [{ principle: 'verifiable-units', none: 'one unit' }, { principle: 'compare-prototypes', none: 'no design choice' }])
+  assert.deepEqual(stop('late', folder, { transcript_path: transcript }), {})
+  assert.ok(lineOf('late'))
+  // A run opened before this rule has no list of playbooks and is not asked.
+  prompt('before', '/agent-os-beta:work plan it', folder)
+  begin('before', PLAN('before'), folder)
+  const { playbooks: _playbooks, ...older } = runJson(folder, 'before')
+  fs.writeFileSync(path.join(folder, '.agent-os', 'evidence', 'before', 'run.json'), JSON.stringify(older))
+  assert.deepEqual(gate('before', 'end', folder), {})
+  // The end command run by a shell names the file that holds the answers.
+  const env = { ...process.env }
+  delete env.AGENT_OS_BETA_SESSION
+  delete env.CLAUDE_CODE_SESSION_ID
+  const printed = execFileSync(process.execPath, [script, 'end', '--run', 'answered'], { cwd: folder, env, stdio: 'pipe', encoding: 'utf8' })
+  assert.match(printed, /answers to its principles are in .*answered[\\/]evidence\.json/)
+})
+
 test('the end command is refused for a run that changed files and has no report', () => {
   const { folder } = repository()
   prompt('e2', '/agent-os-beta:work change a', folder)

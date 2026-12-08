@@ -262,12 +262,23 @@ export function judge(command, home, run = null, cwd = home) {
   return empty ? `baseline "${command.baseline}" is empty. Capture it first.` : null
 }
 
-// What stops a gate command the session's own state knows about: the task list, and a change with no report.
+// What stops a gate command the session's own state knows about: the task list, a change with no report, and a run
+// that changed nothing and has not answered its principles.
 function refusal(command, state, home, input) {
   const needsTasks = command.verb === 'begin' || command.verb === 'resume'
   if (needsTasks && !input.turn_id && !state.tasks && !command.noTaskList) return TASK_LIST_FIRST
-  if (command.verb === 'end' && changed(state) && !reportIsCurrent(state, home)) return `This run changed files and has no current evidence report. ${howToReport(home, state.run)}`
-  return null
+  if (command.verb !== 'end') return null
+  if (changed(state)) return reportIsCurrent(state, home) ? null : `This run changed files and has no current evidence report. ${howToReport(home, state.run)}`
+  return state.run ? principlesOwed(state, home, input) : null
+}
+
+// What a run that changed nothing still owes before it ends: an answer to each principle its playbooks name, in evidence.json.
+// The hook first adds the playbooks the transcript shows, when the host gives one. null when nothing is owed.
+function principlesOwed(state, home, input) {
+  if (input.transcript_path) recordPlaybooks(home, state.run, scanTranscript(input.transcript_path, state.openedAt))
+  const folder = folderOf(home, state.run)
+  const owed = unansweredPrinciples(folder, undefined, { required: true })
+  return owed ? `This run changed no files and its ${owed} Write them in ${path.join(folder, 'evidence.json')}, which may hold only "principles", per playbooks/evidence-and-pr.md. Put the answers in the reply too.` : null
 }
 
 // Carries a gate command out on the session's state and the run's file.
@@ -689,7 +700,11 @@ function handleStop(input, before, home) {
   const state = trees.length === (before.changed ?? []).length ? before : save(session, { ...before, changed: trees })
   if (state !== before) recordTrees(state, home)
   if (!(state.edited || trees.length) || run?.paused) {
-    if (state.ending && run && !run.paused) finish(session, state, home, input)
+    if (!state.ending || !run || run.paused) return allow()
+    // A run that changed nothing ends once it answered its principles. The scan may show a playbook the end command did not see.
+    const owed = principlesOwed(state, home, input)
+    if (owed) return refuseStop(session, state, run, home, { code: 'principles-unanswered', text: owed })
+    finish(session, state, home, input)
     return allow()
   }
   // A turn may end while a subagent or a background command still works. The rule is asked again when the next turn ends.
@@ -703,6 +718,11 @@ function handleStop(input, before, home) {
     if (run && !(UNIT_STAGES.has(run.stage) && !run.lastUnit)) finish(session, calm, home, input)
     return allow()
   }
+  return refuseStop(session, state, run, home, missing)
+}
+
+// Refuses a stop and counts the refusal under its code. After two refusals in a row the turn may end.
+function refuseStop(session, state, run, home, missing) {
   const blocks = (state.stopBlocks ?? 0) + 1
   // After two refusals the turn may end, so a report that cannot be built never loops the session.
   // The count then starts again, so the next turn is held to the rule as well. The first real run was
@@ -715,7 +735,7 @@ function handleStop(input, before, home) {
   }
   if (blocks > STOP_BLOCK_LIMIT) {
     const early = state.early ? ' A file also changed before the run began.' : ''
-    return { systemMessage: `[agent-os-beta] This run changed files and the turn ended without what the stop rule asks for.${early}` }
+    return { systemMessage: `[agent-os-beta] The turn ended without what the stop rule asks for.${early}` }
   }
   return { decision: 'block', reason: `[agent-os-beta] ${missing.text}` }
 }
@@ -773,7 +793,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       if (!done) writeJson(file, { ...command, text, cwd, top: slash(home), at: new Date().toISOString() })
       const name = command.run ?? state?.run
       const where = mode === 'begin' && name ? ` The run's folder is ${folderOf(home, name)}.` : ''
-      console.log(mode === 'begin' ? `stage begun. Keep the task list current and continue.${where}` : `${mode} noted.`)
+      const answers = mode === 'end' && name && fs.existsSync(path.join(folderOf(home, name), 'evidence.json')) ? ` The run's answers to its principles are in ${path.join(folderOf(home, name), 'evidence.json')}. Put them in the reply too.` : ''
+      console.log(mode === 'begin' ? `stage begun. Keep the task list current and continue.${where}` : `${mode} noted.${answers}`)
     }
   } else if (mode === 'close') {
     const text = args.map((arg) => (/\s/.test(arg) ? `"${arg}"` : arg)).join(' ')

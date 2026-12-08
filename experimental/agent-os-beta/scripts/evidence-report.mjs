@@ -261,13 +261,14 @@ const unansweredText = (missing) =>
 
 // What the hook asks before it lets a run stop: an entry under "principles" that the build would refuse, or the required
 // principles with no entry, as one sentence. The entries are read the way the build reads them.
-// null when every one has a valid entry, or when the folder has no evidence.json yet.
-export function unansweredPrinciples(folder, work = WORK) {
+// null when every one has a valid entry. A folder with no evidence.json yet owes nothing, unless `required` says the run
+// ends with no report, so the file is the only place its answers can be.
+export function unansweredPrinciples(folder, work = WORK, { required = false } = {}) {
   const evidence = readJson(path.join(folder, 'evidence.json'))
-  if (!evidence) return null
+  if (!evidence && !required) return null
   let answers
   try {
-    answers = readPrinciples(evidence.principles, work)
+    answers = readPrinciples(evidence?.principles, work)
   } catch (error) {
     if (!(error instanceof EvidenceError)) throw error
     return `evidence.json has an entry under "principles" that the report refuses. ${error.message}`
