@@ -26,7 +26,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash|PowerShell|TaskCreate|TaskUpdate|TodoWrite|apply_patch|shell|exec_command|local_shell|update_plan|mcp__.*update_plan",
+        "matcher": "Agent|Task|Edit|Write|MultiEdit|NotebookEdit|Bash|PowerShell|TaskCreate|TaskUpdate|TodoWrite|apply_patch|shell|exec_command|local_shell|update_plan|mcp__.*update_plan",
         "hooks": [
           {
             "type": "command",
