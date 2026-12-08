@@ -105,13 +105,14 @@ export function treeStamp(cwd) {
   return hash.digest('hex').slice(0, 16)
 }
 
-// True when a worktree has no change of its own and its commit is older than the given time.
+// True when a worktree has no change of its own and its commit is older than the second the given time falls in.
 // A worktree made during a run has no earlier state to compare with. A commit the run made is newer than the run.
+// Git keeps a commit's time in whole seconds, so a commit in the same second as the run counts as the run's.
 export function untouched(top, since) {
   const committed = Number(git(top, ['log', '-1', '--format=%ct'])?.trim() ?? 0) * 1000
   const scope = ['--', ':(top)', ...[EVIDENCE, ...PLAN_PATHS].map((name) => `:(top,exclude)${name}`)]
   const status = (git(top, ['status', '--porcelain=v1', '-uall', '--no-renames', ...scope]) ?? '').trim()
-  return committed > 0 && committed < since && status === ''
+  return committed > 0 && committed < Math.floor(since / 1000) * 1000 && status === ''
 }
 
 // The folders a shell line makes with `git worktree add`, as full paths. A relative one is read from `cwd`,

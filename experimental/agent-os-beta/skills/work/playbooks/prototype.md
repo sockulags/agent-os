@@ -9,7 +9,7 @@ Use this to settle a design or behavior question by running something. This is t
 3. Build in a scratch folder outside the production code, with the lightest thing that shows the idea. For a screen, use plain HTML or the lightest thing that renders it. For behavior or timing, use the smallest script that exercises the question.
 4. Put alternatives behind one switch with the same data and a label on each, per `principles/compare-prototypes.md`. Offer a variant the user did not ask for when you see one.
 5. Observe each variant with the project's verify skill. Capture each variant of a screen. Print the output or the timing for behavior. Here the observation is the test. Stop when the evidence settles the question or the limit is reached. An unsettled question stays open. Say what is still unknown.
-6. Present the variants, what each one costs, and your recommendation. Make no commit, no pull request, and no report from `playbooks/evidence-and-pr.md`.
+6. Present the variants, what each one costs, and your recommendation. When a variant is easier to build but worse to use, recommend the one that is better to use, per `principles/experience-first.md`. Make no commit, no pull request, and no report from `playbooks/evidence-and-pr.md`.
 
 Hands over: the chosen direction, to `playbooks/feature.md`. A choice about what the product does waits for the user.
 

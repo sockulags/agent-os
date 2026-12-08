@@ -8,12 +8,16 @@
 // <run> is a run's short name or the path of its evidence folder. A run's folder is in the main checkout.
 //
 // The folder holds evidence.json and the artifacts it names. See skills/work/tools/evidence-report.md.
-// The script refuses to build a report whose claims its artifacts do not support.
+// The script refuses to build a report whose claims its artifacts do not support, or that leaves the test of a principle
+// the run's playbooks name unanswered.
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { git, runFolder, strayEvidence, treeStamp, untouched, worktrees } from './run-folder.mjs'
+
+// The entry's folder, which holds the playbooks and the principles.
+const WORK = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'skills', 'work')
 
 const VERDICTS = ['VERIFIED', 'NOT VERIFIED', 'INCONCLUSIVE']
 const IMAGE_TYPES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif' }
@@ -193,6 +197,107 @@ export function readRun(folder) {
   }
 }
 
+const strings = (value) => (Array.isArray(value) ? value.filter((item) => typeof item === 'string' && item.trim()) : [])
+
+// Each principle the files name, with every step that names it, such as `playbooks/feature.md step 6`. A file is a path
+// under the entry's folder: a playbook, a tool, or a role file. A line under a numbered step belongs to that step.
+// A path with no file names nothing. A principle with no file is left out, since evidence.json may not answer it.
+export function principlesNamed(files, work = WORK) {
+  const named = new Map()
+  for (const relative of new Set(files)) {
+    const file = path.join(work, ...relative.split('/'))
+    if (!/^(playbooks|tools|workers)\/[a-z0-9-]+\.md$/.test(relative) || !fs.existsSync(file)) continue
+    for (const { name, step } of principleLinks(file)) {
+      if (principleTest(name, work) === null) continue
+      const where = `${relative}${step ? ` step ${step}` : ''}`
+      named.set(name, [...new Set([...(named.get(name) ?? []), where])])
+    }
+  }
+  return named
+}
+
+// Each `principles/<name>.md` a file names, with its line number and the numbered step it sits under.
+function principleLinks(file) {
+  const links = []
+  let step = null
+  fs.readFileSync(file, 'utf8').split(/\r?\n/).forEach((line, index) => {
+    step = line.match(/^(\d+)\.\s/)?.[1] ?? step
+    for (const [, name] of line.matchAll(/principles\/([a-z0-9-]+)\.md/g)) links.push({ name, step, line: index + 1 })
+  })
+  return links
+}
+
+// Each reference under the entry's folder to a principle that has no file, as `<path>:<line>` with the name.
+export function missingPrincipleLinks(work = WORK) {
+  const markdown = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((item) => (item.isDirectory() ? markdown(path.join(dir, item.name)) : item.name.endsWith('.md') ? [path.join(dir, item.name)] : []))
+  return markdown(work).flatMap((file) =>
+    principleLinks(file)
+      .filter(({ name }) => principleTest(name, work) === null)
+      .map(({ name, line }) => ({ where: `${path.relative(work, file).split(path.sep).join('/')}:${line}`, name })),
+  )
+}
+
+// The principles a run must answer: the ones named by the playbooks of its stages, by the playbooks the hook saw it open,
+// and by the tools and role files the hook saw it open. The hook writes `playbooks` and `tools` into every run.json it opens.
+// A run.json without a list was opened before its rule and is not asked for what that list would name. A folder without
+// run.json is no run and must answer none.
+export function requiredPrinciples(run, work = WORK) {
+  if (!run) return new Map()
+  const playbooks = Array.isArray(run.playbooks) ? [...strings(run.stages), ...strings(run.playbooks)].map((name) => `playbooks/${name}.md`) : []
+  return principlesNamed([...playbooks, ...strings(run.tools)], work)
+}
+
+// The question a principle ends with, from its line that starts `The test:`. null when the principle has no file.
+function principleTest(name, work) {
+  const file = path.join(work, 'principles', `${name}.md`)
+  if (!/^[a-z0-9-]+$/.test(name) || !fs.existsSync(file)) return null
+  return fs.readFileSync(file, 'utf8').match(/^The test: (.+)$/m)?.[1].trim() ?? ''
+}
+
+// The entries of "principles" in evidence.json. Each names a principle with the answer to its test and what shows that
+// answer, or with "none" and why the principle did not apply.
+export function readPrinciples(entries, work = WORK) {
+  if (entries === undefined || entries === null) return []
+  if (!Array.isArray(entries)) throw new EvidenceError('"principles" must be a list.')
+  const text = (value) => (typeof value === 'string' && value.trim() ? value.trim() : null)
+  return entries.map((entry, index) => {
+    const where = `principle ${index + 1}`
+    const name = text(entry?.principle)
+    if (!name) throw new EvidenceError(`${where}: "principle" must name a file in principles/, without .md.`)
+    const test = principleTest(name, work)
+    if (test === null) throw new EvidenceError(`${where}: principles/${name}.md does not exist.`)
+    if (entry.none !== undefined) {
+      if (!text(entry.none)) throw new EvidenceError(`${where}: "none" must say why ${name} did not apply.`)
+      return { name, test, none: text(entry.none) }
+    }
+    if (!text(entry.answer) || !text(entry.evidence)) throw new EvidenceError(`${where}: ${name} needs "answer", the answer to its test, and "evidence", what shows it. Write "none" with the reason when it did not apply.`)
+    return { name, test, answer: text(entry.answer), evidence: text(entry.evidence) }
+  })
+}
+
+// The required principles that evidence.json gives no entry, each with the steps that name it.
+const unansweredOf = (run, names, work) => [...requiredPrinciples(run, work)].filter(([name]) => !names.includes(name))
+const unansweredText = (missing) =>
+  `evidence.json does not answer the test of ${missing.map(([name, steps]) => `${name} (named in ${steps.join(', ')})`).join(', ')}. Add each to "principles" with "answer" and "evidence", or with "none" and why it did not apply.`
+
+// What the hook asks before it lets a run stop: an entry under "principles" that the build would refuse, or the required
+// principles with no entry, as one sentence. The entries are read the way the build reads them.
+// null when every one has a valid entry. A folder with no evidence.json yet owes nothing, unless `required` says the run
+// ends with no report, so the file is the only place its answers can be.
+export function unansweredPrinciples(folder, work = WORK, { required = false } = {}) {
+  const evidence = readJson(path.join(folder, 'evidence.json'))
+  if (!evidence && !required) return null
+  let answers
+  try {
+    answers = readPrinciples(evidence?.principles, work)
+  } catch (error) {
+    if (!(error instanceof EvidenceError)) throw error
+    return `evidence.json has an entry under "principles" that the report refuses. ${error.message}`
+  }
+  const missing = unansweredOf(readRun(folder), answers.map((entry) => entry.name), work)
+  return missing.length ? unansweredText(missing) : null
+}
+
 const isInside = (parent, child) => {
   const relative = path.relative(parent, child)
   return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative))
@@ -364,6 +469,7 @@ const OPENED_GROUPS = [
   ['Playbooks', 'playbooks'],
   ['Tools', 'tools'],
   ['Principles', 'principles'],
+  ['Role files', 'workers'],
 ]
 
 // What the run opened and which subagents it started, from run.json. Missing fields leave their line out.
@@ -504,7 +610,8 @@ details{background:var(--panel);border:1px solid var(--line);border-radius:4px;p
 summary{cursor:pointer}
 `
 
-export function build(folder, { html = false } = {}) {
+// `work` is the entry's folder, whose playbooks and principles the run must answer.
+export function build(folder, { html = false, work = WORK } = {}) {
   const source = path.join(folder, 'evidence.json')
   if (!fs.existsSync(source)) throw new EvidenceError(`${source} does not exist.`)
   let evidence
@@ -516,6 +623,9 @@ export function build(folder, { html = false } = {}) {
   const claims = validate(folder, evidence)
   const video = readVideo(folder, evidence.video)
   const run = readRun(folder)
+  const principles = readPrinciples(evidence.principles, work)
+  const missing = unansweredOf(run, principles.map((entry) => entry.name), work)
+  if (missing.length) throw new EvidenceError(unansweredText(missing))
   const top = git(folder, ['rev-parse', '--show-toplevel'])?.trim() || null
   const referenced = [
     ...claims.flatMap((claim) => [...claim.baseline.artifacts, ...claim.treatment.artifacts].map((artifact) => artifact.file)),
@@ -542,6 +652,7 @@ export function build(folder, { html = false } = {}) {
     .map(([tone, verdict]) => `<span class="${tone}">${count(verdict)} ${verdict}</span>`)
     .join('')
   const decision = (item) => `${escapeHtml(item.decision)}${item.reason ? `. <span class="note">${escapeHtml(item.reason)}</span>` : ''}`
+  const answer = (entry) => (entry.none ? `Did not apply: ${entry.none}` : `${entry.answer} Shown by: ${entry.evidence}`)
   const discovery = (item) =>
     `${escapeHtml(item.what)} <span class="note">${item.done ? `Done${item.commit ? ` in ${escapeHtml(item.commit)}` : ''}.` : 'Not done.'}</span>`
   const page = () => `<!doctype html>
@@ -554,6 +665,7 @@ export function build(folder, { html = false } = {}) {
 <div class="tally">${tally}</div>
 ${renderVideo(folder, video)}
 <section><h2>Claims</h2>${claims.map(renderClaim).join('\n')}</section>
+${renderList('Principles', principles, (entry) => `<code>${escapeHtml(entry.name)}</code>. ${escapeHtml(entry.test)} <span class="note">${escapeHtml(answer(entry))}</span>`)}
 ${renderRun(run)}
 ${renderList('Decisions the agent took alone', evidence.decisions, decision)}
 ${renderList('Discoveries', evidence.discoveries, discovery)}
@@ -562,6 +674,12 @@ ${renderChanges(stamp, evidence.changes, folder)}
 </main></body></html>
 `
   const list = (title, items, render) => (Array.isArray(items) && items.length ? [title, ...items.map((item) => `- ${render(item)}`), ''] : [])
+  // A table row is one line, so a pipe is escaped and a line break becomes a space.
+  const cell = (value) => value.replaceAll('|', '\\|').replace(/\s*\r?\n\s*/g, ' ')
+  const namers = requiredPrinciples(run, work)
+  const principleRows = principles.length
+    ? ['Principles the run answered:', '', '| Principle | Named in | The test | Answer |', '|---|---|---|---|', ...principles.map((entry) => `| ${entry.name} | ${(namers.get(entry.name) ?? []).join(', ')} | ${cell(entry.test)} | ${cell(answer(entry))} |`), '']
+    : []
   const summary = [
     `## ${evidence.title}`,
     '',
@@ -570,8 +688,9 @@ ${renderChanges(stamp, evidence.changes, folder)}
     ...(video.none ? [`No video: ${video.none}`, ''] : [`Video: ${path.relative(folder, video.file).split(path.sep).join('/')}`, ...video.facts.map((fact) => `- ${fact}`), '']),
     '| Claim | Verdict | Check |',
     '|---|---|---|',
-    ...claims.map((claim) => `| ${claim.claim.replaceAll('|', '\\|')} | ${claim.verdict} | ${(claim.check ?? claim.missing ?? '').replaceAll('|', '\\|')} |`),
+    ...claims.map((claim) => `| ${cell(claim.claim)} | ${claim.verdict} | ${cell(claim.check ?? claim.missing ?? '')} |`),
     '',
+    ...principleRows,
     ...list('Decisions the agent took alone:', evidence.decisions, (item) => `${item.decision}${item.reason ? `. ${item.reason}` : ''}`),
     ...list('Discoveries:', evidence.discoveries, (item) => `${item.what} ${item.done ? `Done${item.commit ? ` in ${item.commit}` : ''}.` : 'Not done.'}`),
     ...list('Not verified:', evidence.unverified, (item) => item),
@@ -588,13 +707,15 @@ ${renderChanges(stamp, evidence.changes, folder)}
   return { report: html ? report : null, summary: path.join(folder, 'summary.md'), stamp, claims: claims.length }
 }
 
-// A report is current when its stamp equals the stamp of the code as it is now.
+// A report is current when its stamp equals the stamp of the code as it is now and evidence.json has not changed since it was built.
 // The stamp is in summary.md. A folder built before that has it in report.html.
 export function check(folder) {
   const summary = path.join(folder, 'summary.md')
   const page = path.join(folder, 'report.html')
   const read = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '')
   if (!fs.existsSync(summary) && !fs.existsSync(page)) throw new EvidenceError(`${summary} does not exist. Build it first.`)
+  const time = (file) => fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0
+  if (time(path.join(folder, 'evidence.json')) > Math.max(time(summary), time(page))) throw new EvidenceError('evidence.json changed after the report was built. Rebuild it.')
   const built = read(summary).match(STAMP)?.[1] ?? read(page).match(/<meta name="agent-os-evidence" content="([^"]*)">/)?.[1]
   const current = codeStamp(folder).text
   if (built !== current) throw new EvidenceError(`report is older than the code. Report: ${built ?? 'no stamp'}. Code: ${current}. Rerun the checks and rebuild.`)

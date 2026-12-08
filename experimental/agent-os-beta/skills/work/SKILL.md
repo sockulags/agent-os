@@ -18,7 +18,7 @@ This file's folder is the base directory the host printed when it loaded this sk
 2. List the material the goal depends on: a spec, an external requirement, a system outside this repository. Find each one. If any is missing, ask for all of them in one message and wait. Ask nothing else.
 3. Read the playbook of the stage, `playbooks/<stage>.md`. The table under Journeys names the stages.
 4. Copy the playbook's steps into the host's task list tool, word for word, with the playbook's path as the first item. After a context compaction the task list is what you resume from.
-5. Read each principle file a step names before you apply it. Read `~/.agent-os/personal-mode.md` when it exists.
+5. Read each principle file a step names before you apply it. A run that changes code answers the test of each one in `evidence.json`, per `playbooks/evidence-and-pr.md`, and the report is not built without the answers. Read `~/.agent-os/personal-mode.md` when it exists.
 6. When the stage is `bug-fix`, `perf-issue`, `hillclimb`, `refactoring`, or `visual-parity`, save the state before the change under `.agent-os/evidence/<run>/baseline/` first, and wait until the capture is complete. No other stage needs a baseline. A run has one evidence folder. It is in the main checkout, also when the work is in another worktree, and the hook prints its full path when the run opens.
 7. Begin the stage: `node <plugin>/scripts/gate.mjs begin --journey <name> --stage <playbook> --run <short-name>`. Add `--baseline <path>` for a stage from step 6. Use `--journey none --stage none` when nothing fits. A hook refuses every edit outside `.agent-os/evidence/` until this command has run. It refuses the command until the task list has been used. When the host has no task list tool, add `--no-task-list "<why>"` and say so in the reply.
 
@@ -31,7 +31,7 @@ This file's folder is the base directory the host printed when it loaded this sk
 - The run ends at the stage where the check from your first four lines passes. Going past that stage needs the user's yes.
 - When the check has not passed and the playbook hands over to a next stage, open it with the begin command, without `--run`. Copy its steps into the task list and go on. Do not ask.
 - When a stage shows that the goal belongs to another journey, finish the stage and say so in one line. Begin the other journey only when the goal needs it.
-- A run that changed no code ends with `node <plugin>/scripts/gate.mjs end`. A run that changed code ends with the report.
+- A run that changed no code ends with `node <plugin>/scripts/gate.mjs end`. Before that, it answers the test of each principle its playbooks and opened tools name under `principles` in `.agent-os/evidence/<run>/evidence.json`, and puts the same answers in the reply. The hook refuses the end command until each has an answer or `none` with the reason. A run that changed code ends with the report.
 - In `deliver-units`, the hook asks for a run log newer than the last commit while units are left. When the last unit is in and the whole has been reviewed, run `node <plugin>/scripts/gate.mjs last-unit`. From then on the hook asks for the report.
 - A paused run stays open. Open the pause with the begin command and the stage `pause-safely`, and do not end the run.
 - In a new session, the hook lists the runs that are still open. Go on with one through `node <plugin>/scripts/gate.mjs resume --run <short-name>`, then read `playbooks/session-pickup.md`.
@@ -158,7 +158,6 @@ Verification
 
 Delegation
 - `guard-the-context`: large output, long files, fan-out.
-- `proceed-then-present`: tempted to ask about reversible work.
 
 Meta
 - `encode-the-lesson`: you write the same instruction a second time.

@@ -8,7 +8,7 @@ import { test } from 'node:test'
 
 process.env.AGENT_OS_BETA_STATE = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-state-'))
 process.env.AGENT_OS_BETA_LOG = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gate-log-')), 'runs.jsonl')
-const { handle, parseCommand, editedPaths, scanTranscript, runsSinceReview, unreviewed, untidied } = await import('./gate.mjs')
+const { handle, parseCommand, editedPaths, scanTranscript, runsSinceReview, unreviewed, untidied, closeRun } = await import('./gate.mjs')
 
 const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-cwd-'))
 const script = path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), 'gate.mjs')
@@ -21,6 +21,7 @@ const gate = (session, rest, at = cwd) => tool(session, 'Bash', { command: `node
 const begin = (session, rest, at = cwd) => (tasks(session), gate(session, `begin ${rest}`, at))
 const stop = (session, at = cwd, more = {}) => handle({ hook_event_name: 'Stop', session_id: session, cwd: at, ...more })
 const FEATURE = (run) => `--journey something-new --stage feature --run ${run}`
+const { build, check } = await import('./evidence-report.mjs')
 const runJson = (at, run) => JSON.parse(fs.readFileSync(path.join(at, '.agent-os', 'evidence', run, 'run.json'), 'utf8'))
 const logLines = () => (fs.existsSync(process.env.AGENT_OS_BETA_LOG) ? fs.readFileSync(process.env.AGENT_OS_BETA_LOG, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [])
 
@@ -141,6 +142,7 @@ test('a run that changed files cannot stop without a report, and is released aft
   assert.equal(released.decision, undefined)
   assert.match(released.systemMessage, /ended without/)
   assert.equal(runJson(cwd, 'stop').stopRefusals, 3)
+  assert.deepEqual(runJson(cwd, 'stop').stopRefusalCodes, { 'no-report': 3 })
   // The release holds for that turn only. The next turn is refused again.
   assert.equal(stop('s7').decision, 'block')
   assert.equal(stop('s7').decision, 'block')
@@ -222,6 +224,7 @@ test('a run that delivers units needs a current run log, and the report only aft
   const last = stop('u1', folder)
   assert.equal(last.decision, 'block')
   assert.match(last.reason, /evidence report/)
+  assert.deepEqual(runJson(folder, 'units').stopRefusalCodes, { 'run-log-stale': 1, 'no-report': 1 })
 })
 
 test('a new session sees the open run and resumes it', () => {
@@ -278,6 +281,280 @@ test('a run with no change ends with the end command and leaves exactly one line
   assert.deepEqual(lines[0].subagents, [{ role: 'reader', model: 'haiku', named: true }])
   assert.equal(lines[0].journey, 'something-new')
   assert.equal(runJson(folder, 'answer').open, false)
+})
+
+test('close ends a run from outside and keeps what run.json and its earlier line hold', () => {
+  const { folder } = repository()
+  const put = (name, run) => {
+    fs.mkdirSync(path.join(folder, '.agent-os', 'evidence', name), { recursive: true })
+    fs.writeFileSync(path.join(folder, '.agent-os', 'evidence', name, 'run.json'), JSON.stringify({ id: name, journey: 'the-work-is-large', open: true, opened: [], subagents: [], stopRefusals: 0, ...run }))
+  }
+  const lineOf = (name) => logLines().find((line) => line.id === `${path.basename(folder)}/${name}`)
+  // A run that ended once, then was resumed into a stage its old line does not list.
+  const reviewer = { role: 'reviewer', model: 'opus', named: true }
+  put('resumed', { stages: ['investigation', 'multi-unit-plan', 'deliver-units'], opened: ['playbooks/investigation.md'], scope: 'coordinator and subagents', stopRefusals: 5, stopRefusalCodes: { 'no-report': 3, 'run-log-stale': 1 }, endedAt: '2026-12-01T14:38:01.894Z' })
+  fs.appendFileSync(process.env.AGENT_OS_BETA_LOG, `${JSON.stringify({ kind: 'run', id: `${path.basename(folder)}/resumed`, stages: ['investigation', 'multi-unit-plan'], opened: ['playbooks/multi-unit-plan.md', 'tools/check.md'], subagents: [reviewer], scope: 'coordinator and subagents', stopRefusals: 4, stopRefusalCodes: { 'no-report': 2, 'no-reviewer': 1 } })}\n`)
+  assert.equal(closeRun(folder, 'resumed'), null)
+  const resumed = lineOf('resumed')
+  assert.deepEqual(resumed.stages, ['investigation', 'multi-unit-plan', 'deliver-units'])
+  assert.deepEqual(resumed.opened, ['playbooks/investigation.md', 'playbooks/multi-unit-plan.md', 'tools/check.md'])
+  assert.deepEqual(resumed.subagents, [reviewer])
+  assert.equal(resumed.stopRefusals, 5)
+  assert.deepEqual(resumed.stopRefusalCodes, { 'no-report': 3, 'run-log-stale': 1, 'no-reviewer': 1 })
+  assert.equal(resumed.closedBy, 'close')
+  assert.equal(logLines().filter((line) => line.id === resumed.id).length, 1)
+  assert.equal(runJson(folder, 'resumed').open, false)
+  // The time a stop ended the run stays. The close has its own time.
+  assert.equal(resumed.endedAt, '2026-12-01T14:38:01.894Z')
+  assert.ok(resumed.closedAt > resumed.endedAt)
+  // A run no scan ever saw is marked, so a review does not read it as a run that opened nothing.
+  put('unscanned', { stages: ['feature'] })
+  assert.equal(closeRun(folder, 'unscanned'), null)
+  assert.equal(lineOf('unscanned').scope, 'not scanned')
+  put('paused', { stages: ['feature', 'pause-safely'], paused: true })
+  for (const [name, refused] of [['no-such', /does not exist/], ['paused', /paused run stays open/]]) assert.match(closeRun(folder, name), refused)
+  assert.equal(runJson(folder, 'paused').open, true)
+  // The command as a shell runs it, with no session. A closed run is refused and its line stays as it was.
+  const env = { ...process.env }
+  delete env.AGENT_OS_BETA_SESSION
+  delete env.CLAUDE_CODE_SESSION_ID
+  const cli = (name) => execFileSync(process.execPath, [script, 'close', '--run', name], { cwd: folder, env, stdio: 'pipe', encoding: 'utf8' })
+  put('by-shell', { stages: ['feature'] })
+  assert.match(cli('by-shell'), /closed/)
+  assert.throws(() => cli('by-shell'), (error) => error.status === 1 && /already closed/.test(error.stderr))
+  assert.equal(logLines().filter((line) => line.id === lineOf('by-shell').id).length, 1)
+})
+
+test('close is refused while a session holds the run, and goes through with --force or once that session went away', () => {
+  const { folder } = repository()
+  const age = (session, hours) => {
+    const at = new Date(Date.now() - hours * 3600 * 1000)
+    fs.utimesSync(path.join(process.env.AGENT_OS_BETA_STATE, `${session}.json`), at, at)
+  }
+  prompt('h1', '/agent-os-beta:work add a filter', folder)
+  begin('h1', FEATURE('held'), folder)
+  assert.match(closeRun(folder, 'held'), /still holds this run/)
+  // The session that runs the command holds its run however old its state is.
+  age('h1', 2)
+  assert.match(closeRun(folder, 'held', { self: 'h1' }), /end command/)
+  // Any hook call shows the session is alive, also one that changes nothing, such as a read.
+  tool('h1', 'Read', { file_path: 'a.txt' }, folder)
+  assert.match(closeRun(folder, 'held'), /still holds this run/)
+  age('h1', 2)
+  assert.equal(closeRun(folder, 'held'), null)
+  const closedLine = logLines().find((line) => line.id?.endsWith('/held'))
+  // The session comes back and stops with a change. The run stays closed, and its line and counts stay as the close left them.
+  tool('h1', 'Edit', { file_path: 'a.txt' }, folder)
+  fs.writeFileSync(path.join(folder, 'a.txt'), 'two\n')
+  assert.deepEqual(stop('h1', folder), {})
+  assert.equal(runJson(folder, 'held').open, false)
+  assert.equal(runJson(folder, 'held').stopRefusals, 0)
+  assert.deepEqual(logLines().find((line) => line.id?.endsWith('/held')), closedLine)
+  prompt('h2', '/agent-os-beta:work add a filter', folder)
+  begin('h2', FEATURE('forced'), folder)
+  assert.match(closeRun(folder, 'forced'), /--force/)
+  assert.equal(closeRun(folder, 'forced', { force: true }), null)
+  // The command typed inside a begun run is a plain shell line to the hook. It is no begin and no end.
+  prompt('h3', '/agent-os-beta:work add a filter', folder)
+  begin('h3', FEATURE('typed'), folder)
+  assert.equal(parseCommand('node "C:/x/scripts/gate.mjs" close --run typed'), null)
+  assert.deepEqual(gate('h3', 'close --run typed', folder), {})
+  assert.equal(runJson(folder, 'typed').open, true)
+  assert.deepEqual(runJson(folder, 'typed').stages, ['feature'])
+})
+
+test('a stop with a current report is refused for no reviewer and for a cleaning tool never opened, each under its own code', () => {
+  const use = (name, input) => JSON.stringify({ message: { content: [{ type: 'tool_use', name, input }] } })
+  const reviewer = use('Agent', { prompt: 'Read C:\\p\\skills\\work\\worker.md and C:\\p\\skills\\work\\workers\\reviewer.md before anything else.' })
+  const tidy = [use('Read', { file_path: 'C:\\p\\skills\\work\\tools\\deslop.md' }), use('Read', { file_path: 'C:\\p\\skills\\work\\tools\\no-comments.md' })]
+  for (const [code, lines, refused] of [
+    ['no-reviewer', tidy, /no reviewer subagent/],
+    ['not-tidied', [reviewer, tidy[0]], /never opened tools\/no-comments\.md/],
+  ]) {
+    const { folder } = repository()
+    const transcript = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gate-codes-')), 'main.jsonl')
+    fs.writeFileSync(transcript, lines.join('\n'))
+    prompt(code, '/agent-os-beta:work change a', folder)
+    begin(code, FEATURE(code), folder)
+    fs.writeFileSync(path.join(folder, 'a.txt'), 'two\n')
+    const dir = path.join(folder, '.agent-os', 'evidence', code)
+    // The feature playbook names three principles, and tools/no-comments.md names redesign-from-the-requirement.
+    const principles = ['separate-shared-state', 'model-the-domain', 'verifiable-units', 'experience-first', 'idempotent-operations', 'redesign-from-the-requirement'].map((principle) => ({ principle, none: 'one line changed' }))
+    fs.writeFileSync(path.join(dir, 'evidence.json'), JSON.stringify({ title: 't', summary: 's', video: { none: 'no UI' }, claims: [{ claim: 'c', verdict: 'INCONCLUSIVE', missing: 'm' }], principles }))
+    build(dir)
+    assert.match(stop(code, folder, { transcript_path: transcript }).reason, refused, code)
+    assert.deepEqual(runJson(folder, code).stopRefusalCodes, { [code]: 1 })
+  }
+})
+
+test('a run resumed by a new session keeps what the earlier session opened and started, and a run that ends twice counts nothing twice', () => {
+  const { folder } = repository()
+  const transcript = (lines) => {
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gate-join-')), 'main.jsonl')
+    fs.writeFileSync(file, lines.map((item) => JSON.stringify({ message: { content: [{ type: 'tool_use', ...item }] } })).join('\n'))
+    return file
+  }
+  const first = transcript([{ name: 'Read', input: { file_path: 'C:\\p\\skills\\work\\tools\\how.md' } }, { name: 'Agent', input: { subagent_type: 'reader', model: 'haiku' } }])
+  const second = transcript([{ name: 'Read', input: { file_path: 'C:\\p\\skills\\work\\tools\\why.md' } }, { name: 'Agent', input: { subagent_type: 'reviewer', model: 'opus' } }])
+  prompt('j1', '/agent-os-beta:work how does a work', folder)
+  begin('j1', '--journey something-new --stage investigation --run joined', folder)
+  gate('j1', 'end', folder)
+  stop('j1', folder, { transcript_path: first })
+  prompt('j2', '/agent-os-beta:work go on', folder)
+  tasks('j2')
+  gate('j2', 'resume --run joined', folder)
+  for (const _ of [1, 2]) {
+    gate('j2', 'end', folder)
+    stop('j2', folder, { transcript_path: second })
+  }
+  const line = logLines().find((item) => item.id?.endsWith('/joined'))
+  assert.deepEqual(line.opened, ['tools/how.md', 'tools/why.md'])
+  assert.deepEqual(line.subagents, [{ role: 'reader', model: 'haiku', named: true }, { role: 'reviewer', model: 'opus', named: true }])
+})
+
+test('a stop asks for the principles of every playbook the run used, and a run opened before that rule is not asked', () => {
+  const { folder } = repository()
+  const transcript = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gate-principles-')), 'main.jsonl')
+  fs.writeFileSync(transcript, JSON.stringify({ message: { content: [{ type: 'tool_use', name: 'Read', input: { file_path: 'C:\\p\\skills\\work\\playbooks\\prototype.md' } }] } }))
+  const evidence = (run, principles) => {
+    const file = path.join(folder, '.agent-os', 'evidence', run, 'evidence.json')
+    fs.writeFileSync(file, JSON.stringify({ title: 't', summary: 's', video: { none: 'no UI' }, claims: [{ claim: 'c', verdict: 'INCONCLUSIVE', missing: 'm' }], principles }))
+  }
+  const answered = (names) => names.map((principle) => ({ principle, answer: 'yes', evidence: 'the diff' }))
+  const feature = ['separate-shared-state', 'model-the-domain', 'verifiable-units', 'experience-first', 'idempotent-operations']
+  const answers = path.join(folder, '.agent-os', 'evidence', 'answers')
+  // Codex stops, so the reviewer rule stays out of this case.
+  const codex = { transcript_path: transcript, turn_id: 't' }
+  prompt('p1', '/agent-os-beta:work change a', folder)
+  begin('p1', FEATURE('answers'), folder)
+  assert.deepEqual(runJson(folder, 'answers').playbooks, [])
+  fs.writeFileSync(path.join(folder, 'a.txt'), 'two\n')
+  // The feature playbook's principles answered in a current report. The scan then sees the prototype playbook.
+  evidence('answers', answered(feature))
+  build(answers)
+  const refused = stop('p1', folder, codex)
+  assert.equal(refused.decision, 'block')
+  assert.match(refused.reason, /compare-prototypes \(named in playbooks\/prototype\.md step \d\)/)
+  assert.deepEqual(runJson(folder, 'answers').playbooks, ['prototype'])
+  // An entry with no answer is refused the way the build refuses it.
+  evidence('answers', [...answered(feature), { principle: 'compare-prototypes' }])
+  assert.match(stop('p1', folder, codex).reason, /compare-prototypes needs "answer"/)
+  assert.deepEqual(runJson(folder, 'answers').stopRefusalCodes, { 'principles-unanswered': 2 })
+  // A valid answer that never reached the report leaves the report stale until it is built again.
+  evidence('answers', answered([...feature, 'compare-prototypes']))
+  const earlier = new Date(Date.now() - 5000)
+  fs.utimesSync(path.join(answers, 'summary.md'), earlier, earlier)
+  assert.throws(() => check(answers), /evidence\.json changed after the report was built/)
+  build(answers)
+  assert.deepEqual(stop('p1', folder, codex), {})
+  assert.match(fs.readFileSync(path.join(answers, 'summary.md'), 'utf8'), /^\| compare-prototypes \|/m)
+  prompt('p2', '/agent-os-beta:work change a', folder)
+  begin('p2', FEATURE('older'), folder)
+  const file = path.join(folder, '.agent-os', 'evidence', 'older', 'run.json')
+  const { playbooks: _playbooks, ...older } = runJson(folder, 'older')
+  fs.writeFileSync(file, JSON.stringify(older))
+  fs.writeFileSync(path.join(folder, 'a.txt'), 'three\n')
+  evidence('older')
+  assert.match(stop('p2', folder, codex).reason, /no evidence report/)
+  build(path.join(folder, '.agent-os', 'evidence', 'older'))
+  assert.deepEqual(stop('p2', folder, codex), {})
+  assert.equal(runJson(folder, 'older').playbooks, undefined)
+  // The passing stop carries the count of each refusal into the run's line.
+  assert.deepEqual(logLines().find((line) => line.id?.endsWith('/older')).stopRefusalCodes, { 'no-report': 1 })
+})
+
+test('a run that changed no files ends only once evidence.json answers the principles its playbooks name', () => {
+  const { folder } = repository()
+  const PLAN = (run) => `--journey the-work-is-large --stage multi-unit-plan --run ${run}`
+  const answer = (run, principles) => fs.writeFileSync(path.join(folder, '.agent-os', 'evidence', run, 'evidence.json'), JSON.stringify({ principles }))
+  const lineOf = (run) => logLines().find((line) => line.id === `${path.basename(folder)}/${run}`)
+  // The multi-unit-plan playbook names verifiable-units and converge-on-the-target.
+  for (const [run, principles] of [
+    ['answered', [{ principle: 'verifiable-units', answer: 'yes, each unit ends in a check', evidence: 'the plan file' }, { principle: 'converge-on-the-target', none: 'the plan is no migration' }]],
+    ['not-applied', [{ principle: 'verifiable-units', none: 'the plan has one unit' }, { principle: 'converge-on-the-target', none: 'the plan is no migration' }]],
+  ]) {
+    prompt(run, '/agent-os-beta:work plan it', folder)
+    begin(run, PLAN(run), folder)
+    assert.match(reason(gate(run, 'end', folder)), /verifiable-units \(named in playbooks\/multi-unit-plan\.md step \d\)/)
+    answer(run, principles)
+    assert.deepEqual(gate(run, 'end', folder), {})
+    assert.deepEqual(stop(run, folder), {})
+    assert.ok(lineOf(run), run)
+  }
+  // The stop sees the prototype playbook that the end command did not, and asks for its principle.
+  const transcript = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gate-owed-')), 'main.jsonl')
+  prompt('late', '/agent-os-beta:work plan it', folder)
+  begin('late', PLAN('late'), folder)
+  answer('late', [{ principle: 'verifiable-units', none: 'one unit' }, { principle: 'converge-on-the-target', none: 'the plan is no migration' }])
+  assert.deepEqual(gate('late', 'end', folder), {})
+  fs.writeFileSync(transcript, JSON.stringify({ message: { content: [{ type: 'tool_use', name: 'Read', input: { file_path: 'C:\\p\\skills\\work\\playbooks\\prototype.md' } }] } }))
+  const held = stop('late', folder, { transcript_path: transcript })
+  assert.match(held.reason, /changed no files.*compare-prototypes.*experience-first/)
+  assert.deepEqual(runJson(folder, 'late').stopRefusalCodes, { 'principles-unanswered': 1 })
+  assert.equal(lineOf('late'), undefined)
+  answer('late', [{ principle: 'verifiable-units', none: 'one unit' }, { principle: 'converge-on-the-target', none: 'the plan is no migration' }, { principle: 'compare-prototypes', none: 'no design choice' }, { principle: 'experience-first', none: 'no design choice' }])
+  assert.deepEqual(stop('late', folder, { transcript_path: transcript }), {})
+  assert.ok(lineOf('late'))
+  // A run that never answers is released on the third stop, and stays open and ending.
+  prompt('held', '/agent-os-beta:work plan it', folder)
+  begin('held', PLAN('held'), folder)
+  answer('held', [{ principle: 'verifiable-units', none: 'one unit' }, { principle: 'converge-on-the-target', none: 'the plan is no migration' }])
+  assert.deepEqual(gate('held', 'end', folder), {})
+  assert.equal(stop('held', folder, { transcript_path: transcript }).decision, 'block')
+  assert.equal(stop('held', folder, { transcript_path: transcript }).decision, 'block')
+  const released = stop('held', folder, { transcript_path: transcript })
+  assert.equal(released.decision, undefined)
+  assert.match(released.systemMessage, /ended without/)
+  assert.deepEqual(runJson(folder, 'held').stopRefusalCodes, { 'principles-unanswered': 3 })
+  assert.equal(runJson(folder, 'held').closedBy, undefined)
+  assert.equal(lineOf('held'), undefined)
+  assert.equal(JSON.parse(fs.readFileSync(path.join(process.env.AGENT_OS_BETA_STATE, 'held.json'), 'utf8')).ending, true)
+  // A run opened before this rule has no list of playbooks and is not asked.
+  prompt('before', '/agent-os-beta:work plan it', folder)
+  begin('before', PLAN('before'), folder)
+  const { playbooks: _playbooks, ...older } = runJson(folder, 'before')
+  fs.writeFileSync(path.join(folder, '.agent-os', 'evidence', 'before', 'run.json'), JSON.stringify(older))
+  assert.deepEqual(gate('before', 'end', folder), {})
+  // The end command run by a shell names the file that holds the answers.
+  const env = { ...process.env }
+  delete env.AGENT_OS_BETA_SESSION
+  delete env.CLAUDE_CODE_SESSION_ID
+  const printed = execFileSync(process.execPath, [script, 'end', '--run', 'answered'], { cwd: folder, env, stdio: 'pipe', encoding: 'utf8' })
+  assert.match(printed, /answers to its principles are in .*answered[\\/]evidence\.json/)
+})
+
+test('a run answers the principles named by the tools and role files it opened, also in a subagent, and only those', () => {
+  const { folder } = repository()
+  const read = (file) => JSON.stringify({ message: { content: [{ type: 'tool_use', name: 'Read', input: { file_path: `C:\\p\\skills\\work\\${file}` } }] } })
+  for (const [run, own, sub, asked] of [
+    ['opened-tools', 'tools\\proportional-testing.md', 'workers\\builder.md', true],
+    ['other-tool', 'tools\\how.md', 'workers\\reviewer.md', false],
+  ]) {
+    const transcript = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gate-tools-')), 'main.jsonl')
+    fs.writeFileSync(transcript, read(own))
+    // A subagent's own calls sit in a file beside the session's transcript.
+    fs.mkdirSync(path.join(path.dirname(transcript), 'main', 'subagents'), { recursive: true })
+    fs.writeFileSync(path.join(path.dirname(transcript), 'main', 'subagents', 'agent-1.jsonl'), read(sub))
+    prompt(run, '/agent-os-beta:work plan it', folder)
+    begin(run, `--journey the-work-is-large --stage multi-unit-plan --run ${run}`, folder)
+    fs.writeFileSync(path.join(folder, '.agent-os', 'evidence', run, 'evidence.json'), JSON.stringify({ principles: [{ principle: 'verifiable-units', none: 'one unit' }, { principle: 'converge-on-the-target', none: 'the plan is no migration' }] }))
+    const end = handle({ hook_event_name: 'PreToolUse', session_id: run, tool_name: 'Bash', tool_input: { command: 'node "C:/x/scripts/gate.mjs" end' }, cwd: folder, transcript_path: transcript })
+    if (!asked) {
+      assert.deepEqual(end, {}, run)
+      continue
+    }
+    assert.match(reason(end), /test-behavior \(named in tools\/proportional-testing\.md\)/)
+    assert.match(reason(end), /data-shape-first \(named in workers\/builder\.md\)/)
+    assert.deepEqual(runJson(folder, run).tools.sort(), ['tools/proportional-testing.md', 'workers/builder.md'])
+  }
+  // A tool that a subagent's brief names is not opened until the subagent reads it.
+  const transcript = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gate-tools-')), 'main.jsonl')
+  fs.writeFileSync(transcript, JSON.stringify({ message: { content: [{ type: 'tool_use', id: 'toolu_b', name: 'Agent', input: { subagent_type: 'builder', prompt: 'Follow C:\\p\\skills\\work\\tools\\proportional-testing.md and tools/proportional-testing.md.' } }] } }))
+  prompt('briefed', '/agent-os-beta:work plan it', folder)
+  begin('briefed', '--journey the-work-is-large --stage multi-unit-plan --run briefed', folder)
+  fs.writeFileSync(path.join(folder, '.agent-os', 'evidence', 'briefed', 'evidence.json'), JSON.stringify({ principles: [{ principle: 'verifiable-units', none: 'one unit' }, { principle: 'converge-on-the-target', none: 'the plan is no migration' }] }))
+  assert.deepEqual(handle({ hook_event_name: 'PreToolUse', session_id: 'briefed', tool_name: 'Bash', tool_input: { command: 'node "C:/x/scripts/gate.mjs" end' }, cwd: folder, transcript_path: transcript }), {})
+  assert.deepEqual(runJson(folder, 'briefed').tools, [])
 })
 
 test('the end command is refused for a run that changed files and has no report', () => {

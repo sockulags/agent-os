@@ -6,7 +6,8 @@
 // PreToolUse:       an edit is refused until the run has begun. A run begins, and each later stage opens, with
 //                   `node <plugin>/scripts/gate.mjs begin --journey <name> --stage <playbook> --run <short-name>`.
 //                   The begin command is refused until a task list call was seen.
-// Stop:             a run that changed files may not end a turn without a current evidence report. While
+// Stop:             a run that changed files may not end a turn without a current evidence report that answers the
+//                   principles its playbooks name. While
 //                   `deliver-units` still has units left, the run log must be newer than the last commit instead.
 //                   A subagent or a command still working in the background lets the turn end.
 //                   After two refusals the turn may end, with a message to the user.
@@ -14,7 +15,8 @@
 // The run's state is `.agent-os/evidence/<run>/run.json` in the main worktree, so a new session can resume it.
 // A change is an edit tool call, or a difference in the git working tree of a worktree the run worked in.
 // A worktree is the run's when a hook call ran in it, an edit landed in it, or a shell line named it.
-// When a run ends, one line goes to `~/.agent-os/runs.jsonl`.
+// When a run ends, one line goes to `~/.agent-os/runs.jsonl`. `gate.mjs close --run <short-name>` ends a run from any shell
+// after its session went away.
 // Claude Code and Codex both call this script and both read the same replies. A Codex payload carries turn_id.
 //
 // A gate command the hook could not read waits in a file beside the session's state, named by the session's id,
@@ -28,7 +30,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { check } from './evidence-report.mjs'
+import { check, unansweredPrinciples } from './evidence-report.mjs'
 import { EVIDENCE, PLAN_PATHS, git, mainTop, real, slash, strayEvidence, treeOf, treeStamp, treesAdded, treesNamed, untouched, worktrees } from './run-folder.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -220,6 +222,8 @@ function baselineFile(baseline, home, cwd) {
   return [path.resolve(cwd, baseline), path.resolve(home, baseline)].find((target) => fs.existsSync(target)) ?? null
 }
 
+const PAUSED_STAYS_OPEN = 'this run is paused, and a paused run stays open. Do not end it. A new session goes on with it through the resume command.'
+
 // Says what is wrong with a gate command, or null. `run` is the run the session is on, when it has one.
 // `home` is the main checkout, and `cwd` the folder the command ran in.
 export function judge(command, home, run = null, cwd = home) {
@@ -230,7 +234,7 @@ export function judge(command, home, run = null, cwd = home) {
   if (command.verb === 'last-unit') return run ? null : 'no run is open in this session.'
   if (command.verb === 'end') {
     if (!run) return 'no run is open in this session.'
-    return readJson(runFile(home, run))?.paused ? 'this run is paused, and a paused run stays open. Do not end it. A new session goes on with it through the resume command.' : null
+    return readJson(runFile(home, run))?.paused ? PAUSED_STAYS_OPEN : null
   }
   if (!command.journey) return `begin needs --journey <name>. The journeys are ${Object.keys(JOURNEYS).join(', ')}, and none when no journey fits.`
   if (command.journey !== 'none' && !JOURNEYS[command.journey]) return `journey "${command.journey}" does not exist. The journeys are ${Object.keys(JOURNEYS).join(', ')}, and none when no journey fits.`
@@ -258,12 +262,23 @@ export function judge(command, home, run = null, cwd = home) {
   return empty ? `baseline "${command.baseline}" is empty. Capture it first.` : null
 }
 
-// What stops a gate command the session's own state knows about: the task list, and a change with no report.
+// What stops a gate command the session's own state knows about: the task list, a change with no report, and a run
+// that changed nothing and has not answered its principles.
 function refusal(command, state, home, input) {
   const needsTasks = command.verb === 'begin' || command.verb === 'resume'
   if (needsTasks && !input.turn_id && !state.tasks && !command.noTaskList) return TASK_LIST_FIRST
-  if (command.verb === 'end' && changed(state) && !reportIsCurrent(state, home)) return `This run changed files and has no current evidence report. ${howToReport(home, state.run)}`
-  return null
+  if (command.verb !== 'end') return null
+  if (changed(state)) return reportIsCurrent(state, home) ? null : `This run changed files and has no current evidence report. ${howToReport(home, state.run)}`
+  return state.run ? principlesOwed(state, home, input) : null
+}
+
+// What a run that changed nothing still owes before it ends: an answer to each principle its playbooks name, in evidence.json.
+// The hook first adds the playbooks the transcript shows, when the host gives one. null when nothing is owed.
+function principlesOwed(state, home, input) {
+  if (input.transcript_path) recordOpened(home, state.run, scanTranscript(input.transcript_path, state.openedAt))
+  const folder = folderOf(home, state.run)
+  const owed = unansweredPrinciples(folder, undefined, { required: true })
+  return owed ? `This run changed no files and its ${owed} Write them in ${path.join(folder, 'evidence.json')}, which may hold only "principles", per playbooks/evidence-and-pr.md. Put the answers in the reply too.` : null
 }
 
 // Carries a gate command out on the session's state and the run's file.
@@ -277,7 +292,8 @@ function apply(session, state, command, home, cwd = home) {
   const name = command.run ?? state.run
   const file = runFile(home, name)
   ignoreEvidence(home)
-  const old = readJson(file) ?? { id: name, startedAt: now, stages: [], opened: [], subagents: [], stopRefusals: 0 }
+  // `playbooks` and `tools` exist only in a run opened under the rule that their principles are answered. An older run never gets them.
+  const old = readJson(file) ?? { id: name, startedAt: now, stages: [], opened: [], subagents: [], stopRefusals: 0, playbooks: [], tools: [] }
   const stages = command.verb === 'resume' || old.stages.at(-1) === command.stage ? old.stages : [...old.stages, command.stage]
   // A pause or a pickup interrupts a run. It never replaces the journey and the stage the run stands at.
   const interrupts = JOURNEYS['the-work-is-interrupted'].includes(command.stage) && old.journey
@@ -287,7 +303,8 @@ function apply(session, state, command, home, cwd = home) {
   const target = BASELINE_STAGES.has(command.stage) && command.baseline ? baselineFile(command.baseline, home, cwd) : null
   const captured = target && real(target).startsWith(real(evidenceAt(home)) + path.sep)
   const baseline = command.verb === 'resume' || interrupts ? (state.baseline ?? null) : captured ? { path: target, mark: baselineMark(target) } : null
-  const { worktrees: _old, ...kept } = run
+  // A run the close command closed is held to the stop rule again once a session begins or resumes it.
+  const { worktrees: _old, closedBy: _closedBy, ...kept } = run
   writeJson(file, { ...kept, open: true, trees: treesOfRun(kept.trees, { ...state, run: name }) })
   return save(session, { ...state, phase: 'begun', run: name, ending: false, closed: false, baseline })
 }
@@ -354,10 +371,10 @@ export function scanTranscript(file, since) {
   const opened = new Set()
   const subagents = []
   if (!file || !fs.existsSync(file)) return { opened: [], subagents, scope: 'unknown' }
-  const full = /skills[\\/]+work[\\/]+((?:tools|playbooks|principles)[\\/]+[a-z-]+\.md)/g
-  const bare = /(?:^|[\s"'`(\\/])((?:tools|playbooks|principles)\/[a-z-]+\.md)/g
-  // A shell line that moved into one of the three folders names its files with no folder at all.
-  const moved = /\bcd\s+["']?[^\s"';&|]*[\\/](tools|playbooks|principles)[\\/]?["']?(?=\s|;|&|$)/
+  const full = /skills[\\/]+work[\\/]+((?:tools|playbooks|principles|workers)[\\/]+[a-z-]+\.md)/g
+  const bare = /(?:^|[\s"'`(\\/])((?:tools|playbooks|principles|workers)\/[a-z-]+\.md)/g
+  // A shell line that moved into one of the four folders names its files with no folder at all.
+  const moved = /\bcd\s+["']?[^\s"';&|]*[\\/](tools|playbooks|principles|workers)[\\/]?["']?(?=\s|;|&|$)/
   const exists = (name) => fs.existsSync(path.join(root, 'skills', 'work', ...name.split('/')))
   const folder = path.join(path.dirname(file), path.basename(file, '.jsonl'), 'subagents')
   const sides = fs.existsSync(folder) ? fs.readdirSync(folder).filter((name) => name.endsWith('.jsonl')).map((name) => path.join(folder, name)) : []
@@ -435,21 +452,100 @@ export function runsSinceReview() {
   return lines.length - 1 - lines.findLastIndex((line) => line.kind === 'review')
 }
 
-// Writes the run's one line in the log. A run that ends twice replaces its line.
+// The run's one line in the log, from a closed run.json and what was seen of the run: the files it opened, its subagents, and the scope of that scan.
+function runLine(home, run, seen) {
+  const project = path.basename(home)
+  return { kind: 'run', id: `${project}/${run.id}`, project, journey: run.journey, stages: run.stages, opened: seen.opened, subagents: seen.subagents, scope: seen.scope, stopRefusals: run.stopRefusals ?? 0, stopRefusalCodes: run.stopRefusalCodes ?? {}, lessons: seen.opened.includes('tools/record-lesson.md') ? 1 : 0, endedAt: run.endedAt }
+}
+// Puts one line in the log. A run that ends twice replaces its line.
+function writeLine(line) {
+  const lines = logLines().filter((old) => old.id !== line.id)
+  fs.mkdirSync(path.dirname(logFile()), { recursive: true })
+  fs.writeFileSync(logFile(), [...lines, line].map((item) => JSON.stringify(item)).join('\n') + '\n')
+}
+
+// Closes run.json and writes the run's line in the log, from the session's transcript.
 function finish(session, state, home, input) {
   const file = runFile(home, state.run)
   const run = readJson(file)
   if (!run) return
   // The playbook is read before the stage begins, so the scan starts where the session opened the run.
   const { working: _working, ...seen } = scanTranscript(input.transcript_path, state.openedAt)
-  const closed = { ...run, ...seen, open: false, endedAt: new Date().toISOString() }
+  const joined = joinRun(home, run, seen, sessionKey(session))
+  const closed = { ...run, ...joined, open: false, endedAt: new Date().toISOString() }
   writeJson(file, closed)
-  const project = path.basename(home)
-  const line = { kind: 'run', id: `${project}/${run.id}`, project, journey: run.journey, stages: run.stages, opened: seen.opened, subagents: seen.subagents, scope: seen.scope, stopRefusals: run.stopRefusals ?? 0, lessons: seen.opened.includes('tools/record-lesson.md') ? 1 : 0, endedAt: closed.endedAt }
-  const lines = logLines().filter((old) => old.id !== line.id)
-  fs.mkdirSync(path.dirname(logFile()), { recursive: true })
-  fs.writeFileSync(logFile(), [...lines, line].map((item) => JSON.stringify(item)).join('\n') + '\n')
+  writeLine(runLine(home, closed, joined))
   writeState(session, { ...state, ending: false, ended: true, closed: Boolean(state.ending) })
+}
+
+// What the run's line holds once one session's scan joins run.json and the run's earlier line: the files every session
+// opened, each session's subagents, and the highest counts. A scan replaces only its own session's subagents, since it sees
+// all of them from the moment that session opened the run. Subagents recorded before the list by session existed count as
+// one earlier session. `seen` is null when no transcript was read. A run that no scan ever saw has the scope `not scanned`.
+function joinRun(home, run, seen, key) {
+  const old = logLines().find((line) => line.id === `${path.basename(home)}/${run.id}`)
+  const earlier = run.subagents?.length ? run.subagents : (old?.subagents ?? [])
+  const bySession = { ...(run.subagentsBySession ?? (earlier.length ? { earlier } : {})) }
+  if (seen && key) bySession[key] = seen.subagents
+  const codes = { ...(old?.stopRefusalCodes ?? {}) }
+  for (const [code, count] of Object.entries(run.stopRefusalCodes ?? {})) codes[code] = Math.max(count, codes[code] ?? 0)
+  return {
+    opened: [...new Set([...(run.opened ?? []), ...(old?.opened ?? []), ...(seen?.opened ?? [])])].sort(),
+    subagentsBySession: bySession,
+    subagents: Object.values(bySession).flat(),
+    scope: seen && seen.scope !== 'unknown' ? seen.scope : (run.scope ?? old?.scope ?? seen?.scope ?? 'not scanned'),
+    stopRefusals: Math.max(run.stopRefusals ?? 0, old?.stopRefusals ?? 0),
+    stopRefusalCodes: codes,
+  }
+}
+
+// Every hook call of a session marks the time on its state file, so the file's age is how long the session has been silent.
+// A subagent's tool calls carry the session's id and mark it too. A session with no state file has nothing to mark.
+function markAlive(session) {
+  const now = new Date()
+  try {
+    fs.utimesSync(stateFile(session), now, now)
+  } catch {}
+}
+
+// A state file holds its run while its session made a hook call within this time. A session that went away leaves its file behind for good.
+const HELD_MS = 60 * 60 * 1000
+// The sessions whose state still holds the run: the same project and run, not ended with the end command, and written within HELD_MS.
+// The session the command runs in holds its own run whatever the time.
+export function holders(home, name, self = null) {
+  if (!fs.existsSync(stateDir())) return []
+  const own = self ? `${sessionKey(self)}.json` : null
+  return fs
+    .readdirSync(stateDir())
+    .filter((item) => item.endsWith('.json') && !item.startsWith('pending-'))
+    .filter((item) => {
+      const file = path.join(stateDir(), item)
+      const state = readJson(file)
+      if (!state || state.run !== name || state.closed || !state.home || real(state.home) !== real(home)) return false
+      return item === own || Date.now() - fs.statSync(file).mtimeMs < HELD_MS
+    })
+    .map((item) => item.replace(/\.json$/, ''))
+}
+
+// Closes a run from any shell after the session that owned it went away. With no transcript, the line keeps what
+// run.json and the run's earlier line hold. A run that no scan ever saw gets the scope `not scanned`.
+// Returns what stops the close, or null.
+export function closeRun(home, name, { force = false, self = null } = {}) {
+  const file = runFile(home, name)
+  const run = readJson(file)
+  if (!run) return `run "${name}" does not exist in this project.`
+  if (run.open === false) return `run "${name}" is already closed.`
+  if (run.paused) return PAUSED_STAYS_OPEN
+  const held = holders(home, name, self)
+  if (self && held.includes(sessionKey(self))) return 'this session holds the run. End it with the end command.'
+  if (held.length && !force) return `the session ${held.join(' and ')} still holds this run and wrote its state within the last ${HELD_MS / 60000} minutes. Close the run there, or add --force when that session is gone.`
+  const joined = joinRun(home, run, null, null)
+  // `endedAt` keeps the time a stop last ended the run, and is the close time for a run no stop ended. `closedAt` is when this command closed it.
+  const now = new Date().toISOString()
+  const closed = { ...run, ...joined, open: false, endedAt: run.endedAt ?? now, closedAt: now, closedBy: 'close' }
+  writeJson(file, closed)
+  writeLine({ ...runLine(home, closed, joined), closedAt: now, closedBy: 'close' })
+  return null
 }
 
 function openRuns(home) {
@@ -476,6 +572,7 @@ const inBegunRun = (session) => {
 export function handle(input) {
   const session = input.session_id
   if (!session) return allow()
+  markAlive(session)
   const cwd = input.cwd ?? process.cwd()
   if (input.hook_event_name === 'UserPromptSubmit') {
     const prompt = String(input.prompt ?? '')
@@ -597,48 +694,83 @@ function lastCommitAt(state) {
 function handleStop(input, before, home) {
   const session = input.session_id
   const run = before.run ? readJson(runFile(home, before.run)) : null
+  // A run the close command closed stays closed. A stop of a session still on it neither counts nor rewrites its line.
+  if (run?.closedBy === 'close') return allow()
   const trees = changedTrees(before)
   const state = trees.length === (before.changed ?? []).length ? before : save(session, { ...before, changed: trees })
   if (state !== before) recordTrees(state, home)
   if (!(state.edited || trees.length) || run?.paused) {
-    if (state.ending && run && !run.paused) finish(session, state, home, input)
+    if (!state.ending || !run || run.paused) return allow()
+    // A run that changed nothing ends once it answered its principles. The scan may show a playbook the end command did not see.
+    const owed = principlesOwed(state, home, input)
+    if (owed) return refuseStop(session, state, run, home, { code: 'principles-unanswered', text: owed })
+    finish(session, state, home, input)
     return allow()
   }
   // A turn may end while a subagent or a background command still works. The rule is asked again when the next turn ends.
   const seen = scanTranscript(input.transcript_path, state.openedAt)
+  if (run) recordOpened(home, state.run, seen)
   if (seen.working) return allow()
-  let missing = null
-  if (run && UNIT_STAGES.has(run.stage) && !run.lastUnit) {
-    // The log is the record a new session recovers from, so it is asked for when a unit has landed, not at each edit.
-    const log = path.join(folderOf(home, state.run), 'run-log.md')
-    const written = fs.statSync(log, { throwIfNoEntry: false })?.mtimeMs ?? 0
-    if (written < Math.max(1, lastCommitAt(state))) missing = `This run delivers several units, and its run log is older than the last commit. Write the unit, its branch, its check result, and the next step in ${log}. When the last unit is in, run: node "${script}" last-unit.`
-  } else if (!reportIsCurrent(state, home)) {
-    missing = `This run changed files and has no evidence report built from the code as it is now. ${howToReport(home, state.run)}${strayNote(state, home)}`
-    // A Codex transcript names a subagent start another way, so the rule holds in Claude Code only.
-  } else if (!input.turn_id && unreviewed(seen)) {
-    missing = 'This run changed files and no reviewer subagent was started. Start one whose brief opens with worker.md and workers/reviewer.md, per tools/check.md. Act on what it finds, then rebuild the report.'
-  } else if (!input.turn_id && untidied(seen).length) {
-    missing = `This run changed files and never opened ${untidied(seen).join(' and ')}. Read each one, run it on the change, then rebuild the report.`
-  }
+  const missing = stopMissing(input, state, run, home, seen)
   if (!missing) {
     // The count is of refusals in a row. A stop that passes starts it again.
     const calm = state.stopBlocks ? save(session, { ...state, stopBlocks: 0 }) : state
     if (run && !(UNIT_STAGES.has(run.stage) && !run.lastUnit)) finish(session, calm, home, input)
     return allow()
   }
+  return refuseStop(session, state, run, home, missing)
+}
+
+// Refuses a stop and counts the refusal under its code. After two refusals in a row the turn may end.
+function refuseStop(session, state, run, home, missing) {
   const blocks = (state.stopBlocks ?? 0) + 1
   // After two refusals the turn may end, so a report that cannot be built never loops the session.
   // The count then starts again, so the next turn is held to the rule as well. The first real run was
   // released once and then ended 24 turns in a row with no report.
   writeState(session, { ...state, stopBlocks: blocks > STOP_BLOCK_LIMIT ? 0 : blocks })
   const standing = run ? readJson(runFile(home, state.run)) : null
-  if (standing) writeJson(runFile(home, state.run), { ...standing, stopRefusals: (standing.stopRefusals ?? 0) + 1 })
+  if (standing) {
+    const codes = standing.stopRefusalCodes ?? {}
+    writeJson(runFile(home, state.run), { ...standing, stopRefusals: (standing.stopRefusals ?? 0) + 1, stopRefusalCodes: { ...codes, [missing.code]: (codes[missing.code] ?? 0) + 1 } })
+  }
   if (blocks > STOP_BLOCK_LIMIT) {
     const early = state.early ? ' A file also changed before the run began.' : ''
-    return { systemMessage: `[agent-os-beta] This run changed files and the turn ended without what the stop rule asks for.${early}` }
+    return { systemMessage: `[agent-os-beta] The turn ended without what the stop rule asks for.${early}` }
   }
-  return { decision: 'block', reason: `[agent-os-beta] ${missing}` }
+  return { decision: 'block', reason: `[agent-os-beta] ${missing.text}` }
+}
+
+// Adds what the transcript scan saw the run open to run.json, so the report asks for the principles those files name:
+// the playbooks by name in `playbooks`, and the tools and role files by path in `tools`. A unit of deliver-units runs
+// playbooks that the run's stages do not list. A run.json without a list was opened before its rule, and that list stays out.
+function recordOpened(home, name, seen) {
+  const file = runFile(home, name)
+  const run = readJson(file)
+  if (!run) return
+  const join = (list, found) => (Array.isArray(list) ? [...new Set([...list, ...found])] : list)
+  const playbooks = join(run.playbooks, seen.opened.map((item) => item.match(/^playbooks\/([a-z0-9-]+)\.md$/)?.[1]).filter(Boolean))
+  const tools = join(run.tools, seen.opened.filter((item) => /^(tools|workers)\/[a-z0-9-]+\.md$/.test(item)))
+  if (playbooks?.length !== run.playbooks?.length || tools?.length !== run.tools?.length) writeJson(file, { ...run, playbooks, tools })
+}
+
+// What the stop rule still asks of a run that changed files, as a stable code and the text for the agent. null when nothing is missing.
+// The codes are counted per run in run.json and in the run's line in the log.
+function stopMissing(input, state, run, home, seen) {
+  if (run && UNIT_STAGES.has(run.stage) && !run.lastUnit) {
+    // The log is the record a new session recovers from, so it is asked for when a unit has landed, not at each edit.
+    const log = path.join(folderOf(home, state.run), 'run-log.md')
+    const written = fs.statSync(log, { throwIfNoEntry: false })?.mtimeMs ?? 0
+    if (written >= Math.max(1, lastCommitAt(state))) return null
+    return { code: 'run-log-stale', text: `This run delivers several units, and its run log is older than the last commit. Write the unit, its branch, its check result, and the next step in ${log}. When the last unit is in, run: node "${script}" last-unit.` }
+  }
+  // A report can be current and still lack an answer: the scan may see a playbook after the report was built.
+  const unanswered = run ? unansweredPrinciples(folderOf(home, state.run)) : null
+  if (unanswered) return { code: 'principles-unanswered', text: `This run changed files, and its ${unanswered} Answer each per playbooks/evidence-and-pr.md, then rebuild the report.` }
+  if (!reportIsCurrent(state, home)) return { code: 'no-report', text: `This run changed files and has no evidence report built from the code as it is now. ${howToReport(home, state.run)}${strayNote(state, home)}` }
+  // A Codex transcript names a subagent start another way, so the rule holds in Claude Code only.
+  if (!input.turn_id && unreviewed(seen)) return { code: 'no-reviewer', text: 'This run changed files and no reviewer subagent was started. Start one whose brief opens with worker.md and workers/reviewer.md, per tools/check.md. Act on what it finds, then rebuild the report.' }
+  if (!input.turn_id && untidied(seen).length) return { code: 'not-tidied', text: `This run changed files and never opened ${untidied(seen).join(' and ')}. Read each one, run it on the change, then rebuild the report.` }
+  return null
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -663,8 +795,18 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       if (!done) writeJson(file, { ...command, text, cwd, top: slash(home), at: new Date().toISOString() })
       const name = command.run ?? state?.run
       const where = mode === 'begin' && name ? ` The run's folder is ${folderOf(home, name)}.` : ''
-      console.log(mode === 'begin' ? `stage begun. Keep the task list current and continue.${where}` : `${mode} noted.`)
+      const answers = mode === 'end' && name && fs.existsSync(path.join(folderOf(home, name), 'evidence.json')) ? ` The run's answers to its principles are in ${path.join(folderOf(home, name), 'evidence.json')}. Put them in the reply too.` : ''
+      console.log(mode === 'begin' ? `stage begun. Keep the task list current and continue.${where}` : `${mode} noted.${answers}`)
     }
+  } else if (mode === 'close') {
+    const text = args.map((arg) => (/\s/.test(arg) ? `"${arg}"` : arg)).join(' ')
+    const name = flag(text, 'run')
+    const self = process.env.AGENT_OS_BETA_SESSION || process.env.CLAUDE_CODE_SESSION_ID || null
+    const problem = typeof name === 'string' ? closeRun(mainTop(cwd), name, { force: flag(text, 'force') === true, self }) : 'close needs --run <short-name>.'
+    if (problem) {
+      console.error(`[agent-os-beta] ${problem}`)
+      process.exitCode = 1
+    } else console.log(`run "${name}" closed. Its line is in ${logFile()}.`)
   } else if (mode === 'review') {
     fs.mkdirSync(path.dirname(logFile()), { recursive: true })
     fs.appendFileSync(logFile(), `${JSON.stringify({ kind: 'review', at: new Date().toISOString() })}\n`)
@@ -687,7 +829,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     }
     process.stdout.write(JSON.stringify(output))
   } else {
-    console.error('usage: gate.mjs hook | begin --journey <name> --stage <playbook> --run <short-name> [--baseline <path>] | resume --run <short-name> | last-unit | end | review | status')
+    console.error('usage: gate.mjs hook | begin --journey <name> --stage <playbook> --run <short-name> [--baseline <path>] | resume --run <short-name> | last-unit | end | close --run <short-name> [--force] | review | status')
     process.exitCode = 2
   }
 }

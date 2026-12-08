@@ -18,7 +18,7 @@ This folder is not part of the published package. `npm` ships `cli/`, `plugins/`
 | Writing contract and `scripts/lint-contract.mjs` | built |
 | Playbooks `investigation`, `feature`, `initiative`, `deliver-units`, `guide`, and `evidence-and-pr` | built |
 | The other playbooks | written, see `skills/work/playbooks/README.md` |
-| Principles | written. Runs name the ones they applied in their reply |
+| Principles | written. A run that changes code answers the test of each principle its playbooks and opened tools name, in `evidence.json`. No run has done it yet |
 | `scripts/evidence-report.mjs` | built. Ran on this package and on e-forms |
 | `scripts/check-guide.mjs` with the forms in `skills/work/guides/formats.json` | built. One guide on embedding a form in e-forms was written with it |
 | `tools/record-video.md` with the `agent-video` command | written. The command recorded a test app with a login. No run has recorded a real project with it |
@@ -38,7 +38,7 @@ This folder is not part of the published package. `npm` ships `cli/`, `plugins/`
 
 ## Open
 
-- That a file was opened does not show that its steps were followed. The hook checks the first and cannot check the second.
+- That a file was opened does not show that its steps were followed. The hook checks the first and cannot check the second. For a principle the report now asks for the answer to its test and what shows it, and the reviewer judges the answer. A wrong answer that the reviewer misses still passes.
 - The rules on the reviewer, the two cleaning tools, and the background subagent hold in Claude Code only. A Codex transcript names these things another way.
 - Codex sends no hook call for its plan tool, so the hook cannot require a task list there.
 - One hook call takes about 350 ms on Windows. The time is the start of the launcher and of Node, not the script.
@@ -61,10 +61,17 @@ This folder is not part of the published package. `npm` ships `cli/`, `plugins/`
 - The run's state is `.agent-os/evidence/<run>/run.json` in the main checkout, also when the session works in a linked worktree. A new session sees the open runs and joins one with `gate.mjs resume --run <short-name>`.
 - A baseline is asked for at the stages `bug-fix`, `perf-issue`, `hillclimb`, `refactoring`, and `visual-parity` only.
 - A run that changed files cannot end a turn without a report built from the code as it is. While `deliver-units` has units left, it needs a run log newer than the last commit in place of the report. After two refusals in a row the turn ends with a message to the user.
+- A report needs an entry under `principles` in `evidence.json` for each principle that a step of a playbook the run used names. The playbooks are those of the stages in `run.json`, and the ones the transcript scan saw the run open, which the hook adds to the `playbooks` list in `run.json` at each stop. A unit of `deliver-units` runs playbooks the stages do not list. In Codex the stages are the floor. `scripts/evidence-report.mjs` refuses to build without the entries, and a stop with a report that lacks one is refused too. The stop reads the entries the way the build does, so an entry with no answer is refused. A report is not current once `evidence.json` changed after it was built, so an answer reaches the report before the stop passes. A run whose `run.json` has no `playbooks` list opened before this rule and is not asked.
+- A principle that a tool or a role file names is asked for when the run opened that file. The scan reads the subagents' transcripts as well, so a builder's read of `workers/builder.md` counts. A shell line that names the file, and an edit to it, count as opening it too, because the scan matches the bare path. A subagent's brief that names the file does not count. The lint fails on a reference to a principle that has no file, and the report never asks for one. The hook adds each such file to the `tools` list in `run.json`, and the report names the file in its error and in the summary's `Named in` column. Every run that changes code opens `tools/no-comments.md`, which names `redesign-from-the-requirement`. A run whose `run.json` has no `tools` list opened before this rule and is not asked for what tools name.
+- A run that changed no files answers its principles too. Its `evidence.json` may hold only `principles`, and no report is built. The end command is refused until each principle has a valid entry, and the end command run from a shell names the file. A stop that ends such a run reads the transcript again, and a playbook the end command did not see can still refuse it under `principles-unanswered`. The refused end command is a refused tool call, not a stop, and is not counted.
 - A turn may end while a background subagent or a background shell command is still working.
 - A change is an edit tool call or a difference in the git working tree of a worktree the run touched. A run touches the folder the session stands in, a path it edits, a path a shell line names, and a worktree it adds.
 - Plans under `intents/`, the policy files `CLAUDE.md` and `AGENTS.md`, and files outside the repository need a begun run and no report.
-- When a run ends, one line goes to `~/.agent-os/runs.jsonl`: the journey, the stages, the package files the run opened, and each subagent's role and model. A run that opens after five such lines is told that a review is due. `gate.mjs review` starts the count again.
+- When a run ends, one line goes to `~/.agent-os/runs.jsonl`: the journey, the stages, the package files the run opened, and each subagent's role and model. A run that ends again, also in a later session, keeps what its earlier line holds: the files every session opened, each session's subagents counted once, and the highest refusal counts. Subagents that a run recorded before this rule count as one earlier session, so a run that the same session finishes again lists them twice. A run that opens after five such lines is told that a review is due. `gate.mjs review` starts the count again.
+- The line counts the refused stops in `stopRefusals`, as it always has. `stopRefusalCodes` counts them again by why the stop was refused: `run-log-stale` for a run log older than the last commit, `no-report` for no current report, `no-reviewer` for no reviewer subagent, `not-tidied` for a cleaning tool the run never opened, and `principles-unanswered` for an `evidence.json` that does not answer a principle the run's playbooks or opened tools name. `run.json` keeps the same counts while the run is open. Refusals from before the codes existed are in `stopRefusals` only, so on an older run the codes add up to less.
+- A run whose session went away stays open. `node <plugin>/scripts/gate.mjs close --run <short-name>` closes it from any shell in the project and writes its line. With no transcript, the line keeps the files and subagents that `run.json` and the run's earlier line hold. A line with `closedBy: "close"` came from this command. Its `endedAt` keeps the time a stop last ended the run, or the close time when no stop did, and `closedAt` is the close time. A line with `scope: "not scanned"` belongs to a run that no transcript scan ever saw, so its empty lists say nothing about what it opened.
+- `close` refuses a run that does not exist, a run that is already closed, and a paused run. It refuses a run that a session still holds: a state file of the same project and run, not ended with the end command, whose session made a hook call within the last hour. Every hook call marks the time on the session's state file, a subagent's call as well. A single shell command that runs longer than an hour leaves the session silent that long. The session that types the command ends its own run with the end command. Add `--force` when the session that holds the run is gone.
+- A run that `close` closed stays closed. A stop of a session still on it passes, counts no refusal, and leaves the line as `close` wrote it. Beginning or resuming the run opens it again.
 
 ## Try it in Claude Code
 
@@ -123,7 +130,7 @@ node experimental/agent-os-beta/scripts/evidence-report.mjs <run> --html
 node experimental/agent-os-beta/scripts/evidence-report.mjs <run> --check
 ```
 
-The script refuses to build when a verdict has no artifact behind it, and when `evidence.json` has no `video`: the video of every UI change, or `{ "none": "<why>" }` for a change with no UI. `--check` fails when the code changed after the report was built.
+The script refuses to build when a verdict has no artifact behind it, when a principle the run's playbooks or opened tools name has no entry under `principles`, and when `evidence.json` has no `video`: the video of every UI change, or `{ "none": "<why>" }` for a change with no UI. `--check` fails when the code or `evidence.json` changed after the report was built.
 
 ## Layout
 

@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
-import { EvidenceError, build, check } from './evidence-report.mjs'
+import { EvidenceError, build, check, missingPrincipleLinks } from './evidence-report.mjs'
 
 // A 1x1 PNG.
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64')
@@ -190,6 +190,48 @@ test('lists what run.json says the run opened and started, and builds without it
   assert.match(fs.readFileSync(build(folder, { html: true }).report, 'utf8'), /<b>Journey:<\/b> bug/)
 })
 
+test('a run answers the test of each principle its playbooks name, and a folder with no run or an older run answers none', () => {
+  const { folder } = repo()
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'evidence-work-'))
+  const put = (file, text) => {
+    fs.mkdirSync(path.dirname(path.join(work, file)), { recursive: true })
+    fs.writeFileSync(path.join(work, file), text)
+  }
+  put('playbooks/first.md', '# First\n\n1. Read.\n2. Split it:\n   - per `principles/alpha.md`.\n')
+  put('playbooks/opened.md', '# Opened\n\n1. Keep it, per `principles/beta.md`.\n')
+  put('principles/alpha.md', '# Alpha\n\nWhen: always.\n\nThe test: did each unit pass on its own?\n')
+  put('principles/beta.md', '# Beta\n\nWhen: often.\n\nThe test: did the large file stay out | of the context?\n')
+  const evidence = (principles) => write(folder, { claims: [claim()], principles })
+  const run = (extra) => fs.writeFileSync(path.join(folder, 'run.json'), JSON.stringify({ stages: ['first', 'none'], ...extra }))
+  evidence(undefined)
+  assert.equal(build(folder, { work }).claims, 1)
+  // A run opened before the rule has no list of playbooks.
+  run({})
+  assert.equal(build(folder, { work }).claims, 1)
+  run({ playbooks: ['opened'] })
+  assert.throws(() => build(folder, { work }), /alpha \(named in playbooks\/first\.md step 2\), beta \(named in playbooks\/opened\.md step 1\)/)
+  // A tool the run opened asks for the principles it names. A run opened before that rule has no list of tools.
+  // A principle with no file is never asked for, since evidence.json may not answer it. The lint names its line.
+  put('tools/helper.md', '# Helper\n\nProduces help.\n\nRead `principles/beta.md` first.\nThen `principles/gone.md`.\n')
+  assert.deepEqual(missingPrincipleLinks(work), [{ where: 'tools/helper.md:6', name: 'gone' }])
+  run({ playbooks: [], tools: ['tools/helper.md'] })
+  assert.throws(() => build(folder, { work }), /alpha \(named in playbooks\/first\.md step 2\), beta \(named in tools\/helper\.md\)/)
+  run({ playbooks: ['opened'], tools: ['tools/helper.md'] })
+  for (const [entry, refused] of [
+    [{ principle: 'gamma', none: 'x' }, /principles\/gamma\.md does not exist/],
+    [{ principle: 'alpha', answer: 'yes' }, /needs "answer".*and "evidence"/],
+    [{ principle: 'alpha', none: ' ' }, /why alpha did not apply/],
+  ]) {
+    evidence([entry])
+    assert.throws(() => build(folder, { work }), refused)
+  }
+  // A pipe or a line break in an answer keeps the row on one line.
+  evidence([{ principle: 'alpha', answer: 'Yes, each commit passed.\nAll three.', evidence: 'the test log | of each commit' }, { principle: 'beta', none: 'no file\r\nwas large' }])
+  const summary = fs.readFileSync(build(folder, { work }).summary, 'utf8')
+  assert.match(summary, /^\| alpha \| playbooks\/first\.md step 2 \| did each unit pass on its own\? \| Yes, each commit passed\. All three\. Shown by: the test log \\\| of each commit \|$/m)
+  assert.match(summary, /^\| beta \| playbooks\/opened\.md step 1, tools\/helper\.md \| did the large file stay out \\\| of the context\? \| Did not apply: no file was large \|$/m)
+})
+
 test('refuses a folder of files that nothing refers to, and accepts the run baseline', () => {
   const { folder } = repo()
   fs.mkdirSync(path.join(folder, 'treatment', 'round-1'))
@@ -222,11 +264,16 @@ test('escapes claims, notes, artifact text, and diffs', () => {
   assert.match(html, /&lt;script&gt;alert\(2\)/)
 })
 
-test('check fails once the code changes after the report was built', () => {
+test('check fails once the code or evidence.json changes after the report was built', () => {
   const { folder, top } = repo()
   write(folder, { claims: [claim()] })
   build(folder)
   assert.match(check(folder), /^[0-9a-f]{40} [0-9a-f]{12}$/)
+  const earlier = new Date(Date.now() - 5000)
+  fs.utimesSync(path.join(folder, 'summary.md'), earlier, earlier)
+  assert.throws(() => check(folder), /evidence\.json changed after the report was built/)
+  build(folder)
+  assert.ok(check(folder))
   fs.writeFileSync(path.join(top, 'app.js'), 'export const value = 2\n')
   assert.throws(() => check(folder), /older than the code/)
 })

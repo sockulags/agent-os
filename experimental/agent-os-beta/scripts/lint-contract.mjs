@@ -4,6 +4,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { missingPrincipleLinks } from './evidence-report.mjs'
 import { JOURNEYS } from './gate.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -170,6 +171,9 @@ for (const name of commandNames()) {
 }
 
 checkPlaybookStates()
+
+// A principle that a file names must exist. The report asks a run to answer each name, and refuses an answer to a name with no file.
+for (const { where, name } of missingPrincipleLinks(entry)) problems.push(`skills/work/${where}: names principles/${name}.md, which does not exist.`)
 
 if (problems.length) {
   console.error(problems.join('\n'))
