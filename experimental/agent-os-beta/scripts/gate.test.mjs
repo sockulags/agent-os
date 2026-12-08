@@ -495,6 +495,20 @@ test('a run that changed no files ends only once evidence.json answers the princ
   answer('late', [{ principle: 'verifiable-units', none: 'one unit' }, { principle: 'converge-on-the-target', none: 'the plan is no migration' }, { principle: 'compare-prototypes', none: 'no design choice' }, { principle: 'experience-first', none: 'no design choice' }])
   assert.deepEqual(stop('late', folder, { transcript_path: transcript }), {})
   assert.ok(lineOf('late'))
+  // A run that never answers is released on the third stop, and stays open and ending.
+  prompt('held', '/agent-os-beta:work plan it', folder)
+  begin('held', PLAN('held'), folder)
+  answer('held', [{ principle: 'verifiable-units', none: 'one unit' }, { principle: 'converge-on-the-target', none: 'the plan is no migration' }])
+  assert.deepEqual(gate('held', 'end', folder), {})
+  assert.equal(stop('held', folder, { transcript_path: transcript }).decision, 'block')
+  assert.equal(stop('held', folder, { transcript_path: transcript }).decision, 'block')
+  const released = stop('held', folder, { transcript_path: transcript })
+  assert.equal(released.decision, undefined)
+  assert.match(released.systemMessage, /ended without/)
+  assert.deepEqual(runJson(folder, 'held').stopRefusalCodes, { 'principles-unanswered': 3 })
+  assert.equal(runJson(folder, 'held').closedBy, undefined)
+  assert.equal(lineOf('held'), undefined)
+  assert.equal(JSON.parse(fs.readFileSync(path.join(process.env.AGENT_OS_BETA_STATE, 'held.json'), 'utf8')).ending, true)
   // A run opened before this rule has no list of playbooks and is not asked.
   prompt('before', '/agent-os-beta:work plan it', folder)
   begin('before', PLAN('before'), folder)
@@ -533,6 +547,14 @@ test('a run answers the principles named by the tools and role files it opened, 
     assert.match(reason(end), /data-shape-first \(named in workers\/builder\.md\)/)
     assert.deepEqual(runJson(folder, run).tools.sort(), ['tools/proportional-testing.md', 'workers/builder.md'])
   }
+  // A tool that a subagent's brief names is not opened until the subagent reads it.
+  const transcript = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gate-tools-')), 'main.jsonl')
+  fs.writeFileSync(transcript, JSON.stringify({ message: { content: [{ type: 'tool_use', id: 'toolu_b', name: 'Agent', input: { subagent_type: 'builder', prompt: 'Follow C:\\p\\skills\\work\\tools\\proportional-testing.md and tools/proportional-testing.md.' } }] } }))
+  prompt('briefed', '/agent-os-beta:work plan it', folder)
+  begin('briefed', '--journey the-work-is-large --stage multi-unit-plan --run briefed', folder)
+  fs.writeFileSync(path.join(folder, '.agent-os', 'evidence', 'briefed', 'evidence.json'), JSON.stringify({ principles: [{ principle: 'verifiable-units', none: 'one unit' }, { principle: 'converge-on-the-target', none: 'the plan is no migration' }] }))
+  assert.deepEqual(handle({ hook_event_name: 'PreToolUse', session_id: 'briefed', tool_name: 'Bash', tool_input: { command: 'node "C:/x/scripts/gate.mjs" end' }, cwd: folder, transcript_path: transcript }), {})
+  assert.deepEqual(runJson(folder, 'briefed').tools, [])
 })
 
 test('the end command is refused for a run that changed files and has no report', () => {

@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
-import { EvidenceError, build, check } from './evidence-report.mjs'
+import { EvidenceError, build, check, missingPrincipleLinks } from './evidence-report.mjs'
 
 // A 1x1 PNG.
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64')
@@ -211,7 +211,9 @@ test('a run answers the test of each principle its playbooks name, and a folder 
   run({ playbooks: ['opened'] })
   assert.throws(() => build(folder, { work }), /alpha \(named in playbooks\/first\.md step 2\), beta \(named in playbooks\/opened\.md step 1\)/)
   // A tool the run opened asks for the principles it names. A run opened before that rule has no list of tools.
-  put('tools/helper.md', '# Helper\n\nProduces help.\n\nRead `principles/beta.md` first.\n')
+  // A principle with no file is never asked for, since evidence.json may not answer it. The lint names its line.
+  put('tools/helper.md', '# Helper\n\nProduces help.\n\nRead `principles/beta.md` first.\nThen `principles/gone.md`.\n')
+  assert.deepEqual(missingPrincipleLinks(work), [{ where: 'tools/helper.md:6', name: 'gone' }])
   run({ playbooks: [], tools: ['tools/helper.md'] })
   assert.throws(() => build(folder, { work }), /alpha \(named in playbooks\/first\.md step 2\), beta \(named in tools\/helper\.md\)/)
   run({ playbooks: ['opened'], tools: ['tools/helper.md'] })

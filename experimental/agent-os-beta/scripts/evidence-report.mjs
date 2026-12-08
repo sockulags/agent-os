@@ -201,22 +201,40 @@ const strings = (value) => (Array.isArray(value) ? value.filter((item) => typeof
 
 // Each principle the files name, with every step that names it, such as `playbooks/feature.md step 6`. A file is a path
 // under the entry's folder: a playbook, a tool, or a role file. A line under a numbered step belongs to that step.
-// A path with no file names nothing.
+// A path with no file names nothing. A principle with no file is left out, since evidence.json may not answer it.
 export function principlesNamed(files, work = WORK) {
   const named = new Map()
   for (const relative of new Set(files)) {
     const file = path.join(work, ...relative.split('/'))
     if (!/^(playbooks|tools|workers)\/[a-z0-9-]+\.md$/.test(relative) || !fs.existsSync(file)) continue
-    let step = null
-    for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
-      step = line.match(/^(\d+)\.\s/)?.[1] ?? step
-      for (const [, name] of line.matchAll(/principles\/([a-z0-9-]+)\.md/g)) {
-        const where = `${relative}${step ? ` step ${step}` : ''}`
-        named.set(name, [...new Set([...(named.get(name) ?? []), where])])
-      }
+    for (const { name, step } of principleLinks(file)) {
+      if (principleTest(name, work) === null) continue
+      const where = `${relative}${step ? ` step ${step}` : ''}`
+      named.set(name, [...new Set([...(named.get(name) ?? []), where])])
     }
   }
   return named
+}
+
+// Each `principles/<name>.md` a file names, with its line number and the numbered step it sits under.
+function principleLinks(file) {
+  const links = []
+  let step = null
+  fs.readFileSync(file, 'utf8').split(/\r?\n/).forEach((line, index) => {
+    step = line.match(/^(\d+)\.\s/)?.[1] ?? step
+    for (const [, name] of line.matchAll(/principles\/([a-z0-9-]+)\.md/g)) links.push({ name, step, line: index + 1 })
+  })
+  return links
+}
+
+// Each reference under the entry's folder to a principle that has no file, as `<path>:<line>` with the name.
+export function missingPrincipleLinks(work = WORK) {
+  const markdown = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((item) => (item.isDirectory() ? markdown(path.join(dir, item.name)) : item.name.endsWith('.md') ? [path.join(dir, item.name)] : []))
+  return markdown(work).flatMap((file) =>
+    principleLinks(file)
+      .filter(({ name }) => principleTest(name, work) === null)
+      .map(({ name, line }) => ({ where: `${path.relative(work, file).split(path.sep).join('/')}:${line}`, name })),
+  )
 }
 
 // The principles a run must answer: the ones named by the playbooks of its stages, by the playbooks the hook saw it open,
