@@ -55,7 +55,7 @@ The report is built by `scripts/evidence-report.mjs` in this plugin. The entry s
 8. If the script refuses, fix the evidence. Do not change a verdict to make it build. The build fails when a subfolder holds files that no claim, the video, or the baseline refers to. Delete that subfolder or refer to its files from `evidence.json`. This keeps captures from an earlier fix round out of the report.
 9. Set `lang` under `video` to the language of the captions. The page has a button that reads each caption aloud with a voice the browser has, and holds the video while a line is still being read. The voice depends on the browser and the system, so say in the reply that nobody has listened to it unless someone has.
 10. Read `summary.md` once as the user will. Open each screenshot and check that it shows what its claim says. When there is a video, play it and check that each caption names the claim it shows and that each new or changed element is highlighted.
-11. After any later change to the code, rerun the checks and rebuild. `--check` tells you when the report is older than the code.
+11. After any later change to the code, rerun the checks and rebuild. `--check` tells you when the report is older than the code, or when `evidence.json` changed after it was built.
 
 Write for a reader who has five minutes and has not seen the diff. Put what changed for the user in `summary`. Put each thing they must decide in `decisions` or `unverified`.
 
