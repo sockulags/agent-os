@@ -259,13 +259,20 @@ const unansweredOf = (run, names, work) => [...requiredPrinciples(run, work)].fi
 const unansweredText = (missing) =>
   `evidence.json does not answer the test of ${missing.map(([name, steps]) => `${name} (named in ${steps.join(', ')})`).join(', ')}. Add each to "principles" with "answer" and "evidence", or with "none" and why it did not apply.`
 
-// What the hook asks before it lets a run stop: which required principles evidence.json names nowhere, as one sentence.
-// null when every one has an entry, or when the folder has no evidence.json yet.
+// What the hook asks before it lets a run stop: an entry under "principles" that the build would refuse, or the required
+// principles with no entry, as one sentence. The entries are read the way the build reads them.
+// null when every one has a valid entry, or when the folder has no evidence.json yet.
 export function unansweredPrinciples(folder, work = WORK) {
   const evidence = readJson(path.join(folder, 'evidence.json'))
   if (!evidence) return null
-  const names = Array.isArray(evidence.principles) ? evidence.principles.map((entry) => entry?.principle) : []
-  const missing = unansweredOf(readRun(folder), names, work)
+  let answers
+  try {
+    answers = readPrinciples(evidence.principles, work)
+  } catch (error) {
+    if (!(error instanceof EvidenceError)) throw error
+    return `evidence.json has an entry under "principles" that the report refuses. ${error.message}`
+  }
+  const missing = unansweredOf(readRun(folder), answers.map((entry) => entry.name), work)
   return missing.length ? unansweredText(missing) : null
 }
 
@@ -644,7 +651,8 @@ ${renderChanges(stamp, evidence.changes, folder)}
 </main></body></html>
 `
   const list = (title, items, render) => (Array.isArray(items) && items.length ? [title, ...items.map((item) => `- ${render(item)}`), ''] : [])
-  const cell = (value) => value.replaceAll('|', '\\|')
+  // A table row is one line, so a pipe is escaped and a line break becomes a space.
+  const cell = (value) => value.replaceAll('|', '\\|').replace(/\s*\r?\n\s*/g, ' ')
   const principleRows = principles.length ? ['Principles the run answered:', '', '| Principle | The test | Answer |', '|---|---|---|', ...principles.map((entry) => `| ${entry.name} | ${cell(entry.test)} | ${cell(answer(entry))} |`), ''] : []
   const summary = [
     `## ${evidence.title}`,
@@ -673,13 +681,15 @@ ${renderChanges(stamp, evidence.changes, folder)}
   return { report: html ? report : null, summary: path.join(folder, 'summary.md'), stamp, claims: claims.length }
 }
 
-// A report is current when its stamp equals the stamp of the code as it is now.
+// A report is current when its stamp equals the stamp of the code as it is now and evidence.json has not changed since it was built.
 // The stamp is in summary.md. A folder built before that has it in report.html.
 export function check(folder) {
   const summary = path.join(folder, 'summary.md')
   const page = path.join(folder, 'report.html')
   const read = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '')
   if (!fs.existsSync(summary) && !fs.existsSync(page)) throw new EvidenceError(`${summary} does not exist. Build it first.`)
+  const time = (file) => fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0
+  if (time(path.join(folder, 'evidence.json')) > Math.max(time(summary), time(page))) throw new EvidenceError('evidence.json changed after the report was built. Rebuild it.')
   const built = read(summary).match(STAMP)?.[1] ?? read(page).match(/<meta name="agent-os-evidence" content="([^"]*)">/)?.[1]
   const current = codeStamp(folder).text
   if (built !== current) throw new EvidenceError(`report is older than the code. Report: ${built ?? 'no stamp'}. Code: ${current}. Rerun the checks and rebuild.`)

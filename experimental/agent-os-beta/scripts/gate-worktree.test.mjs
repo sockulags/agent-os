@@ -10,7 +10,7 @@ import { test } from 'node:test'
 process.env.AGENT_OS_BETA_STATE = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-wt-state-'))
 process.env.AGENT_OS_BETA_LOG = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gate-wt-log-')), 'runs.jsonl')
 const { handle, scanTranscript, baselineMark } = await import('./gate.mjs')
-const { build, check, principlesNamed, resolveFolder } = await import('./evidence-report.mjs')
+const { build, check, resolveFolder } = await import('./evidence-report.mjs')
 const { treeOf, treesNamed, strayEvidence } = await import('./run-folder.mjs')
 
 const script = path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), 'gate.mjs')
@@ -55,7 +55,7 @@ function evidence(folder, run) {
   const dir = path.join(folder, '.agent-os', 'evidence', run)
   fs.mkdirSync(dir, { recursive: true })
   // The runs here begin the feature stage, so they answer the principles its playbook names.
-  const principles = [...principlesNamed(['feature']).keys()].map((principle) => ({ principle, none: 'the test changes one line' }))
+  const principles = ['separate-shared-state', 'model-the-domain', 'verifiable-units'].map((principle) => ({ principle, none: 'the test changes one line' }))
   fs.writeFileSync(path.join(dir, 'evidence.json'), JSON.stringify({ title: 't', summary: 's', video: { none: 'no UI' }, claims: [{ claim: 'c', verdict: 'INCONCLUSIVE', missing: 'm' }], principles }))
   return dir
 }

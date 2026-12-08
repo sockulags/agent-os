@@ -218,9 +218,10 @@ test('a run answers the test of each principle its playbooks name, and a folder 
     evidence([entry])
     assert.throws(() => build(folder, { work }), refused)
   }
-  evidence([{ principle: 'alpha', answer: 'Yes, each commit passed.', evidence: 'the test log of each commit' }, { principle: 'beta', none: 'no file was large' }])
+  // A pipe or a line break in an answer keeps the row on one line.
+  evidence([{ principle: 'alpha', answer: 'Yes, each commit passed.\nAll three.', evidence: 'the test log | of each commit' }, { principle: 'beta', none: 'no file\r\nwas large' }])
   const summary = fs.readFileSync(build(folder, { work }).summary, 'utf8')
-  assert.match(summary, /^\| alpha \| did each unit pass on its own\? \| Yes, each commit passed\. Shown by: the test log of each commit \|$/m)
+  assert.match(summary, /^\| alpha \| did each unit pass on its own\? \| Yes, each commit passed\. All three\. Shown by: the test log \\\| of each commit \|$/m)
   assert.match(summary, /^\| beta \| did the large file stay out \\\| of the context\? \| Did not apply: no file was large \|$/m)
 })
 
@@ -256,11 +257,16 @@ test('escapes claims, notes, artifact text, and diffs', () => {
   assert.match(html, /&lt;script&gt;alert\(2\)/)
 })
 
-test('check fails once the code changes after the report was built', () => {
+test('check fails once the code or evidence.json changes after the report was built', () => {
   const { folder, top } = repo()
   write(folder, { claims: [claim()] })
   build(folder)
   assert.match(check(folder), /^[0-9a-f]{40} [0-9a-f]{12}$/)
+  const earlier = new Date(Date.now() - 5000)
+  fs.utimesSync(path.join(folder, 'summary.md'), earlier, earlier)
+  assert.throws(() => check(folder), /evidence\.json changed after the report was built/)
+  build(folder)
+  assert.ok(check(folder))
   fs.writeFileSync(path.join(top, 'app.js'), 'export const value = 2\n')
   assert.throws(() => check(folder), /older than the code/)
 })

@@ -292,7 +292,8 @@ function apply(session, state, command, home, cwd = home) {
   const target = BASELINE_STAGES.has(command.stage) && command.baseline ? baselineFile(command.baseline, home, cwd) : null
   const captured = target && real(target).startsWith(real(evidenceAt(home)) + path.sep)
   const baseline = command.verb === 'resume' || interrupts ? (state.baseline ?? null) : captured ? { path: target, mark: baselineMark(target) } : null
-  const { worktrees: _old, ...kept } = run
+  // A run the close command closed is held to the stop rule again once a session begins or resumes it.
+  const { worktrees: _old, closedBy: _closedBy, ...kept } = run
   writeJson(file, { ...kept, open: true, trees: treesOfRun(kept.trees, { ...state, run: name }) })
   return save(session, { ...state, phase: 'begun', run: name, ending: false, closed: false, baseline })
 }
@@ -459,13 +460,44 @@ function finish(session, state, home, input) {
   if (!run) return
   // The playbook is read before the stage begins, so the scan starts where the session opened the run.
   const { working: _working, ...seen } = scanTranscript(input.transcript_path, state.openedAt)
-  const closed = { ...run, ...seen, open: false, endedAt: new Date().toISOString() }
+  const joined = joinRun(home, run, seen, sessionKey(session))
+  const closed = { ...run, ...joined, open: false, endedAt: new Date().toISOString() }
   writeJson(file, closed)
-  writeLine(runLine(home, closed, seen))
+  writeLine(runLine(home, closed, joined))
   writeState(session, { ...state, ending: false, ended: true, closed: Boolean(state.ending) })
 }
 
-// A state file holds its run while it was written within this time. A session that went away leaves its file behind for good.
+// What the run's line holds once one session's scan joins run.json and the run's earlier line: the files every session
+// opened, each session's subagents, and the highest counts. A scan replaces only its own session's subagents, since it sees
+// all of them from the moment that session opened the run. Subagents recorded before the list by session existed count as
+// one earlier session. `seen` is null when no transcript was read. A run that no scan ever saw has the scope `not scanned`.
+function joinRun(home, run, seen, key) {
+  const old = logLines().find((line) => line.id === `${path.basename(home)}/${run.id}`)
+  const earlier = run.subagents?.length ? run.subagents : (old?.subagents ?? [])
+  const bySession = { ...(run.subagentsBySession ?? (earlier.length ? { earlier } : {})) }
+  if (seen && key) bySession[key] = seen.subagents
+  const codes = { ...(old?.stopRefusalCodes ?? {}) }
+  for (const [code, count] of Object.entries(run.stopRefusalCodes ?? {})) codes[code] = Math.max(count, codes[code] ?? 0)
+  return {
+    opened: [...new Set([...(run.opened ?? []), ...(old?.opened ?? []), ...(seen?.opened ?? [])])].sort(),
+    subagentsBySession: bySession,
+    subagents: Object.values(bySession).flat(),
+    scope: seen && seen.scope !== 'unknown' ? seen.scope : (run.scope ?? old?.scope ?? seen?.scope ?? 'not scanned'),
+    stopRefusals: Math.max(run.stopRefusals ?? 0, old?.stopRefusals ?? 0),
+    stopRefusalCodes: codes,
+  }
+}
+
+// Every hook call of a session marks the time on its state file, so the file's age is how long the session has been silent.
+// A subagent's tool calls carry the session's id and mark it too. A session with no state file has nothing to mark.
+function markAlive(session) {
+  const now = new Date()
+  try {
+    fs.utimesSync(stateFile(session), now, now)
+  } catch {}
+}
+
+// A state file holds its run while its session made a hook call within this time. A session that went away leaves its file behind for good.
 const HELD_MS = 60 * 60 * 1000
 // The sessions whose state still holds the run: the same project and run, not ended with the end command, and written within HELD_MS.
 // The session the command runs in holds its own run whatever the time.
@@ -496,19 +528,12 @@ export function closeRun(home, name, { force = false, self = null } = {}) {
   const held = holders(home, name, self)
   if (self && held.includes(sessionKey(self))) return 'this session holds the run. End it with the end command.'
   if (held.length && !force) return `the session ${held.join(' and ')} still holds this run and wrote its state within the last ${HELD_MS / 60000} minutes. Close the run there, or add --force when that session is gone.`
-  const old = logLines().find((line) => line.id === `${path.basename(home)}/${run.id}`)
-  // One subagent can be listed in both, so the two lists are not joined. run.json holds what the last scan saw.
-  const seen = {
-    opened: [...new Set([...(run.opened ?? []), ...(old?.opened ?? [])])].sort(),
-    subagents: run.subagents?.length ? run.subagents : (old?.subagents ?? []),
-    scope: run.scope ?? old?.scope ?? 'not scanned',
-  }
-  const closed = { ...run, ...seen, open: false, endedAt: new Date().toISOString() }
+  const joined = joinRun(home, run, null, null)
+  // `endedAt` keeps the time a stop last ended the run, and is the close time for a run no stop ended. `closedAt` is when this command closed it.
+  const now = new Date().toISOString()
+  const closed = { ...run, ...joined, open: false, endedAt: run.endedAt ?? now, closedAt: now, closedBy: 'close' }
   writeJson(file, closed)
-  // run.json counts the refusals of every session, so a count in the earlier line is never higher unless run.json lost it.
-  const codes = { ...(old?.stopRefusalCodes ?? {}) }
-  for (const [code, count] of Object.entries(run.stopRefusalCodes ?? {})) codes[code] = Math.max(count, codes[code] ?? 0)
-  writeLine({ ...runLine(home, closed, seen), stopRefusals: Math.max(run.stopRefusals ?? 0, old?.stopRefusals ?? 0), stopRefusalCodes: codes, closedBy: 'close' })
+  writeLine({ ...runLine(home, closed, joined), closedAt: now, closedBy: 'close' })
   return null
 }
 
@@ -536,6 +561,7 @@ const inBegunRun = (session) => {
 export function handle(input) {
   const session = input.session_id
   if (!session) return allow()
+  markAlive(session)
   const cwd = input.cwd ?? process.cwd()
   if (input.hook_event_name === 'UserPromptSubmit') {
     const prompt = String(input.prompt ?? '')
@@ -657,6 +683,8 @@ function lastCommitAt(state) {
 function handleStop(input, before, home) {
   const session = input.session_id
   const run = before.run ? readJson(runFile(home, before.run)) : null
+  // A run the close command closed stays closed. A stop of a session still on it neither counts nor rewrites its line.
+  if (run?.closedBy === 'close') return allow()
   const trees = changedTrees(before)
   const state = trees.length === (before.changed ?? []).length ? before : save(session, { ...before, changed: trees })
   if (state !== before) recordTrees(state, home)

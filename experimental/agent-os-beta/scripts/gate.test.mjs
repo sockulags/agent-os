@@ -21,7 +21,7 @@ const gate = (session, rest, at = cwd) => tool(session, 'Bash', { command: `node
 const begin = (session, rest, at = cwd) => (tasks(session), gate(session, `begin ${rest}`, at))
 const stop = (session, at = cwd, more = {}) => handle({ hook_event_name: 'Stop', session_id: session, cwd: at, ...more })
 const FEATURE = (run) => `--journey something-new --stage feature --run ${run}`
-const { build } = await import('./evidence-report.mjs')
+const { build, check } = await import('./evidence-report.mjs')
 const runJson = (at, run) => JSON.parse(fs.readFileSync(path.join(at, '.agent-os', 'evidence', run, 'run.json'), 'utf8'))
 const logLines = () => (fs.existsSync(process.env.AGENT_OS_BETA_LOG) ? fs.readFileSync(process.env.AGENT_OS_BETA_LOG, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [])
 
@@ -292,7 +292,7 @@ test('close ends a run from outside and keeps what run.json and its earlier line
   const lineOf = (name) => logLines().find((line) => line.id === `${path.basename(folder)}/${name}`)
   // A run that ended once, then was resumed into a stage its old line does not list.
   const reviewer = { role: 'reviewer', model: 'opus', named: true }
-  put('resumed', { stages: ['investigation', 'multi-unit-plan', 'deliver-units'], opened: ['playbooks/investigation.md'], scope: 'coordinator and subagents', stopRefusals: 5, stopRefusalCodes: { 'no-report': 3, 'run-log-stale': 1 } })
+  put('resumed', { stages: ['investigation', 'multi-unit-plan', 'deliver-units'], opened: ['playbooks/investigation.md'], scope: 'coordinator and subagents', stopRefusals: 5, stopRefusalCodes: { 'no-report': 3, 'run-log-stale': 1 }, endedAt: '2026-12-01T14:38:01.894Z' })
   fs.appendFileSync(process.env.AGENT_OS_BETA_LOG, `${JSON.stringify({ kind: 'run', id: `${path.basename(folder)}/resumed`, stages: ['investigation', 'multi-unit-plan'], opened: ['playbooks/multi-unit-plan.md', 'tools/check.md'], subagents: [reviewer], scope: 'coordinator and subagents', stopRefusals: 4, stopRefusalCodes: { 'no-report': 2, 'no-reviewer': 1 } })}\n`)
   assert.equal(closeRun(folder, 'resumed'), null)
   const resumed = lineOf('resumed')
@@ -304,7 +304,9 @@ test('close ends a run from outside and keeps what run.json and its earlier line
   assert.equal(resumed.closedBy, 'close')
   assert.equal(logLines().filter((line) => line.id === resumed.id).length, 1)
   assert.equal(runJson(folder, 'resumed').open, false)
-  assert.ok(runJson(folder, 'resumed').endedAt)
+  // The time a stop ended the run stays. The close has its own time.
+  assert.equal(resumed.endedAt, '2026-12-01T14:38:01.894Z')
+  assert.ok(resumed.closedAt > resumed.endedAt)
   // A run no scan ever saw is marked, so a review does not read it as a run that opened nothing.
   put('unscanned', { stages: ['feature'] })
   assert.equal(closeRun(folder, 'unscanned'), null)
@@ -335,7 +337,19 @@ test('close is refused while a session holds the run, and goes through with --fo
   // The session that runs the command holds its run however old its state is.
   age('h1', 2)
   assert.match(closeRun(folder, 'held', { self: 'h1' }), /end command/)
+  // Any hook call shows the session is alive, also one that changes nothing, such as a read.
+  tool('h1', 'Read', { file_path: 'a.txt' }, folder)
+  assert.match(closeRun(folder, 'held'), /still holds this run/)
+  age('h1', 2)
   assert.equal(closeRun(folder, 'held'), null)
+  const closedLine = logLines().find((line) => line.id?.endsWith('/held'))
+  // The session comes back and stops with a change. The run stays closed, and its line and counts stay as the close left them.
+  tool('h1', 'Edit', { file_path: 'a.txt' }, folder)
+  fs.writeFileSync(path.join(folder, 'a.txt'), 'two\n')
+  assert.deepEqual(stop('h1', folder), {})
+  assert.equal(runJson(folder, 'held').open, false)
+  assert.equal(runJson(folder, 'held').stopRefusals, 0)
+  assert.deepEqual(logLines().find((line) => line.id?.endsWith('/held')), closedLine)
   prompt('h2', '/agent-os-beta:work add a filter', folder)
   begin('h2', FEATURE('forced'), folder)
   assert.match(closeRun(folder, 'forced'), /--force/)
@@ -349,26 +363,90 @@ test('close is refused while a session holds the run, and goes through with --fo
   assert.deepEqual(runJson(folder, 'typed').stages, ['feature'])
 })
 
+test('a stop with a current report is refused for no reviewer and for a cleaning tool never opened, each under its own code', () => {
+  const use = (name, input) => JSON.stringify({ message: { content: [{ type: 'tool_use', name, input }] } })
+  const reviewer = use('Agent', { prompt: 'Read C:\\p\\skills\\work\\worker.md and C:\\p\\skills\\work\\workers\\reviewer.md before anything else.' })
+  const tidy = [use('Read', { file_path: 'C:\\p\\skills\\work\\tools\\deslop.md' }), use('Read', { file_path: 'C:\\p\\skills\\work\\tools\\no-comments.md' })]
+  for (const [code, lines, refused] of [
+    ['no-reviewer', tidy, /no reviewer subagent/],
+    ['not-tidied', [reviewer, tidy[0]], /never opened tools\/no-comments\.md/],
+  ]) {
+    const { folder } = repository()
+    const transcript = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gate-codes-')), 'main.jsonl')
+    fs.writeFileSync(transcript, lines.join('\n'))
+    prompt(code, '/agent-os-beta:work change a', folder)
+    begin(code, FEATURE(code), folder)
+    fs.writeFileSync(path.join(folder, 'a.txt'), 'two\n')
+    const dir = path.join(folder, '.agent-os', 'evidence', code)
+    const principles = ['separate-shared-state', 'model-the-domain', 'verifiable-units'].map((principle) => ({ principle, none: 'one line changed' }))
+    fs.writeFileSync(path.join(dir, 'evidence.json'), JSON.stringify({ title: 't', summary: 's', video: { none: 'no UI' }, claims: [{ claim: 'c', verdict: 'INCONCLUSIVE', missing: 'm' }], principles }))
+    build(dir)
+    assert.match(stop(code, folder, { transcript_path: transcript }).reason, refused, code)
+    assert.deepEqual(runJson(folder, code).stopRefusalCodes, { [code]: 1 })
+  }
+})
+
+test('a run resumed by a new session keeps what the earlier session opened and started, and a run that ends twice counts nothing twice', () => {
+  const { folder } = repository()
+  const transcript = (lines) => {
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gate-join-')), 'main.jsonl')
+    fs.writeFileSync(file, lines.map((item) => JSON.stringify({ message: { content: [{ type: 'tool_use', ...item }] } })).join('\n'))
+    return file
+  }
+  const first = transcript([{ name: 'Read', input: { file_path: 'C:\\p\\skills\\work\\tools\\how.md' } }, { name: 'Agent', input: { subagent_type: 'reader', model: 'haiku' } }])
+  const second = transcript([{ name: 'Read', input: { file_path: 'C:\\p\\skills\\work\\tools\\why.md' } }, { name: 'Agent', input: { subagent_type: 'reviewer', model: 'opus' } }])
+  prompt('j1', '/agent-os-beta:work how does a work', folder)
+  begin('j1', '--journey something-new --stage investigation --run joined', folder)
+  gate('j1', 'end', folder)
+  stop('j1', folder, { transcript_path: first })
+  prompt('j2', '/agent-os-beta:work go on', folder)
+  tasks('j2')
+  gate('j2', 'resume --run joined', folder)
+  for (const _ of [1, 2]) {
+    gate('j2', 'end', folder)
+    stop('j2', folder, { transcript_path: second })
+  }
+  const line = logLines().find((item) => item.id?.endsWith('/joined'))
+  assert.deepEqual(line.opened, ['tools/how.md', 'tools/why.md'])
+  assert.deepEqual(line.subagents, [{ role: 'reader', model: 'haiku', named: true }, { role: 'reviewer', model: 'opus', named: true }])
+})
+
 test('a stop asks for the principles of every playbook the run used, and a run opened before that rule is not asked', () => {
   const { folder } = repository()
   const transcript = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gate-principles-')), 'main.jsonl')
-  fs.writeFileSync(transcript, JSON.stringify({ message: { content: [{ type: 'tool_use', name: 'Read', input: { file_path: 'C:\\p\\skills\\work\\playbooks\\refactoring.md' } }] } }))
-  const evidence = (run) => {
+  fs.writeFileSync(transcript, JSON.stringify({ message: { content: [{ type: 'tool_use', name: 'Read', input: { file_path: 'C:\\p\\skills\\work\\playbooks\\prototype.md' } }] } }))
+  const evidence = (run, principles) => {
     const file = path.join(folder, '.agent-os', 'evidence', run, 'evidence.json')
-    fs.writeFileSync(file, JSON.stringify({ title: 't', summary: 's', video: { none: 'no UI' }, claims: [{ claim: 'c', verdict: 'INCONCLUSIVE', missing: 'm' }] }))
+    fs.writeFileSync(file, JSON.stringify({ title: 't', summary: 's', video: { none: 'no UI' }, claims: [{ claim: 'c', verdict: 'INCONCLUSIVE', missing: 'm' }], principles }))
   }
+  const answered = (names) => names.map((principle) => ({ principle, answer: 'yes', evidence: 'the diff' }))
+  const feature = ['separate-shared-state', 'model-the-domain', 'verifiable-units']
+  const answers = path.join(folder, '.agent-os', 'evidence', 'answers')
+  // Codex stops, so the reviewer rule stays out of this case.
+  const codex = { transcript_path: transcript, turn_id: 't' }
   prompt('p1', '/agent-os-beta:work change a', folder)
   begin('p1', FEATURE('answers'), folder)
   assert.deepEqual(runJson(folder, 'answers').playbooks, [])
   fs.writeFileSync(path.join(folder, 'a.txt'), 'two\n')
-  evidence('answers')
-  const refused = stop('p1', folder, { transcript_path: transcript })
+  // The feature playbook's principles answered in a current report. The scan then sees the prototype playbook.
+  evidence('answers', answered(feature))
+  build(answers)
+  const refused = stop('p1', folder, codex)
   assert.equal(refused.decision, 'block')
-  // feature.md names verifiable-units, and the refactoring playbook the scan saw names migrate-then-delete.
-  assert.match(refused.reason, /verifiable-units \(named in playbooks\/feature\.md step \d\)/)
-  assert.match(refused.reason, /migrate-then-delete \(named in playbooks\/refactoring\.md/)
-  assert.deepEqual(runJson(folder, 'answers').playbooks, ['refactoring'])
-  assert.deepEqual(runJson(folder, 'answers').stopRefusalCodes, { 'principles-unanswered': 1 })
+  assert.match(refused.reason, /compare-prototypes \(named in playbooks\/prototype\.md step \d\)/)
+  assert.deepEqual(runJson(folder, 'answers').playbooks, ['prototype'])
+  // An entry with no answer is refused the way the build refuses it.
+  evidence('answers', [...answered(feature), { principle: 'compare-prototypes' }])
+  assert.match(stop('p1', folder, codex).reason, /compare-prototypes needs "answer"/)
+  assert.deepEqual(runJson(folder, 'answers').stopRefusalCodes, { 'principles-unanswered': 2 })
+  // A valid answer that never reached the report leaves the report stale until it is built again.
+  evidence('answers', answered([...feature, 'compare-prototypes']))
+  const earlier = new Date(Date.now() - 5000)
+  fs.utimesSync(path.join(answers, 'summary.md'), earlier, earlier)
+  assert.throws(() => check(answers), /evidence\.json changed after the report was built/)
+  build(answers)
+  assert.deepEqual(stop('p1', folder, codex), {})
+  assert.match(fs.readFileSync(path.join(answers, 'summary.md'), 'utf8'), /^\| compare-prototypes \|/m)
   prompt('p2', '/agent-os-beta:work change a', folder)
   begin('p2', FEATURE('older'), folder)
   const file = path.join(folder, '.agent-os', 'evidence', 'older', 'run.json')
@@ -376,10 +454,9 @@ test('a stop asks for the principles of every playbook the run used, and a run o
   fs.writeFileSync(file, JSON.stringify(older))
   fs.writeFileSync(path.join(folder, 'a.txt'), 'three\n')
   evidence('older')
-  // Codex stops, so the reviewer rule stays out of this case.
-  assert.match(stop('p2', folder, { transcript_path: transcript, turn_id: 't' }).reason, /no evidence report/)
+  assert.match(stop('p2', folder, codex).reason, /no evidence report/)
   build(path.join(folder, '.agent-os', 'evidence', 'older'))
-  assert.deepEqual(stop('p2', folder, { transcript_path: transcript, turn_id: 't' }), {})
+  assert.deepEqual(stop('p2', folder, codex), {})
   assert.equal(runJson(folder, 'older').playbooks, undefined)
   // The passing stop carries the count of each refusal into the run's line.
   assert.deepEqual(logLines().find((line) => line.id?.endsWith('/older')).stopRefusalCodes, { 'no-report': 1 })
