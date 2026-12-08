@@ -275,7 +275,7 @@ function refusal(command, state, home, input) {
 // What a run that changed nothing still owes before it ends: an answer to each principle its playbooks name, in evidence.json.
 // The hook first adds the playbooks the transcript shows, when the host gives one. null when nothing is owed.
 function principlesOwed(state, home, input) {
-  if (input.transcript_path) recordPlaybooks(home, state.run, scanTranscript(input.transcript_path, state.openedAt))
+  if (input.transcript_path) recordOpened(home, state.run, scanTranscript(input.transcript_path, state.openedAt))
   const folder = folderOf(home, state.run)
   const owed = unansweredPrinciples(folder, undefined, { required: true })
   return owed ? `This run changed no files and its ${owed} Write them in ${path.join(folder, 'evidence.json')}, which may hold only "principles", per playbooks/evidence-and-pr.md. Put the answers in the reply too.` : null
@@ -292,8 +292,8 @@ function apply(session, state, command, home, cwd = home) {
   const name = command.run ?? state.run
   const file = runFile(home, name)
   ignoreEvidence(home)
-  // `playbooks` exists only in a run opened under the rule that its principles are answered. An older run never gets it.
-  const old = readJson(file) ?? { id: name, startedAt: now, stages: [], opened: [], subagents: [], stopRefusals: 0, playbooks: [] }
+  // `playbooks` and `tools` exist only in a run opened under the rule that their principles are answered. An older run never gets them.
+  const old = readJson(file) ?? { id: name, startedAt: now, stages: [], opened: [], subagents: [], stopRefusals: 0, playbooks: [], tools: [] }
   const stages = command.verb === 'resume' || old.stages.at(-1) === command.stage ? old.stages : [...old.stages, command.stage]
   // A pause or a pickup interrupts a run. It never replaces the journey and the stage the run stands at.
   const interrupts = JOURNEYS['the-work-is-interrupted'].includes(command.stage) && old.journey
@@ -371,10 +371,10 @@ export function scanTranscript(file, since) {
   const opened = new Set()
   const subagents = []
   if (!file || !fs.existsSync(file)) return { opened: [], subagents, scope: 'unknown' }
-  const full = /skills[\\/]+work[\\/]+((?:tools|playbooks|principles)[\\/]+[a-z-]+\.md)/g
-  const bare = /(?:^|[\s"'`(\\/])((?:tools|playbooks|principles)\/[a-z-]+\.md)/g
-  // A shell line that moved into one of the three folders names its files with no folder at all.
-  const moved = /\bcd\s+["']?[^\s"';&|]*[\\/](tools|playbooks|principles)[\\/]?["']?(?=\s|;|&|$)/
+  const full = /skills[\\/]+work[\\/]+((?:tools|playbooks|principles|workers)[\\/]+[a-z-]+\.md)/g
+  const bare = /(?:^|[\s"'`(\\/])((?:tools|playbooks|principles|workers)\/[a-z-]+\.md)/g
+  // A shell line that moved into one of the four folders names its files with no folder at all.
+  const moved = /\bcd\s+["']?[^\s"';&|]*[\\/](tools|playbooks|principles|workers)[\\/]?["']?(?=\s|;|&|$)/
   const exists = (name) => fs.existsSync(path.join(root, 'skills', 'work', ...name.split('/')))
   const folder = path.join(path.dirname(file), path.basename(file, '.jsonl'), 'subagents')
   const sides = fs.existsSync(folder) ? fs.readdirSync(folder).filter((name) => name.endsWith('.jsonl')).map((name) => path.join(folder, name)) : []
@@ -709,7 +709,7 @@ function handleStop(input, before, home) {
   }
   // A turn may end while a subagent or a background command still works. The rule is asked again when the next turn ends.
   const seen = scanTranscript(input.transcript_path, state.openedAt)
-  if (run) recordPlaybooks(home, state.run, seen)
+  if (run) recordOpened(home, state.run, seen)
   if (seen.working) return allow()
   const missing = stopMissing(input, state, run, home, seen)
   if (!missing) {
@@ -740,15 +740,17 @@ function refuseStop(session, state, run, home, missing) {
   return { decision: 'block', reason: `[agent-os-beta] ${missing.text}` }
 }
 
-// Adds the playbooks the transcript scan saw the run open to run.json, so the report asks for the principles they name.
-// A unit of deliver-units runs playbooks that the run's stages do not list. A run.json without the list is older and stays so.
-function recordPlaybooks(home, name, seen) {
+// Adds what the transcript scan saw the run open to run.json, so the report asks for the principles those files name:
+// the playbooks by name in `playbooks`, and the tools and role files by path in `tools`. A unit of deliver-units runs
+// playbooks that the run's stages do not list. A run.json without a list was opened before its rule, and that list stays out.
+function recordOpened(home, name, seen) {
   const file = runFile(home, name)
   const run = readJson(file)
-  if (!Array.isArray(run?.playbooks)) return
-  const opened = seen.opened.map((item) => item.match(/^playbooks\/([a-z0-9-]+)\.md$/)?.[1]).filter(Boolean)
-  const playbooks = [...new Set([...run.playbooks, ...opened])]
-  if (playbooks.length !== run.playbooks.length) writeJson(file, { ...run, playbooks })
+  if (!run) return
+  const join = (list, found) => (Array.isArray(list) ? [...new Set([...list, ...found])] : list)
+  const playbooks = join(run.playbooks, seen.opened.map((item) => item.match(/^playbooks\/([a-z0-9-]+)\.md$/)?.[1]).filter(Boolean))
+  const tools = join(run.tools, seen.opened.filter((item) => /^(tools|workers)\/[a-z0-9-]+\.md$/.test(item)))
+  if (playbooks?.length !== run.playbooks?.length || tools?.length !== run.tools?.length) writeJson(file, { ...run, playbooks, tools })
 }
 
 // What the stop rule still asks of a run that changed files, as a stable code and the text for the agent. null when nothing is missing.

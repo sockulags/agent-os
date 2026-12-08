@@ -199,18 +199,19 @@ export function readRun(folder) {
 
 const strings = (value) => (Array.isArray(value) ? value.filter((item) => typeof item === 'string' && item.trim()) : [])
 
-// Each principle the playbooks name, with every step that names it, such as `playbooks/feature.md step 6`.
-// A line under a numbered step belongs to that step. A name with no playbook file names nothing.
-export function principlesNamed(playbooks, work = WORK) {
+// Each principle the files name, with every step that names it, such as `playbooks/feature.md step 6`. A file is a path
+// under the entry's folder: a playbook, a tool, or a role file. A line under a numbered step belongs to that step.
+// A path with no file names nothing.
+export function principlesNamed(files, work = WORK) {
   const named = new Map()
-  for (const playbook of new Set(playbooks)) {
-    const file = path.join(work, 'playbooks', `${playbook}.md`)
-    if (!/^[a-z0-9-]+$/.test(playbook) || !fs.existsSync(file)) continue
+  for (const relative of new Set(files)) {
+    const file = path.join(work, ...relative.split('/'))
+    if (!/^(playbooks|tools|workers)\/[a-z0-9-]+\.md$/.test(relative) || !fs.existsSync(file)) continue
     let step = null
     for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
       step = line.match(/^(\d+)\.\s/)?.[1] ?? step
       for (const [, name] of line.matchAll(/principles\/([a-z0-9-]+)\.md/g)) {
-        const where = `playbooks/${playbook}.md${step ? ` step ${step}` : ''}`
+        const where = `${relative}${step ? ` step ${step}` : ''}`
         named.set(name, [...new Set([...(named.get(name) ?? []), where])])
       }
     }
@@ -218,12 +219,14 @@ export function principlesNamed(playbooks, work = WORK) {
   return named
 }
 
-// The principles a run must answer: the ones named by the playbooks of its stages and by the playbooks the hook saw it open.
-// The hook writes `playbooks` into every run.json it opens. A run.json without it was opened before this rule, and a folder
-// without run.json is no run, so neither must answer any.
+// The principles a run must answer: the ones named by the playbooks of its stages, by the playbooks the hook saw it open,
+// and by the tools and role files the hook saw it open. The hook writes `playbooks` and `tools` into every run.json it opens.
+// A run.json without a list was opened before its rule and is not asked for what that list would name. A folder without
+// run.json is no run and must answer none.
 export function requiredPrinciples(run, work = WORK) {
-  if (!run || !Array.isArray(run.playbooks)) return new Map()
-  return principlesNamed([...strings(run.stages), ...strings(run.playbooks)], work)
+  if (!run) return new Map()
+  const playbooks = Array.isArray(run.playbooks) ? [...strings(run.stages), ...strings(run.playbooks)].map((name) => `playbooks/${name}.md`) : []
+  return principlesNamed([...playbooks, ...strings(run.tools)], work)
 }
 
 // The question a principle ends with, from its line that starts `The test:`. null when the principle has no file.
@@ -448,6 +451,7 @@ const OPENED_GROUPS = [
   ['Playbooks', 'playbooks'],
   ['Tools', 'tools'],
   ['Principles', 'principles'],
+  ['Role files', 'workers'],
 ]
 
 // What the run opened and which subagents it started, from run.json. Missing fields leave their line out.
@@ -654,7 +658,10 @@ ${renderChanges(stamp, evidence.changes, folder)}
   const list = (title, items, render) => (Array.isArray(items) && items.length ? [title, ...items.map((item) => `- ${render(item)}`), ''] : [])
   // A table row is one line, so a pipe is escaped and a line break becomes a space.
   const cell = (value) => value.replaceAll('|', '\\|').replace(/\s*\r?\n\s*/g, ' ')
-  const principleRows = principles.length ? ['Principles the run answered:', '', '| Principle | The test | Answer |', '|---|---|---|', ...principles.map((entry) => `| ${entry.name} | ${cell(entry.test)} | ${cell(answer(entry))} |`), ''] : []
+  const namers = requiredPrinciples(run, work)
+  const principleRows = principles.length
+    ? ['Principles the run answered:', '', '| Principle | Named in | The test | Answer |', '|---|---|---|---|', ...principles.map((entry) => `| ${entry.name} | ${(namers.get(entry.name) ?? []).join(', ')} | ${cell(entry.test)} | ${cell(answer(entry))} |`), '']
+    : []
   const summary = [
     `## ${evidence.title}`,
     '',

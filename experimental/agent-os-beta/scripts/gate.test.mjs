@@ -378,7 +378,8 @@ test('a stop with a current report is refused for no reviewer and for a cleaning
     begin(code, FEATURE(code), folder)
     fs.writeFileSync(path.join(folder, 'a.txt'), 'two\n')
     const dir = path.join(folder, '.agent-os', 'evidence', code)
-    const principles = ['separate-shared-state', 'model-the-domain', 'verifiable-units'].map((principle) => ({ principle, none: 'one line changed' }))
+    // The feature playbook names three principles, and tools/no-comments.md names redesign-from-the-requirement.
+    const principles = ['separate-shared-state', 'model-the-domain', 'verifiable-units', 'redesign-from-the-requirement'].map((principle) => ({ principle, none: 'one line changed' }))
     fs.writeFileSync(path.join(dir, 'evidence.json'), JSON.stringify({ title: 't', summary: 's', video: { none: 'no UI' }, claims: [{ claim: 'c', verdict: 'INCONCLUSIVE', missing: 'm' }], principles }))
     build(dir)
     assert.match(stop(code, folder, { transcript_path: transcript }).reason, refused, code)
@@ -506,6 +507,32 @@ test('a run that changed no files ends only once evidence.json answers the princ
   delete env.CLAUDE_CODE_SESSION_ID
   const printed = execFileSync(process.execPath, [script, 'end', '--run', 'answered'], { cwd: folder, env, stdio: 'pipe', encoding: 'utf8' })
   assert.match(printed, /answers to its principles are in .*answered[\\/]evidence\.json/)
+})
+
+test('a run answers the principles named by the tools and role files it opened, also in a subagent, and only those', () => {
+  const { folder } = repository()
+  const read = (file) => JSON.stringify({ message: { content: [{ type: 'tool_use', name: 'Read', input: { file_path: `C:\\p\\skills\\work\\${file}` } }] } })
+  for (const [run, own, sub, asked] of [
+    ['opened-tools', 'tools\\proportional-testing.md', 'workers\\builder.md', true],
+    ['other-tool', 'tools\\how.md', 'workers\\reviewer.md', false],
+  ]) {
+    const transcript = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gate-tools-')), 'main.jsonl')
+    fs.writeFileSync(transcript, read(own))
+    // A subagent's own calls sit in a file beside the session's transcript.
+    fs.mkdirSync(path.join(path.dirname(transcript), 'main', 'subagents'), { recursive: true })
+    fs.writeFileSync(path.join(path.dirname(transcript), 'main', 'subagents', 'agent-1.jsonl'), read(sub))
+    prompt(run, '/agent-os-beta:work plan it', folder)
+    begin(run, `--journey the-work-is-large --stage multi-unit-plan --run ${run}`, folder)
+    fs.writeFileSync(path.join(folder, '.agent-os', 'evidence', run, 'evidence.json'), JSON.stringify({ principles: [{ principle: 'verifiable-units', none: 'one unit' }] }))
+    const end = handle({ hook_event_name: 'PreToolUse', session_id: run, tool_name: 'Bash', tool_input: { command: 'node "C:/x/scripts/gate.mjs" end' }, cwd: folder, transcript_path: transcript })
+    if (!asked) {
+      assert.deepEqual(end, {}, run)
+      continue
+    }
+    assert.match(reason(end), /test-behavior \(named in tools\/proportional-testing\.md\)/)
+    assert.match(reason(end), /data-shape-first \(named in workers\/builder\.md\)/)
+    assert.deepEqual(runJson(folder, run).tools.sort(), ['tools/proportional-testing.md', 'workers/builder.md'])
+  }
 })
 
 test('the end command is refused for a run that changed files and has no report', () => {

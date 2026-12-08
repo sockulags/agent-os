@@ -210,6 +210,11 @@ test('a run answers the test of each principle its playbooks name, and a folder 
   assert.equal(build(folder, { work }).claims, 1)
   run({ playbooks: ['opened'] })
   assert.throws(() => build(folder, { work }), /alpha \(named in playbooks\/first\.md step 2\), beta \(named in playbooks\/opened\.md step 1\)/)
+  // A tool the run opened asks for the principles it names. A run opened before that rule has no list of tools.
+  put('tools/helper.md', '# Helper\n\nProduces help.\n\nRead `principles/beta.md` first.\n')
+  run({ playbooks: [], tools: ['tools/helper.md'] })
+  assert.throws(() => build(folder, { work }), /alpha \(named in playbooks\/first\.md step 2\), beta \(named in tools\/helper\.md\)/)
+  run({ playbooks: ['opened'], tools: ['tools/helper.md'] })
   for (const [entry, refused] of [
     [{ principle: 'gamma', none: 'x' }, /principles\/gamma\.md does not exist/],
     [{ principle: 'alpha', answer: 'yes' }, /needs "answer".*and "evidence"/],
@@ -221,8 +226,8 @@ test('a run answers the test of each principle its playbooks name, and a folder 
   // A pipe or a line break in an answer keeps the row on one line.
   evidence([{ principle: 'alpha', answer: 'Yes, each commit passed.\nAll three.', evidence: 'the test log | of each commit' }, { principle: 'beta', none: 'no file\r\nwas large' }])
   const summary = fs.readFileSync(build(folder, { work }).summary, 'utf8')
-  assert.match(summary, /^\| alpha \| did each unit pass on its own\? \| Yes, each commit passed\. All three\. Shown by: the test log \\\| of each commit \|$/m)
-  assert.match(summary, /^\| beta \| did the large file stay out \\\| of the context\? \| Did not apply: no file was large \|$/m)
+  assert.match(summary, /^\| alpha \| playbooks\/first\.md step 2 \| did each unit pass on its own\? \| Yes, each commit passed\. All three\. Shown by: the test log \\\| of each commit \|$/m)
+  assert.match(summary, /^\| beta \| playbooks\/opened\.md step 1, tools\/helper\.md \| did the large file stay out \\\| of the context\? \| Did not apply: no file was large \|$/m)
 })
 
 test('refuses a folder of files that nothing refers to, and accepts the run baseline', () => {
