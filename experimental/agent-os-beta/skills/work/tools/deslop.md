@@ -12,6 +12,7 @@ Run it on the change before it is shown to anyone.
    - A helper, option, or layer with one caller and no reason to exist.
    - Code that follows a pattern the rest of the file does not use.
 3. Keep behavior the same. A removal that changes behavior is a fix, and it gets its own unit.
-4. Run the tests for the code you touched.
+4. Run the checks that show the behavior is preserved. Save their output in the evidence folder when there is a run.
+5. For a playbook that ends with a code report, write the `deslop` receipt in `evidence.json` per `tools/evidence-report.md`. List what was removed and why. If the diff needed no removal, record that decision and its reason. Name the check, its result, and its saved output.
 
-Returns: what was removed and why, in three lines at most, and the test result.
+Returns: the removal or the reason nothing was removed, the check, its result, and the saved output.

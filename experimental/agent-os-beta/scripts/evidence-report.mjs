@@ -199,6 +199,33 @@ export function readRun(folder) {
 
 const strings = (value) => (Array.isArray(value) ? value.filter((item) => typeof item === 'string' && item.trim()) : [])
 
+function deslopReceipt(folder, value, run) {
+  if (value === undefined && !run?.hookReceipt) return null
+  if (!value || typeof value !== 'object') throw new EvidenceError('A code report needs a deslop receipt in evidence.json.')
+  const removed = strings(value.removed)
+  const none = typeof value.none === 'string' ? value.none.trim() : ''
+  if (Boolean(removed.length) === Boolean(none) || (value.removed !== undefined && (!Array.isArray(value.removed) || removed.length !== value.removed.length))) {
+    throw new EvidenceError('deslop must list what was removed and why, or give "none" and the reason.')
+  }
+  for (const field of ['check', 'result']) {
+    if (typeof value[field] !== 'string' || !value[field].trim()) throw new EvidenceError(`deslop."${field}" is required.`)
+  }
+  return { removed, none, check: value.check, result: value.result, text: value.text, file: artifactPath(folder, value.text, 'deslop') }
+}
+
+function receiptLines(run, deslop) {
+  if (!run?.hookReceipt && !deslop) return []
+  const hook = run?.hookReceipt
+  return [
+    hook ? `Hook registration recorded by ${hook.event} for ${hook.stage} at ${hook.at} in run.json.` : 'Hook registration unverified. No hook receipt was recorded in run.json.',
+    ...(deslop ? [
+      ...deslop.removed,
+      ...(deslop.none ? [`Deslop left the diff as it was. ${deslop.none}`] : []),
+      `Deslop check: ${deslop.check}. Result: ${deslop.result}. Output: ${deslop.text}.`,
+    ] : []),
+  ]
+}
+
 // Each principle the files name, with every step that names it, such as `playbooks/feature.md step 6`. A file is a path
 // under the entry's folder: a playbook, a tool, or a role file. A line under a numbered step belongs to that step.
 // A path with no file names nothing. A principle with no file is left out, since evidence.json may not answer it.
@@ -623,6 +650,8 @@ export function build(folder, { html = false, work = WORK } = {}) {
   const claims = validate(folder, evidence)
   const video = readVideo(folder, evidence.video)
   const run = readRun(folder)
+  const deslop = deslopReceipt(folder, evidence.deslop, run)
+  const receipts = receiptLines(run, deslop)
   const principles = readPrinciples(evidence.principles, work)
   const missing = unansweredOf(run, principles.map((entry) => entry.name), work)
   if (missing.length) throw new EvidenceError(unansweredText(missing))
@@ -631,11 +660,12 @@ export function build(folder, { html = false, work = WORK } = {}) {
     ...claims.flatMap((claim) => [...claim.baseline.artifacts, ...claim.treatment.artifacts].map((artifact) => artifact.file)),
     ...[video.file, video.captions].filter(Boolean),
     ...baselinePaths(folder, top, run?.baseline),
+    ...(deslop ? [deslop.file] : []),
   ]
   const stale = staleFolders(folder, referenced)
   if (stale.length) {
     throw new EvidenceError(
-      `the evidence folder holds ${stale.map((name) => `"${name}"`).join(', ')}, which no claim, the video, or the baseline refers to. Delete it or refer to it from evidence.json.`,
+      `the evidence folder holds ${stale.map((name) => `"${name}"`).join(', ')}, which no claim, the video, the baseline, or the deslop receipt refers to. Delete it or refer to it from evidence.json.`,
     )
   }
   // The folder ignores itself before the stamp is taken, so evidence never counts as a code change.
@@ -667,6 +697,7 @@ ${renderVideo(folder, video)}
 <section><h2>Claims</h2>${claims.map(renderClaim).join('\n')}</section>
 ${renderList('Principles', principles, (entry) => `<code>${escapeHtml(entry.name)}</code>. ${escapeHtml(entry.test)} <span class="note">${escapeHtml(answer(entry))}</span>`)}
 ${renderRun(run)}
+${renderList('Execution receipts', receipts, escapeHtml)}
 ${renderList('Decisions the agent took alone', evidence.decisions, decision)}
 ${renderList('Discoveries', evidence.discoveries, discovery)}
 ${renderList('Not verified', evidence.unverified, escapeHtml)}
@@ -690,6 +721,7 @@ ${renderChanges(stamp, evidence.changes, folder)}
     '|---|---|---|',
     ...claims.map((claim) => `| ${cell(claim.claim)} | ${claim.verdict} | ${cell(claim.check ?? claim.missing ?? '')} |`),
     '',
+    ...list('Execution receipts', receipts, (item) => item),
     ...principleRows,
     ...list('Decisions the agent took alone:', evidence.decisions, (item) => `${item.decision}${item.reason ? `. ${item.reason}` : ''}`),
     ...list('Discoveries:', evidence.discoveries, (item) => `${item.what} ${item.done ? `Done${item.commit ? ` in ${item.commit}` : ''}.` : 'Not done.'}`),
@@ -715,7 +747,12 @@ export function check(folder) {
   const read = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '')
   if (!fs.existsSync(summary) && !fs.existsSync(page)) throw new EvidenceError(`${summary} does not exist. Build it first.`)
   const time = (file) => fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0
-  if (time(path.join(folder, 'evidence.json')) > Math.max(time(summary), time(page))) throw new EvidenceError('evidence.json changed after the report was built. Rebuild it.')
+  const builtAt = Math.max(time(summary), time(page))
+  if (time(path.join(folder, 'evidence.json')) > builtAt) throw new EvidenceError('evidence.json changed after the report was built. Rebuild it.')
+  const run = readRun(folder)
+  const deslop = deslopReceipt(folder, readJson(path.join(folder, 'evidence.json'))?.deslop, run)
+  if (Date.parse(run?.hookReceipt?.at) > builtAt) throw new EvidenceError('The hook receipt changed after the report was built. Rebuild it.')
+  if (deslop && time(deslop.file) > builtAt) throw new EvidenceError('deslop output changed after the report was built. Rebuild it.')
   const built = read(summary).match(STAMP)?.[1] ?? read(page).match(/<meta name="agent-os-evidence" content="([^"]*)">/)?.[1]
   const current = codeStamp(folder).text
   if (built !== current) throw new EvidenceError(`report is older than the code. Report: ${built ?? 'no stamp'}. Code: ${current}. Rerun the checks and rebuild.`)

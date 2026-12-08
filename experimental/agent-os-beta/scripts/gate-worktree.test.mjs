@@ -53,12 +53,53 @@ function repository() {
   return { folder, run, linked }
 }
 
+test('Codex applies a leading beta skill link and acknowledges the shell stage request', () => {
+  const { folder } = repository()
+  const session_id = 'codex-link-receipt'
+  const turn_id = 'codex-turn'
+  const cwd = folder
+  const mention = '[$agent-os-beta:work](C:\\example\\.codex\\plugins\\cache\\agent-os-beta-local\\agent-os-beta\\0.0.1\\skills\\work\\SKILL.md)'
+  const input = { session_id, turn_id, cwd }
+  const prep = { ...input, hook_event_name: 'UserPromptSubmit' }
+  assert.deepEqual(handle({ ...prep, prompt: 'Can you explain ' + mention }), {})
+  assert.deepEqual(handle({ ...prep, prompt: '[$agent-os-beta:work](C:/example/skills/other/SKILL.md) Explain' }), {})
+  assert.match(handle({ ...prep, prompt: mention + ' Change a file' }).hookSpecificOutput.additionalContext, /A run is open/)
+
+  const run = 'codex-link'
+  const args = ['begin', '--journey', 'something-new', '--stage', 'feature', '--run', run]
+  const receipt = ['receipt', '--run', run, '--stage', 'feature']
+  const shellEvent = { ...input, hook_event_name: 'PreToolUse', tool_name: 'exec_command' }
+  assert.deepEqual(handle({ ...shellEvent, tool_input: { cmd: 'node gate.mjs ' + args.join(' ') } }), {})
+  assert.match(cli(args, folder, null), /Hook acknowledgement is pending/)
+  assert.throws(() => cli(receipt, folder, null), /No hook acknowledgement/)
+  assert.deepEqual(handle({ ...shellEvent, tool_input: { cmd: 'node gate.mjs ' + receipt.join(' ') } }), {})
+  const confirmed = JSON.parse(cli(receipt, folder, null))
+  assert.equal(confirmed.run, run)
+  assert.equal(confirmed.event, 'PreToolUse')
+  assert.equal(confirmed.stage, 'feature')
+  assert.equal(confirmed.at, runJson(folder, run).hookReceipt.at)
+})
+
+test('an unattended shell start writes a request and cannot issue a hook receipt', () => {
+  const { folder } = repository()
+  const args = ['begin', '--journey', 'something-new', '--stage', 'feature', '--run', 'unattended']
+  assert.match(cli(args, folder, null), /Stage requested\. Hook acknowledgement is pending/)
+  assert.match(cli(['status'], folder, null), /no open run in this project/)
+  assert.throws(() => cli(['receipt', '--run', 'unattended', '--stage', 'feature'], folder, null), /No hook acknowledgement/)
+  assert.equal(fs.existsSync(path.join(folder, '.agent-os', 'evidence', 'unattended', 'run.json')), false)
+})
+
+function cleanupReceipt(folder) {
+  fs.writeFileSync(path.join(folder, 'cleanup.txt'), 'checks passed\n')
+  return { none: 'No duplicated code', check: 'node --test', result: 'exit 0', text: 'cleanup.txt' }
+}
+
 function evidence(folder, run) {
   const dir = path.join(folder, '.agent-os', 'evidence', run)
   fs.mkdirSync(dir, { recursive: true })
   // The runs here begin the feature stage, so they answer the principles its playbook names.
   const principles = ['separate-shared-state', 'model-the-domain', 'verifiable-units', 'experience-first', 'idempotent-operations'].map((principle) => ({ principle, none: 'the test changes one line' }))
-  fs.writeFileSync(path.join(dir, 'evidence.json'), JSON.stringify({ title: 't', summary: 's', video: { none: 'no UI' }, claims: [{ claim: 'c', verdict: 'INCONCLUSIVE', missing: 'm' }], principles }))
+  fs.writeFileSync(path.join(dir, 'evidence.json'), JSON.stringify({ title: 't', summary: 's', video: { none: 'no UI' }, claims: [{ claim: 'c', verdict: 'INCONCLUSIVE', missing: 'm' }], principles, deslop: cleanupReceipt(dir) }))
   return dir
 }
 
