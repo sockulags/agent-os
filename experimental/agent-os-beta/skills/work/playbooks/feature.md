@@ -5,7 +5,7 @@
 Use this for new or changed behavior.
 
 1. Read the code the change touches. Use `tools/how.md` when more than two files are involved.
-2. Decide the shape before any logic: the types, who owns each piece of state, and what callers need to know. The entry's triggers for code apply here.
+2. Decide the shape before any logic: the types, who owns each piece of state, and what callers need to know. The entry's triggers for code apply here. When the shape that is easier to build is worse to use, take the one that is better to use, per `principles/experience-first.md`. When the change adds a command, a lifecycle step, or a loop that can crash, restart, or be retried, make it safe to run again, per `principles/idempotent-operations.md`.
 3. Write four lines before you delegate. Keep a line that does not apply and say why.
    - What must be done first, before anything else can start.
    - What can be done in parallel because it touches different files.

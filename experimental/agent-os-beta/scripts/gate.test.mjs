@@ -379,7 +379,7 @@ test('a stop with a current report is refused for no reviewer and for a cleaning
     fs.writeFileSync(path.join(folder, 'a.txt'), 'two\n')
     const dir = path.join(folder, '.agent-os', 'evidence', code)
     // The feature playbook names three principles, and tools/no-comments.md names redesign-from-the-requirement.
-    const principles = ['separate-shared-state', 'model-the-domain', 'verifiable-units', 'redesign-from-the-requirement'].map((principle) => ({ principle, none: 'one line changed' }))
+    const principles = ['separate-shared-state', 'model-the-domain', 'verifiable-units', 'experience-first', 'idempotent-operations', 'redesign-from-the-requirement'].map((principle) => ({ principle, none: 'one line changed' }))
     fs.writeFileSync(path.join(dir, 'evidence.json'), JSON.stringify({ title: 't', summary: 's', video: { none: 'no UI' }, claims: [{ claim: 'c', verdict: 'INCONCLUSIVE', missing: 'm' }], principles }))
     build(dir)
     assert.match(stop(code, folder, { transcript_path: transcript }).reason, refused, code)
@@ -421,7 +421,7 @@ test('a stop asks for the principles of every playbook the run used, and a run o
     fs.writeFileSync(file, JSON.stringify({ title: 't', summary: 's', video: { none: 'no UI' }, claims: [{ claim: 'c', verdict: 'INCONCLUSIVE', missing: 'm' }], principles }))
   }
   const answered = (names) => names.map((principle) => ({ principle, answer: 'yes', evidence: 'the diff' }))
-  const feature = ['separate-shared-state', 'model-the-domain', 'verifiable-units']
+  const feature = ['separate-shared-state', 'model-the-domain', 'verifiable-units', 'experience-first', 'idempotent-operations']
   const answers = path.join(folder, '.agent-os', 'evidence', 'answers')
   // Codex stops, so the reviewer rule stays out of this case.
   const codex = { transcript_path: transcript, turn_id: 't' }
@@ -468,10 +468,10 @@ test('a run that changed no files ends only once evidence.json answers the princ
   const PLAN = (run) => `--journey the-work-is-large --stage multi-unit-plan --run ${run}`
   const answer = (run, principles) => fs.writeFileSync(path.join(folder, '.agent-os', 'evidence', run, 'evidence.json'), JSON.stringify({ principles }))
   const lineOf = (run) => logLines().find((line) => line.id === `${path.basename(folder)}/${run}`)
-  // The multi-unit-plan playbook names verifiable-units.
+  // The multi-unit-plan playbook names verifiable-units and converge-on-the-target.
   for (const [run, principles] of [
-    ['answered', [{ principle: 'verifiable-units', answer: 'yes, each unit ends in a check', evidence: 'the plan file' }]],
-    ['not-applied', [{ principle: 'verifiable-units', none: 'the plan has one unit' }]],
+    ['answered', [{ principle: 'verifiable-units', answer: 'yes, each unit ends in a check', evidence: 'the plan file' }, { principle: 'converge-on-the-target', none: 'the plan is no migration' }]],
+    ['not-applied', [{ principle: 'verifiable-units', none: 'the plan has one unit' }, { principle: 'converge-on-the-target', none: 'the plan is no migration' }]],
   ]) {
     prompt(run, '/agent-os-beta:work plan it', folder)
     begin(run, PLAN(run), folder)
@@ -485,14 +485,14 @@ test('a run that changed no files ends only once evidence.json answers the princ
   const transcript = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gate-owed-')), 'main.jsonl')
   prompt('late', '/agent-os-beta:work plan it', folder)
   begin('late', PLAN('late'), folder)
-  answer('late', [{ principle: 'verifiable-units', none: 'one unit' }])
+  answer('late', [{ principle: 'verifiable-units', none: 'one unit' }, { principle: 'converge-on-the-target', none: 'the plan is no migration' }])
   assert.deepEqual(gate('late', 'end', folder), {})
   fs.writeFileSync(transcript, JSON.stringify({ message: { content: [{ type: 'tool_use', name: 'Read', input: { file_path: 'C:\\p\\skills\\work\\playbooks\\prototype.md' } }] } }))
   const held = stop('late', folder, { transcript_path: transcript })
-  assert.match(held.reason, /changed no files.*compare-prototypes/)
+  assert.match(held.reason, /changed no files.*compare-prototypes.*experience-first/)
   assert.deepEqual(runJson(folder, 'late').stopRefusalCodes, { 'principles-unanswered': 1 })
   assert.equal(lineOf('late'), undefined)
-  answer('late', [{ principle: 'verifiable-units', none: 'one unit' }, { principle: 'compare-prototypes', none: 'no design choice' }])
+  answer('late', [{ principle: 'verifiable-units', none: 'one unit' }, { principle: 'converge-on-the-target', none: 'the plan is no migration' }, { principle: 'compare-prototypes', none: 'no design choice' }, { principle: 'experience-first', none: 'no design choice' }])
   assert.deepEqual(stop('late', folder, { transcript_path: transcript }), {})
   assert.ok(lineOf('late'))
   // A run opened before this rule has no list of playbooks and is not asked.
@@ -523,7 +523,7 @@ test('a run answers the principles named by the tools and role files it opened, 
     fs.writeFileSync(path.join(path.dirname(transcript), 'main', 'subagents', 'agent-1.jsonl'), read(sub))
     prompt(run, '/agent-os-beta:work plan it', folder)
     begin(run, `--journey the-work-is-large --stage multi-unit-plan --run ${run}`, folder)
-    fs.writeFileSync(path.join(folder, '.agent-os', 'evidence', run, 'evidence.json'), JSON.stringify({ principles: [{ principle: 'verifiable-units', none: 'one unit' }] }))
+    fs.writeFileSync(path.join(folder, '.agent-os', 'evidence', run, 'evidence.json'), JSON.stringify({ principles: [{ principle: 'verifiable-units', none: 'one unit' }, { principle: 'converge-on-the-target', none: 'the plan is no migration' }] }))
     const end = handle({ hook_event_name: 'PreToolUse', session_id: run, tool_name: 'Bash', tool_input: { command: 'node "C:/x/scripts/gate.mjs" end' }, cwd: folder, transcript_path: transcript })
     if (!asked) {
       assert.deepEqual(end, {}, run)

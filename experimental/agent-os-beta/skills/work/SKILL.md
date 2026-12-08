@@ -158,7 +158,6 @@ Verification
 
 Delegation
 - `guard-the-context`: large output, long files, fan-out.
-- `proceed-then-present`: tempted to ask about reversible work.
 
 Meta
 - `encode-the-lesson`: you write the same instruction a second time.

@@ -39,7 +39,6 @@ This folder is not part of the published package. `npm` ships `cli/`, `plugins/`
 ## Open
 
 - That a file was opened does not show that its steps were followed. The hook checks the first and cannot check the second. For a principle the report now asks for the answer to its test and what shows it, and the reviewer judges the answer. A wrong answer that the reviewer misses still passes.
-- No playbook names the principles `converge-on-the-target`, `experience-first`, `explain-the-number`, `idempotent-operations`, and `proceed-then-present`. No tool or role file names them either, so the report asks for none of these five.
 - The rules on the reviewer, the two cleaning tools, and the background subagent hold in Claude Code only. A Codex transcript names these things another way.
 - Codex sends no hook call for its plan tool, so the hook cannot require a task list there.
 - One hook call takes about 350 ms on Windows. The time is the start of the launcher and of Node, not the script.

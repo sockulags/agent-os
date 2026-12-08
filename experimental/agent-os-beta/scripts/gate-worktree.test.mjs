@@ -57,7 +57,7 @@ function evidence(folder, run) {
   const dir = path.join(folder, '.agent-os', 'evidence', run)
   fs.mkdirSync(dir, { recursive: true })
   // The runs here begin the feature stage, so they answer the principles its playbook names.
-  const principles = ['separate-shared-state', 'model-the-domain', 'verifiable-units'].map((principle) => ({ principle, none: 'the test changes one line' }))
+  const principles = ['separate-shared-state', 'model-the-domain', 'verifiable-units', 'experience-first', 'idempotent-operations'].map((principle) => ({ principle, none: 'the test changes one line' }))
   fs.writeFileSync(path.join(dir, 'evidence.json'), JSON.stringify({ title: 't', summary: 's', video: { none: 'no UI' }, claims: [{ claim: 'c', verdict: 'INCONCLUSIVE', missing: 'm' }], principles }))
   return dir
 }

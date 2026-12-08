@@ -4,7 +4,7 @@
 
 Use this for a slowness someone has measured or can show. Do not read source in place of measuring.
 
-1. Capture a baseline on the real thing with the project's verify skill. Check it with `tools/benchmark-checklist.md`, and check every later number the same way.
+1. Capture a baseline on the real thing with the project's verify skill. Check it with `tools/benchmark-checklist.md`, and check every later number the same way. Explain each number before you trust, report, or act on it, per `principles/explain-the-number.md`.
 2. Read the code to form hypotheses. Do not claim a limit you have not measured. Try these seven mantras in order, cheapest first, and stop at the first that meets the target:
    - Do not do it. Stop work whose result nothing uses.
    - Do it once and reuse the result.
