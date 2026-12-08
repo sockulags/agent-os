@@ -39,6 +39,12 @@ const script = path.join(root, 'scripts', 'gate.mjs')
 const COMMAND = /^[/$](agent-os-beta:)?work\b/
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'apply_patch'])
 const SHELL_TOOLS = new Set(['Bash', 'PowerShell', 'shell', 'exec_command', 'local_shell'])
+const SUBAGENT_TOOLS = new Set(['Agent', 'Task'])
+const roleOf = (input) => String(input?.prompt ?? '').match(/workers[\\/]+(reader|builder|verifier|reviewer|judge)\.md/)?.[1] ?? input?.subagent_type ?? 'default'
+function roleModels() {
+  const text = fs.readFileSync(path.join(root, 'skills', 'work', 'roles.md'), 'utf8')
+  return Object.fromEntries([...text.matchAll(/^\| (\w+) \|.*\| `(\w+)`/gm)].map((row) => [row[1], row[2]]))
+}
 const isTaskTool = (name) => /^(TaskCreate|TaskUpdate|TodoWrite)$/.test(name ?? '') || /update_plan$/.test(name ?? '')
 const STOP_BLOCK_LIMIT = 2
 // A gate command nobody picked up is dropped after this long.
@@ -410,9 +416,8 @@ export function scanTranscript(file, since) {
         // The host can write the same call twice in one transcript.
         if (part.id && calls.has(part.id)) continue
         if (part.id) calls.add(part.id)
-        if (part.name === 'Agent' || part.name === 'Task') {
-          // The brief names the role's file. The host's own agent type is the fallback.
-          const role = String(part.input?.prompt ?? '').match(/workers[\\/]+(reader|builder|verifier|reviewer|judge)\.md/)?.[1] ?? part.input?.subagent_type ?? 'default'
+        if (SUBAGENT_TOOLS.has(part.name)) {
+          const role = roleOf(part.input)
           subagents.push({ role, model: models[part.id] ?? part.input?.model ?? 'default', named: Boolean(part.input?.model) })
           continue
         }
@@ -610,6 +615,13 @@ export function handle(input) {
   if (isTaskTool(input.tool_name)) {
     if (!taken.tasks) writeState(session, { ...taken, tasks: true })
     return allow()
+  }
+  if (SUBAGENT_TOOLS.has(input.tool_name)) {
+    if (taken.closed || input.tool_input?.model || input.tool_input?.subagent_type === 'fork') return allow()
+    const role = roleOf(input.tool_input)
+    const model = roleModels()[role]
+    const which = model ? `skills/work/roles.md gives the role ${role} the model \`${model}\`` : 'skills/work/roles.md names the model for each role'
+    return deny(`A subagent in a run is started with a model, or the host picks one. ${which}. Pass that model, or the one the user's own instructions set for the role, in the call.`)
   }
   const keep = (state) => {
     if (JSON.stringify(state) === JSON.stringify(taken)) return

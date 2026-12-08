@@ -48,6 +48,17 @@ test('an open run refuses edits and says how to begin', () => {
   assert.match(reason(output), /has not begun/)
 })
 
+test('a subagent in a run is refused without a model and told the role model', () => {
+  prompt('sm', '/agent-os-beta:work add a flag')
+  const brief = 'Read C:/x/skills/work/worker.md and C:/x/skills/work/workers/reviewer.md before anything else.'
+  const output = tool('sm', 'Agent', { prompt: brief, subagent_type: 'general-purpose' })
+  assert.ok(denied(output))
+  assert.match(reason(output), /role reviewer the model `opus`/)
+  assert.deepEqual(tool('sm', 'Agent', { prompt: brief, model: 'opus' }), {})
+  assert.deepEqual(tool('sm', 'Agent', { prompt: 'go on', subagent_type: 'fork' }), {})
+  assert.deepEqual(tool('no-run', 'Agent', { prompt: brief }), {})
+})
+
 test('an open run still lets the agent save evidence', () => {
   prompt('s2', '/agent-os-beta:work add a flag')
   assert.deepEqual(tool('s2', 'Write', { file_path: '.agent-os/evidence/flag/baseline/help.txt' }), {})
@@ -275,6 +286,7 @@ test('a run with no change ends with the end command and leaves exactly one line
   assert.deepEqual(gate('e1', 'end', folder), {})
   stop('e1', folder, { transcript_path: transcript })
   stop('e1', folder, { transcript_path: transcript })
+  assert.deepEqual(tool('e1', 'Agent', { prompt: 'read workers/reader.md' }, folder), {})
   const lines = logLines().filter((line) => line.id?.endsWith('/answer'))
   assert.equal(lines.length, 1)
   assert.deepEqual(lines[0].opened, ['playbooks/investigation.md', 'tools/how.md'])
