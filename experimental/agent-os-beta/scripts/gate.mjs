@@ -441,7 +441,7 @@ export function runsSinceReview() {
 // The run's one line in the log, from a closed run.json and what was seen of the run: the files it opened, its subagents, and the scope of that scan.
 function runLine(home, run, seen) {
   const project = path.basename(home)
-  return { kind: 'run', id: `${project}/${run.id}`, project, journey: run.journey, stages: run.stages, opened: seen.opened, subagents: seen.subagents, scope: seen.scope, stopRefusals: run.stopRefusals ?? 0, lessons: seen.opened.includes('tools/record-lesson.md') ? 1 : 0, endedAt: run.endedAt }
+  return { kind: 'run', id: `${project}/${run.id}`, project, journey: run.journey, stages: run.stages, opened: seen.opened, subagents: seen.subagents, scope: seen.scope, stopRefusals: run.stopRefusals ?? 0, stopRefusalCodes: run.stopRefusalCodes ?? {}, lessons: seen.opened.includes('tools/record-lesson.md') ? 1 : 0, endedAt: run.endedAt }
 }
 // Puts one line in the log. A run that ends twice replaces its line.
 function writeLine(line) {
@@ -503,7 +503,10 @@ export function closeRun(home, name, { force = false, self = null } = {}) {
   }
   const closed = { ...run, ...seen, open: false, endedAt: new Date().toISOString() }
   writeJson(file, closed)
-  writeLine({ ...runLine(home, closed, seen), stopRefusals: Math.max(run.stopRefusals ?? 0, old?.stopRefusals ?? 0), closedBy: 'close' })
+  // run.json counts the refusals of every session, so a count in the earlier line is never higher unless run.json lost it.
+  const codes = { ...(old?.stopRefusalCodes ?? {}) }
+  for (const [code, count] of Object.entries(run.stopRefusalCodes ?? {})) codes[code] = Math.max(count, codes[code] ?? 0)
+  writeLine({ ...runLine(home, closed, seen), stopRefusals: Math.max(run.stopRefusals ?? 0, old?.stopRefusals ?? 0), stopRefusalCodes: codes, closedBy: 'close' })
   return null
 }
 
@@ -662,20 +665,7 @@ function handleStop(input, before, home) {
   // A turn may end while a subagent or a background command still works. The rule is asked again when the next turn ends.
   const seen = scanTranscript(input.transcript_path, state.openedAt)
   if (seen.working) return allow()
-  let missing = null
-  if (run && UNIT_STAGES.has(run.stage) && !run.lastUnit) {
-    // The log is the record a new session recovers from, so it is asked for when a unit has landed, not at each edit.
-    const log = path.join(folderOf(home, state.run), 'run-log.md')
-    const written = fs.statSync(log, { throwIfNoEntry: false })?.mtimeMs ?? 0
-    if (written < Math.max(1, lastCommitAt(state))) missing = `This run delivers several units, and its run log is older than the last commit. Write the unit, its branch, its check result, and the next step in ${log}. When the last unit is in, run: node "${script}" last-unit.`
-  } else if (!reportIsCurrent(state, home)) {
-    missing = `This run changed files and has no evidence report built from the code as it is now. ${howToReport(home, state.run)}${strayNote(state, home)}`
-    // A Codex transcript names a subagent start another way, so the rule holds in Claude Code only.
-  } else if (!input.turn_id && unreviewed(seen)) {
-    missing = 'This run changed files and no reviewer subagent was started. Start one whose brief opens with worker.md and workers/reviewer.md, per tools/check.md. Act on what it finds, then rebuild the report.'
-  } else if (!input.turn_id && untidied(seen).length) {
-    missing = `This run changed files and never opened ${untidied(seen).join(' and ')}. Read each one, run it on the change, then rebuild the report.`
-  }
+  const missing = stopMissing(input, state, run, home, seen)
   if (!missing) {
     // The count is of refusals in a row. A stop that passes starts it again.
     const calm = state.stopBlocks ? save(session, { ...state, stopBlocks: 0 }) : state
@@ -688,12 +678,32 @@ function handleStop(input, before, home) {
   // released once and then ended 24 turns in a row with no report.
   writeState(session, { ...state, stopBlocks: blocks > STOP_BLOCK_LIMIT ? 0 : blocks })
   const standing = run ? readJson(runFile(home, state.run)) : null
-  if (standing) writeJson(runFile(home, state.run), { ...standing, stopRefusals: (standing.stopRefusals ?? 0) + 1 })
+  if (standing) {
+    const codes = standing.stopRefusalCodes ?? {}
+    writeJson(runFile(home, state.run), { ...standing, stopRefusals: (standing.stopRefusals ?? 0) + 1, stopRefusalCodes: { ...codes, [missing.code]: (codes[missing.code] ?? 0) + 1 } })
+  }
   if (blocks > STOP_BLOCK_LIMIT) {
     const early = state.early ? ' A file also changed before the run began.' : ''
     return { systemMessage: `[agent-os-beta] This run changed files and the turn ended without what the stop rule asks for.${early}` }
   }
-  return { decision: 'block', reason: `[agent-os-beta] ${missing}` }
+  return { decision: 'block', reason: `[agent-os-beta] ${missing.text}` }
+}
+
+// What the stop rule still asks of a run that changed files, as a stable code and the text for the agent. null when nothing is missing.
+// The codes are counted per run in run.json and in the run's line in the log.
+function stopMissing(input, state, run, home, seen) {
+  if (run && UNIT_STAGES.has(run.stage) && !run.lastUnit) {
+    // The log is the record a new session recovers from, so it is asked for when a unit has landed, not at each edit.
+    const log = path.join(folderOf(home, state.run), 'run-log.md')
+    const written = fs.statSync(log, { throwIfNoEntry: false })?.mtimeMs ?? 0
+    if (written >= Math.max(1, lastCommitAt(state))) return null
+    return { code: 'run-log-stale', text: `This run delivers several units, and its run log is older than the last commit. Write the unit, its branch, its check result, and the next step in ${log}. When the last unit is in, run: node "${script}" last-unit.` }
+  }
+  if (!reportIsCurrent(state, home)) return { code: 'no-report', text: `This run changed files and has no evidence report built from the code as it is now. ${howToReport(home, state.run)}${strayNote(state, home)}` }
+  // A Codex transcript names a subagent start another way, so the rule holds in Claude Code only.
+  if (!input.turn_id && unreviewed(seen)) return { code: 'no-reviewer', text: 'This run changed files and no reviewer subagent was started. Start one whose brief opens with worker.md and workers/reviewer.md, per tools/check.md. Act on what it finds, then rebuild the report.' }
+  if (!input.turn_id && untidied(seen).length) return { code: 'not-tidied', text: `This run changed files and never opened ${untidied(seen).join(' and ')}. Read each one, run it on the change, then rebuild the report.` }
+  return null
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

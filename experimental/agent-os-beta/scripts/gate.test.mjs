@@ -141,6 +141,7 @@ test('a run that changed files cannot stop without a report, and is released aft
   assert.equal(released.decision, undefined)
   assert.match(released.systemMessage, /ended without/)
   assert.equal(runJson(cwd, 'stop').stopRefusals, 3)
+  assert.deepEqual(runJson(cwd, 'stop').stopRefusalCodes, { 'no-report': 3 })
   // The release holds for that turn only. The next turn is refused again.
   assert.equal(stop('s7').decision, 'block')
   assert.equal(stop('s7').decision, 'block')
@@ -222,6 +223,7 @@ test('a run that delivers units needs a current run log, and the report only aft
   const last = stop('u1', folder)
   assert.equal(last.decision, 'block')
   assert.match(last.reason, /evidence report/)
+  assert.deepEqual(runJson(folder, 'units').stopRefusalCodes, { 'run-log-stale': 1, 'no-report': 1 })
 })
 
 test('a new session sees the open run and resumes it', () => {
@@ -289,14 +291,15 @@ test('close ends a run from outside and keeps what run.json and its earlier line
   const lineOf = (name) => logLines().find((line) => line.id === `${path.basename(folder)}/${name}`)
   // A run that ended once, then was resumed into a stage its old line does not list.
   const reviewer = { role: 'reviewer', model: 'opus', named: true }
-  put('resumed', { stages: ['investigation', 'multi-unit-plan', 'deliver-units'], opened: ['playbooks/investigation.md'], scope: 'coordinator and subagents', stopRefusals: 5 })
-  fs.appendFileSync(process.env.AGENT_OS_BETA_LOG, `${JSON.stringify({ kind: 'run', id: `${path.basename(folder)}/resumed`, stages: ['investigation', 'multi-unit-plan'], opened: ['playbooks/multi-unit-plan.md', 'tools/check.md'], subagents: [reviewer], scope: 'coordinator and subagents', stopRefusals: 4 })}\n`)
+  put('resumed', { stages: ['investigation', 'multi-unit-plan', 'deliver-units'], opened: ['playbooks/investigation.md'], scope: 'coordinator and subagents', stopRefusals: 5, stopRefusalCodes: { 'no-report': 3, 'run-log-stale': 1 } })
+  fs.appendFileSync(process.env.AGENT_OS_BETA_LOG, `${JSON.stringify({ kind: 'run', id: `${path.basename(folder)}/resumed`, stages: ['investigation', 'multi-unit-plan'], opened: ['playbooks/multi-unit-plan.md', 'tools/check.md'], subagents: [reviewer], scope: 'coordinator and subagents', stopRefusals: 4, stopRefusalCodes: { 'no-report': 2, 'no-reviewer': 1 } })}\n`)
   assert.equal(closeRun(folder, 'resumed'), null)
   const resumed = lineOf('resumed')
   assert.deepEqual(resumed.stages, ['investigation', 'multi-unit-plan', 'deliver-units'])
   assert.deepEqual(resumed.opened, ['playbooks/investigation.md', 'playbooks/multi-unit-plan.md', 'tools/check.md'])
   assert.deepEqual(resumed.subagents, [reviewer])
   assert.equal(resumed.stopRefusals, 5)
+  assert.deepEqual(resumed.stopRefusalCodes, { 'no-report': 3, 'run-log-stale': 1, 'no-reviewer': 1 })
   assert.equal(resumed.closedBy, 'close')
   assert.equal(logLines().filter((line) => line.id === resumed.id).length, 1)
   assert.equal(runJson(folder, 'resumed').open, false)
