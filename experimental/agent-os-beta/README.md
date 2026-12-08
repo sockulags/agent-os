@@ -65,6 +65,8 @@ This folder is not part of the published package. `npm` ships `cli/`, `plugins/`
 - A change is an edit tool call or a difference in the git working tree of a worktree the run touched. A run touches the folder the session stands in, a path it edits, a path a shell line names, and a worktree it adds.
 - Plans under `intents/`, the policy files `CLAUDE.md` and `AGENTS.md`, and files outside the repository need a begun run and no report.
 - When a run ends, one line goes to `~/.agent-os/runs.jsonl`: the journey, the stages, the package files the run opened, and each subagent's role and model. A run that opens after five such lines is told that a review is due. `gate.mjs review` starts the count again.
+- A run whose session went away stays open. `node <plugin>/scripts/gate.mjs close --run <short-name>` closes it from any shell in the project and writes its line. With no transcript, the line keeps the files and subagents that `run.json` and the run's earlier line hold. A line with `closedBy: "close"` came from this command. A line with `scope: "not scanned"` belongs to a run that no transcript scan ever saw, so its empty lists say nothing about what it opened.
+- `close` refuses a run that does not exist, a run that is already closed, and a paused run. It refuses a run that a session still holds: a state file of the same project and run, not ended with the end command, and written within the last hour. The session that types the command ends its own run with the end command. Add `--force` when the session that holds the run is gone.
 
 ## Try it in Claude Code
 

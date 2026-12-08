@@ -14,7 +14,8 @@
 // The run's state is `.agent-os/evidence/<run>/run.json` in the main worktree, so a new session can resume it.
 // A change is an edit tool call, or a difference in the git working tree of a worktree the run worked in.
 // A worktree is the run's when a hook call ran in it, an edit landed in it, or a shell line named it.
-// When a run ends, one line goes to `~/.agent-os/runs.jsonl`.
+// When a run ends, one line goes to `~/.agent-os/runs.jsonl`. `gate.mjs close --run <short-name>` ends a run from any shell
+// after its session went away.
 // Claude Code and Codex both call this script and both read the same replies. A Codex payload carries turn_id.
 //
 // A gate command the hook could not read waits in a file beside the session's state, named by the session's id,
@@ -220,6 +221,8 @@ function baselineFile(baseline, home, cwd) {
   return [path.resolve(cwd, baseline), path.resolve(home, baseline)].find((target) => fs.existsSync(target)) ?? null
 }
 
+const PAUSED_STAYS_OPEN = 'this run is paused, and a paused run stays open. Do not end it. A new session goes on with it through the resume command.'
+
 // Says what is wrong with a gate command, or null. `run` is the run the session is on, when it has one.
 // `home` is the main checkout, and `cwd` the folder the command ran in.
 export function judge(command, home, run = null, cwd = home) {
@@ -230,7 +233,7 @@ export function judge(command, home, run = null, cwd = home) {
   if (command.verb === 'last-unit') return run ? null : 'no run is open in this session.'
   if (command.verb === 'end') {
     if (!run) return 'no run is open in this session.'
-    return readJson(runFile(home, run))?.paused ? 'this run is paused, and a paused run stays open. Do not end it. A new session goes on with it through the resume command.' : null
+    return readJson(runFile(home, run))?.paused ? PAUSED_STAYS_OPEN : null
   }
   if (!command.journey) return `begin needs --journey <name>. The journeys are ${Object.keys(JOURNEYS).join(', ')}, and none when no journey fits.`
   if (command.journey !== 'none' && !JOURNEYS[command.journey]) return `journey "${command.journey}" does not exist. The journeys are ${Object.keys(JOURNEYS).join(', ')}, and none when no journey fits.`
@@ -435,7 +438,19 @@ export function runsSinceReview() {
   return lines.length - 1 - lines.findLastIndex((line) => line.kind === 'review')
 }
 
-// Writes the run's one line in the log. A run that ends twice replaces its line.
+// The run's one line in the log, from a closed run.json and what was seen of the run: the files it opened, its subagents, and the scope of that scan.
+function runLine(home, run, seen) {
+  const project = path.basename(home)
+  return { kind: 'run', id: `${project}/${run.id}`, project, journey: run.journey, stages: run.stages, opened: seen.opened, subagents: seen.subagents, scope: seen.scope, stopRefusals: run.stopRefusals ?? 0, lessons: seen.opened.includes('tools/record-lesson.md') ? 1 : 0, endedAt: run.endedAt }
+}
+// Puts one line in the log. A run that ends twice replaces its line.
+function writeLine(line) {
+  const lines = logLines().filter((old) => old.id !== line.id)
+  fs.mkdirSync(path.dirname(logFile()), { recursive: true })
+  fs.writeFileSync(logFile(), [...lines, line].map((item) => JSON.stringify(item)).join('\n') + '\n')
+}
+
+// Closes run.json and writes the run's line in the log, from the session's transcript.
 function finish(session, state, home, input) {
   const file = runFile(home, state.run)
   const run = readJson(file)
@@ -444,12 +459,52 @@ function finish(session, state, home, input) {
   const { working: _working, ...seen } = scanTranscript(input.transcript_path, state.openedAt)
   const closed = { ...run, ...seen, open: false, endedAt: new Date().toISOString() }
   writeJson(file, closed)
-  const project = path.basename(home)
-  const line = { kind: 'run', id: `${project}/${run.id}`, project, journey: run.journey, stages: run.stages, opened: seen.opened, subagents: seen.subagents, scope: seen.scope, stopRefusals: run.stopRefusals ?? 0, lessons: seen.opened.includes('tools/record-lesson.md') ? 1 : 0, endedAt: closed.endedAt }
-  const lines = logLines().filter((old) => old.id !== line.id)
-  fs.mkdirSync(path.dirname(logFile()), { recursive: true })
-  fs.writeFileSync(logFile(), [...lines, line].map((item) => JSON.stringify(item)).join('\n') + '\n')
+  writeLine(runLine(home, closed, seen))
   writeState(session, { ...state, ending: false, ended: true, closed: Boolean(state.ending) })
+}
+
+// A state file holds its run while it was written within this time. A session that went away leaves its file behind for good.
+const HELD_MS = 60 * 60 * 1000
+// The sessions whose state still holds the run: the same project and run, not ended with the end command, and written within HELD_MS.
+// The session the command runs in holds its own run whatever the time.
+export function holders(home, name, self = null) {
+  if (!fs.existsSync(stateDir())) return []
+  const own = self ? `${sessionKey(self)}.json` : null
+  return fs
+    .readdirSync(stateDir())
+    .filter((item) => item.endsWith('.json') && !item.startsWith('pending-'))
+    .filter((item) => {
+      const file = path.join(stateDir(), item)
+      const state = readJson(file)
+      if (!state || state.run !== name || state.closed || !state.home || real(state.home) !== real(home)) return false
+      return item === own || Date.now() - fs.statSync(file).mtimeMs < HELD_MS
+    })
+    .map((item) => item.replace(/\.json$/, ''))
+}
+
+// Closes a run from any shell after the session that owned it went away. With no transcript, the line keeps what
+// run.json and the run's earlier line hold. A run that no scan ever saw gets the scope `not scanned`.
+// Returns what stops the close, or null.
+export function closeRun(home, name, { force = false, self = null } = {}) {
+  const file = runFile(home, name)
+  const run = readJson(file)
+  if (!run) return `run "${name}" does not exist in this project.`
+  if (run.open === false) return `run "${name}" is already closed.`
+  if (run.paused) return PAUSED_STAYS_OPEN
+  const held = holders(home, name, self)
+  if (self && held.includes(sessionKey(self))) return 'this session holds the run. End it with the end command.'
+  if (held.length && !force) return `the session ${held.join(' and ')} still holds this run and wrote its state within the last ${HELD_MS / 60000} minutes. Close the run there, or add --force when that session is gone.`
+  const old = logLines().find((line) => line.id === `${path.basename(home)}/${run.id}`)
+  // One subagent can be listed in both, so the two lists are not joined. run.json holds what the last scan saw.
+  const seen = {
+    opened: [...new Set([...(run.opened ?? []), ...(old?.opened ?? [])])].sort(),
+    subagents: run.subagents?.length ? run.subagents : (old?.subagents ?? []),
+    scope: run.scope ?? old?.scope ?? 'not scanned',
+  }
+  const closed = { ...run, ...seen, open: false, endedAt: new Date().toISOString() }
+  writeJson(file, closed)
+  writeLine({ ...runLine(home, closed, seen), stopRefusals: Math.max(run.stopRefusals ?? 0, old?.stopRefusals ?? 0), closedBy: 'close' })
+  return null
 }
 
 function openRuns(home) {
@@ -665,6 +720,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       const where = mode === 'begin' && name ? ` The run's folder is ${folderOf(home, name)}.` : ''
       console.log(mode === 'begin' ? `stage begun. Keep the task list current and continue.${where}` : `${mode} noted.`)
     }
+  } else if (mode === 'close') {
+    const text = args.map((arg) => (/\s/.test(arg) ? `"${arg}"` : arg)).join(' ')
+    const name = flag(text, 'run')
+    const self = process.env.AGENT_OS_BETA_SESSION || process.env.CLAUDE_CODE_SESSION_ID || null
+    const problem = typeof name === 'string' ? closeRun(mainTop(cwd), name, { force: flag(text, 'force') === true, self }) : 'close needs --run <short-name>.'
+    if (problem) {
+      console.error(`[agent-os-beta] ${problem}`)
+      process.exitCode = 1
+    } else console.log(`run "${name}" closed. Its line is in ${logFile()}.`)
   } else if (mode === 'review') {
     fs.mkdirSync(path.dirname(logFile()), { recursive: true })
     fs.appendFileSync(logFile(), `${JSON.stringify({ kind: 'review', at: new Date().toISOString() })}\n`)
@@ -687,7 +751,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     }
     process.stdout.write(JSON.stringify(output))
   } else {
-    console.error('usage: gate.mjs hook | begin --journey <name> --stage <playbook> --run <short-name> [--baseline <path>] | resume --run <short-name> | last-unit | end | review | status')
+    console.error('usage: gate.mjs hook | begin --journey <name> --stage <playbook> --run <short-name> [--baseline <path>] | resume --run <short-name> | last-unit | end | close --run <short-name> [--force] | review | status')
     process.exitCode = 2
   }
 }

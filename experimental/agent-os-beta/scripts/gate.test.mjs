@@ -8,7 +8,7 @@ import { test } from 'node:test'
 
 process.env.AGENT_OS_BETA_STATE = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-state-'))
 process.env.AGENT_OS_BETA_LOG = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gate-log-')), 'runs.jsonl')
-const { handle, parseCommand, editedPaths, scanTranscript, runsSinceReview, unreviewed, untidied } = await import('./gate.mjs')
+const { handle, parseCommand, editedPaths, scanTranscript, runsSinceReview, unreviewed, untidied, closeRun } = await import('./gate.mjs')
 
 const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-cwd-'))
 const script = path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), 'gate.mjs')
@@ -278,6 +278,71 @@ test('a run with no change ends with the end command and leaves exactly one line
   assert.deepEqual(lines[0].subagents, [{ role: 'reader', model: 'haiku', named: true }])
   assert.equal(lines[0].journey, 'something-new')
   assert.equal(runJson(folder, 'answer').open, false)
+})
+
+test('close ends a run from outside and keeps what run.json and its earlier line hold', () => {
+  const { folder } = repository()
+  const put = (name, run) => {
+    fs.mkdirSync(path.join(folder, '.agent-os', 'evidence', name), { recursive: true })
+    fs.writeFileSync(path.join(folder, '.agent-os', 'evidence', name, 'run.json'), JSON.stringify({ id: name, journey: 'the-work-is-large', open: true, opened: [], subagents: [], stopRefusals: 0, ...run }))
+  }
+  const lineOf = (name) => logLines().find((line) => line.id === `${path.basename(folder)}/${name}`)
+  // A run that ended once, then was resumed into a stage its old line does not list.
+  const reviewer = { role: 'reviewer', model: 'opus', named: true }
+  put('resumed', { stages: ['investigation', 'multi-unit-plan', 'deliver-units'], opened: ['playbooks/investigation.md'], scope: 'coordinator and subagents', stopRefusals: 5 })
+  fs.appendFileSync(process.env.AGENT_OS_BETA_LOG, `${JSON.stringify({ kind: 'run', id: `${path.basename(folder)}/resumed`, stages: ['investigation', 'multi-unit-plan'], opened: ['playbooks/multi-unit-plan.md', 'tools/check.md'], subagents: [reviewer], scope: 'coordinator and subagents', stopRefusals: 4 })}\n`)
+  assert.equal(closeRun(folder, 'resumed'), null)
+  const resumed = lineOf('resumed')
+  assert.deepEqual(resumed.stages, ['investigation', 'multi-unit-plan', 'deliver-units'])
+  assert.deepEqual(resumed.opened, ['playbooks/investigation.md', 'playbooks/multi-unit-plan.md', 'tools/check.md'])
+  assert.deepEqual(resumed.subagents, [reviewer])
+  assert.equal(resumed.stopRefusals, 5)
+  assert.equal(resumed.closedBy, 'close')
+  assert.equal(logLines().filter((line) => line.id === resumed.id).length, 1)
+  assert.equal(runJson(folder, 'resumed').open, false)
+  assert.ok(runJson(folder, 'resumed').endedAt)
+  // A run no scan ever saw is marked, so a review does not read it as a run that opened nothing.
+  put('unscanned', { stages: ['feature'] })
+  assert.equal(closeRun(folder, 'unscanned'), null)
+  assert.equal(lineOf('unscanned').scope, 'not scanned')
+  put('paused', { stages: ['feature', 'pause-safely'], paused: true })
+  for (const [name, refused] of [['no-such', /does not exist/], ['paused', /paused run stays open/]]) assert.match(closeRun(folder, name), refused)
+  assert.equal(runJson(folder, 'paused').open, true)
+  // The command as a shell runs it, with no session. A closed run is refused and its line stays as it was.
+  const env = { ...process.env }
+  delete env.AGENT_OS_BETA_SESSION
+  delete env.CLAUDE_CODE_SESSION_ID
+  const cli = (name) => execFileSync(process.execPath, [script, 'close', '--run', name], { cwd: folder, env, stdio: 'pipe', encoding: 'utf8' })
+  put('by-shell', { stages: ['feature'] })
+  assert.match(cli('by-shell'), /closed/)
+  assert.throws(() => cli('by-shell'), (error) => error.status === 1 && /already closed/.test(error.stderr))
+  assert.equal(logLines().filter((line) => line.id === lineOf('by-shell').id).length, 1)
+})
+
+test('close is refused while a session holds the run, and goes through with --force or once that session went away', () => {
+  const { folder } = repository()
+  const age = (session, hours) => {
+    const at = new Date(Date.now() - hours * 3600 * 1000)
+    fs.utimesSync(path.join(process.env.AGENT_OS_BETA_STATE, `${session}.json`), at, at)
+  }
+  prompt('h1', '/agent-os-beta:work add a filter', folder)
+  begin('h1', FEATURE('held'), folder)
+  assert.match(closeRun(folder, 'held'), /still holds this run/)
+  // The session that runs the command holds its run however old its state is.
+  age('h1', 2)
+  assert.match(closeRun(folder, 'held', { self: 'h1' }), /end command/)
+  assert.equal(closeRun(folder, 'held'), null)
+  prompt('h2', '/agent-os-beta:work add a filter', folder)
+  begin('h2', FEATURE('forced'), folder)
+  assert.match(closeRun(folder, 'forced'), /--force/)
+  assert.equal(closeRun(folder, 'forced', { force: true }), null)
+  // The command typed inside a begun run is a plain shell line to the hook. It is no begin and no end.
+  prompt('h3', '/agent-os-beta:work add a filter', folder)
+  begin('h3', FEATURE('typed'), folder)
+  assert.equal(parseCommand('node "C:/x/scripts/gate.mjs" close --run typed'), null)
+  assert.deepEqual(gate('h3', 'close --run typed', folder), {})
+  assert.equal(runJson(folder, 'typed').open, true)
+  assert.deepEqual(runJson(folder, 'typed').stages, ['feature'])
 })
 
 test('the end command is refused for a run that changed files and has no report', () => {
