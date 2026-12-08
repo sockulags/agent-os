@@ -21,6 +21,7 @@ const gate = (session, rest, at = cwd) => tool(session, 'Bash', { command: `node
 const begin = (session, rest, at = cwd) => (tasks(session), gate(session, `begin ${rest}`, at))
 const stop = (session, at = cwd, more = {}) => handle({ hook_event_name: 'Stop', session_id: session, cwd: at, ...more })
 const FEATURE = (run) => `--journey something-new --stage feature --run ${run}`
+const { build } = await import('./evidence-report.mjs')
 const runJson = (at, run) => JSON.parse(fs.readFileSync(path.join(at, '.agent-os', 'evidence', run, 'run.json'), 'utf8'))
 const logLines = () => (fs.existsSync(process.env.AGENT_OS_BETA_LOG) ? fs.readFileSync(process.env.AGENT_OS_BETA_LOG, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [])
 
@@ -346,6 +347,42 @@ test('close is refused while a session holds the run, and goes through with --fo
   assert.deepEqual(gate('h3', 'close --run typed', folder), {})
   assert.equal(runJson(folder, 'typed').open, true)
   assert.deepEqual(runJson(folder, 'typed').stages, ['feature'])
+})
+
+test('a stop asks for the principles of every playbook the run used, and a run opened before that rule is not asked', () => {
+  const { folder } = repository()
+  const transcript = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gate-principles-')), 'main.jsonl')
+  fs.writeFileSync(transcript, JSON.stringify({ message: { content: [{ type: 'tool_use', name: 'Read', input: { file_path: 'C:\\p\\skills\\work\\playbooks\\refactoring.md' } }] } }))
+  const evidence = (run) => {
+    const file = path.join(folder, '.agent-os', 'evidence', run, 'evidence.json')
+    fs.writeFileSync(file, JSON.stringify({ title: 't', summary: 's', video: { none: 'no UI' }, claims: [{ claim: 'c', verdict: 'INCONCLUSIVE', missing: 'm' }] }))
+  }
+  prompt('p1', '/agent-os-beta:work change a', folder)
+  begin('p1', FEATURE('answers'), folder)
+  assert.deepEqual(runJson(folder, 'answers').playbooks, [])
+  fs.writeFileSync(path.join(folder, 'a.txt'), 'two\n')
+  evidence('answers')
+  const refused = stop('p1', folder, { transcript_path: transcript })
+  assert.equal(refused.decision, 'block')
+  // feature.md names verifiable-units, and the refactoring playbook the scan saw names migrate-then-delete.
+  assert.match(refused.reason, /verifiable-units \(named in playbooks\/feature\.md step \d\)/)
+  assert.match(refused.reason, /migrate-then-delete \(named in playbooks\/refactoring\.md/)
+  assert.deepEqual(runJson(folder, 'answers').playbooks, ['refactoring'])
+  assert.deepEqual(runJson(folder, 'answers').stopRefusalCodes, { 'principles-unanswered': 1 })
+  prompt('p2', '/agent-os-beta:work change a', folder)
+  begin('p2', FEATURE('older'), folder)
+  const file = path.join(folder, '.agent-os', 'evidence', 'older', 'run.json')
+  const { playbooks: _playbooks, ...older } = runJson(folder, 'older')
+  fs.writeFileSync(file, JSON.stringify(older))
+  fs.writeFileSync(path.join(folder, 'a.txt'), 'three\n')
+  evidence('older')
+  // Codex stops, so the reviewer rule stays out of this case.
+  assert.match(stop('p2', folder, { transcript_path: transcript, turn_id: 't' }).reason, /no evidence report/)
+  build(path.join(folder, '.agent-os', 'evidence', 'older'))
+  assert.deepEqual(stop('p2', folder, { transcript_path: transcript, turn_id: 't' }), {})
+  assert.equal(runJson(folder, 'older').playbooks, undefined)
+  // The passing stop carries the count of each refusal into the run's line.
+  assert.deepEqual(logLines().find((line) => line.id?.endsWith('/older')).stopRefusalCodes, { 'no-report': 1 })
 })
 
 test('the end command is refused for a run that changed files and has no report', () => {

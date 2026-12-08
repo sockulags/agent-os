@@ -190,6 +190,40 @@ test('lists what run.json says the run opened and started, and builds without it
   assert.match(fs.readFileSync(build(folder, { html: true }).report, 'utf8'), /<b>Journey:<\/b> bug/)
 })
 
+test('a run answers the test of each principle its playbooks name, and a folder with no run or an older run answers none', () => {
+  const { folder } = repo()
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'evidence-work-'))
+  const put = (file, text) => {
+    fs.mkdirSync(path.dirname(path.join(work, file)), { recursive: true })
+    fs.writeFileSync(path.join(work, file), text)
+  }
+  put('playbooks/first.md', '# First\n\n1. Read.\n2. Split it:\n   - per `principles/alpha.md`.\n')
+  put('playbooks/opened.md', '# Opened\n\n1. Keep it, per `principles/beta.md`.\n')
+  put('principles/alpha.md', '# Alpha\n\nWhen: always.\n\nThe test: did each unit pass on its own?\n')
+  put('principles/beta.md', '# Beta\n\nWhen: often.\n\nThe test: did the large file stay out | of the context?\n')
+  const evidence = (principles) => write(folder, { claims: [claim()], principles })
+  const run = (extra) => fs.writeFileSync(path.join(folder, 'run.json'), JSON.stringify({ stages: ['first', 'none'], ...extra }))
+  evidence(undefined)
+  assert.equal(build(folder, { work }).claims, 1)
+  // A run opened before the rule has no list of playbooks.
+  run({})
+  assert.equal(build(folder, { work }).claims, 1)
+  run({ playbooks: ['opened'] })
+  assert.throws(() => build(folder, { work }), /alpha \(named in playbooks\/first\.md step 2\), beta \(named in playbooks\/opened\.md step 1\)/)
+  for (const [entry, refused] of [
+    [{ principle: 'gamma', none: 'x' }, /principles\/gamma\.md does not exist/],
+    [{ principle: 'alpha', answer: 'yes' }, /needs "answer".*and "evidence"/],
+    [{ principle: 'alpha', none: ' ' }, /why alpha did not apply/],
+  ]) {
+    evidence([entry])
+    assert.throws(() => build(folder, { work }), refused)
+  }
+  evidence([{ principle: 'alpha', answer: 'Yes, each commit passed.', evidence: 'the test log of each commit' }, { principle: 'beta', none: 'no file was large' }])
+  const summary = fs.readFileSync(build(folder, { work }).summary, 'utf8')
+  assert.match(summary, /^\| alpha \| did each unit pass on its own\? \| Yes, each commit passed\. Shown by: the test log of each commit \|$/m)
+  assert.match(summary, /^\| beta \| did the large file stay out \\\| of the context\? \| Did not apply: no file was large \|$/m)
+})
+
 test('refuses a folder of files that nothing refers to, and accepts the run baseline', () => {
   const { folder } = repo()
   fs.mkdirSync(path.join(folder, 'treatment', 'round-1'))

@@ -8,12 +8,16 @@
 // <run> is a run's short name or the path of its evidence folder. A run's folder is in the main checkout.
 //
 // The folder holds evidence.json and the artifacts it names. See skills/work/tools/evidence-report.md.
-// The script refuses to build a report whose claims its artifacts do not support.
+// The script refuses to build a report whose claims its artifacts do not support, or that leaves the test of a principle
+// the run's playbooks name unanswered.
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { git, runFolder, strayEvidence, treeStamp, untouched, worktrees } from './run-folder.mjs'
+
+// The entry's folder, which holds the playbooks and the principles.
+const WORK = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'skills', 'work')
 
 const VERDICTS = ['VERIFIED', 'NOT VERIFIED', 'INCONCLUSIVE']
 const IMAGE_TYPES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif' }
@@ -191,6 +195,78 @@ export function readRun(folder) {
   } catch {
     return null
   }
+}
+
+const strings = (value) => (Array.isArray(value) ? value.filter((item) => typeof item === 'string' && item.trim()) : [])
+
+// Each principle the playbooks name, with every step that names it, such as `playbooks/feature.md step 6`.
+// A line under a numbered step belongs to that step. A name with no playbook file names nothing.
+export function principlesNamed(playbooks, work = WORK) {
+  const named = new Map()
+  for (const playbook of new Set(playbooks)) {
+    const file = path.join(work, 'playbooks', `${playbook}.md`)
+    if (!/^[a-z0-9-]+$/.test(playbook) || !fs.existsSync(file)) continue
+    let step = null
+    for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
+      step = line.match(/^(\d+)\.\s/)?.[1] ?? step
+      for (const [, name] of line.matchAll(/principles\/([a-z0-9-]+)\.md/g)) {
+        const where = `playbooks/${playbook}.md${step ? ` step ${step}` : ''}`
+        named.set(name, [...new Set([...(named.get(name) ?? []), where])])
+      }
+    }
+  }
+  return named
+}
+
+// The principles a run must answer: the ones named by the playbooks of its stages and by the playbooks the hook saw it open.
+// The hook writes `playbooks` into every run.json it opens. A run.json without it was opened before this rule, and a folder
+// without run.json is no run, so neither must answer any.
+export function requiredPrinciples(run, work = WORK) {
+  if (!run || !Array.isArray(run.playbooks)) return new Map()
+  return principlesNamed([...strings(run.stages), ...strings(run.playbooks)], work)
+}
+
+// The question a principle ends with, from its line that starts `The test:`. null when the principle has no file.
+function principleTest(name, work) {
+  const file = path.join(work, 'principles', `${name}.md`)
+  if (!/^[a-z0-9-]+$/.test(name) || !fs.existsSync(file)) return null
+  return fs.readFileSync(file, 'utf8').match(/^The test: (.+)$/m)?.[1].trim() ?? ''
+}
+
+// The entries of "principles" in evidence.json. Each names a principle with the answer to its test and what shows that
+// answer, or with "none" and why the principle did not apply.
+export function readPrinciples(entries, work = WORK) {
+  if (entries === undefined || entries === null) return []
+  if (!Array.isArray(entries)) throw new EvidenceError('"principles" must be a list.')
+  const text = (value) => (typeof value === 'string' && value.trim() ? value.trim() : null)
+  return entries.map((entry, index) => {
+    const where = `principle ${index + 1}`
+    const name = text(entry?.principle)
+    if (!name) throw new EvidenceError(`${where}: "principle" must name a file in principles/, without .md.`)
+    const test = principleTest(name, work)
+    if (test === null) throw new EvidenceError(`${where}: principles/${name}.md does not exist.`)
+    if (entry.none !== undefined) {
+      if (!text(entry.none)) throw new EvidenceError(`${where}: "none" must say why ${name} did not apply.`)
+      return { name, test, none: text(entry.none) }
+    }
+    if (!text(entry.answer) || !text(entry.evidence)) throw new EvidenceError(`${where}: ${name} needs "answer", the answer to its test, and "evidence", what shows it. Write "none" with the reason when it did not apply.`)
+    return { name, test, answer: text(entry.answer), evidence: text(entry.evidence) }
+  })
+}
+
+// The required principles that evidence.json gives no entry, each with the steps that name it.
+const unansweredOf = (run, names, work) => [...requiredPrinciples(run, work)].filter(([name]) => !names.includes(name))
+const unansweredText = (missing) =>
+  `evidence.json does not answer the test of ${missing.map(([name, steps]) => `${name} (named in ${steps.join(', ')})`).join(', ')}. Add each to "principles" with "answer" and "evidence", or with "none" and why it did not apply.`
+
+// What the hook asks before it lets a run stop: which required principles evidence.json names nowhere, as one sentence.
+// null when every one has an entry, or when the folder has no evidence.json yet.
+export function unansweredPrinciples(folder, work = WORK) {
+  const evidence = readJson(path.join(folder, 'evidence.json'))
+  if (!evidence) return null
+  const names = Array.isArray(evidence.principles) ? evidence.principles.map((entry) => entry?.principle) : []
+  const missing = unansweredOf(readRun(folder), names, work)
+  return missing.length ? unansweredText(missing) : null
 }
 
 const isInside = (parent, child) => {
@@ -504,7 +580,8 @@ details{background:var(--panel);border:1px solid var(--line);border-radius:4px;p
 summary{cursor:pointer}
 `
 
-export function build(folder, { html = false } = {}) {
+// `work` is the entry's folder, whose playbooks and principles the run must answer.
+export function build(folder, { html = false, work = WORK } = {}) {
   const source = path.join(folder, 'evidence.json')
   if (!fs.existsSync(source)) throw new EvidenceError(`${source} does not exist.`)
   let evidence
@@ -516,6 +593,9 @@ export function build(folder, { html = false } = {}) {
   const claims = validate(folder, evidence)
   const video = readVideo(folder, evidence.video)
   const run = readRun(folder)
+  const principles = readPrinciples(evidence.principles, work)
+  const missing = unansweredOf(run, principles.map((entry) => entry.name), work)
+  if (missing.length) throw new EvidenceError(unansweredText(missing))
   const top = git(folder, ['rev-parse', '--show-toplevel'])?.trim() || null
   const referenced = [
     ...claims.flatMap((claim) => [...claim.baseline.artifacts, ...claim.treatment.artifacts].map((artifact) => artifact.file)),
@@ -542,6 +622,7 @@ export function build(folder, { html = false } = {}) {
     .map(([tone, verdict]) => `<span class="${tone}">${count(verdict)} ${verdict}</span>`)
     .join('')
   const decision = (item) => `${escapeHtml(item.decision)}${item.reason ? `. <span class="note">${escapeHtml(item.reason)}</span>` : ''}`
+  const answer = (entry) => (entry.none ? `Did not apply: ${entry.none}` : `${entry.answer} Shown by: ${entry.evidence}`)
   const discovery = (item) =>
     `${escapeHtml(item.what)} <span class="note">${item.done ? `Done${item.commit ? ` in ${escapeHtml(item.commit)}` : ''}.` : 'Not done.'}</span>`
   const page = () => `<!doctype html>
@@ -554,6 +635,7 @@ export function build(folder, { html = false } = {}) {
 <div class="tally">${tally}</div>
 ${renderVideo(folder, video)}
 <section><h2>Claims</h2>${claims.map(renderClaim).join('\n')}</section>
+${renderList('Principles', principles, (entry) => `<code>${escapeHtml(entry.name)}</code>. ${escapeHtml(entry.test)} <span class="note">${escapeHtml(answer(entry))}</span>`)}
 ${renderRun(run)}
 ${renderList('Decisions the agent took alone', evidence.decisions, decision)}
 ${renderList('Discoveries', evidence.discoveries, discovery)}
@@ -562,6 +644,8 @@ ${renderChanges(stamp, evidence.changes, folder)}
 </main></body></html>
 `
   const list = (title, items, render) => (Array.isArray(items) && items.length ? [title, ...items.map((item) => `- ${render(item)}`), ''] : [])
+  const cell = (value) => value.replaceAll('|', '\\|')
+  const principleRows = principles.length ? ['Principles the run answered:', '', '| Principle | The test | Answer |', '|---|---|---|', ...principles.map((entry) => `| ${entry.name} | ${cell(entry.test)} | ${cell(answer(entry))} |`), ''] : []
   const summary = [
     `## ${evidence.title}`,
     '',
@@ -570,8 +654,9 @@ ${renderChanges(stamp, evidence.changes, folder)}
     ...(video.none ? [`No video: ${video.none}`, ''] : [`Video: ${path.relative(folder, video.file).split(path.sep).join('/')}`, ...video.facts.map((fact) => `- ${fact}`), '']),
     '| Claim | Verdict | Check |',
     '|---|---|---|',
-    ...claims.map((claim) => `| ${claim.claim.replaceAll('|', '\\|')} | ${claim.verdict} | ${(claim.check ?? claim.missing ?? '').replaceAll('|', '\\|')} |`),
+    ...claims.map((claim) => `| ${cell(claim.claim)} | ${claim.verdict} | ${cell(claim.check ?? claim.missing ?? '')} |`),
     '',
+    ...principleRows,
     ...list('Decisions the agent took alone:', evidence.decisions, (item) => `${item.decision}${item.reason ? `. ${item.reason}` : ''}`),
     ...list('Discoveries:', evidence.discoveries, (item) => `${item.what} ${item.done ? `Done${item.commit ? ` in ${item.commit}` : ''}.` : 'Not done.'}`),
     ...list('Not verified:', evidence.unverified, (item) => item),

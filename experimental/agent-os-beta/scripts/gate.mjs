@@ -6,7 +6,8 @@
 // PreToolUse:       an edit is refused until the run has begun. A run begins, and each later stage opens, with
 //                   `node <plugin>/scripts/gate.mjs begin --journey <name> --stage <playbook> --run <short-name>`.
 //                   The begin command is refused until a task list call was seen.
-// Stop:             a run that changed files may not end a turn without a current evidence report. While
+// Stop:             a run that changed files may not end a turn without a current evidence report that answers the
+//                   principles its playbooks name. While
 //                   `deliver-units` still has units left, the run log must be newer than the last commit instead.
 //                   A subagent or a command still working in the background lets the turn end.
 //                   After two refusals the turn may end, with a message to the user.
@@ -29,7 +30,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { check } from './evidence-report.mjs'
+import { check, unansweredPrinciples } from './evidence-report.mjs'
 import { EVIDENCE, PLAN_PATHS, git, mainTop, real, slash, strayEvidence, treeOf, treeStamp, treesAdded, treesNamed, untouched, worktrees } from './run-folder.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -280,7 +281,8 @@ function apply(session, state, command, home, cwd = home) {
   const name = command.run ?? state.run
   const file = runFile(home, name)
   ignoreEvidence(home)
-  const old = readJson(file) ?? { id: name, startedAt: now, stages: [], opened: [], subagents: [], stopRefusals: 0 }
+  // `playbooks` exists only in a run opened under the rule that its principles are answered. An older run never gets it.
+  const old = readJson(file) ?? { id: name, startedAt: now, stages: [], opened: [], subagents: [], stopRefusals: 0, playbooks: [] }
   const stages = command.verb === 'resume' || old.stages.at(-1) === command.stage ? old.stages : [...old.stages, command.stage]
   // A pause or a pickup interrupts a run. It never replaces the journey and the stage the run stands at.
   const interrupts = JOURNEYS['the-work-is-interrupted'].includes(command.stage) && old.journey
@@ -664,6 +666,7 @@ function handleStop(input, before, home) {
   }
   // A turn may end while a subagent or a background command still works. The rule is asked again when the next turn ends.
   const seen = scanTranscript(input.transcript_path, state.openedAt)
+  if (run) recordPlaybooks(home, state.run, seen)
   if (seen.working) return allow()
   const missing = stopMissing(input, state, run, home, seen)
   if (!missing) {
@@ -689,6 +692,17 @@ function handleStop(input, before, home) {
   return { decision: 'block', reason: `[agent-os-beta] ${missing.text}` }
 }
 
+// Adds the playbooks the transcript scan saw the run open to run.json, so the report asks for the principles they name.
+// A unit of deliver-units runs playbooks that the run's stages do not list. A run.json without the list is older and stays so.
+function recordPlaybooks(home, name, seen) {
+  const file = runFile(home, name)
+  const run = readJson(file)
+  if (!Array.isArray(run?.playbooks)) return
+  const opened = seen.opened.map((item) => item.match(/^playbooks\/([a-z0-9-]+)\.md$/)?.[1]).filter(Boolean)
+  const playbooks = [...new Set([...run.playbooks, ...opened])]
+  if (playbooks.length !== run.playbooks.length) writeJson(file, { ...run, playbooks })
+}
+
 // What the stop rule still asks of a run that changed files, as a stable code and the text for the agent. null when nothing is missing.
 // The codes are counted per run in run.json and in the run's line in the log.
 function stopMissing(input, state, run, home, seen) {
@@ -699,6 +713,9 @@ function stopMissing(input, state, run, home, seen) {
     if (written >= Math.max(1, lastCommitAt(state))) return null
     return { code: 'run-log-stale', text: `This run delivers several units, and its run log is older than the last commit. Write the unit, its branch, its check result, and the next step in ${log}. When the last unit is in, run: node "${script}" last-unit.` }
   }
+  // A report can be current and still lack an answer: the scan may see a playbook after the report was built.
+  const unanswered = run ? unansweredPrinciples(folderOf(home, state.run)) : null
+  if (unanswered) return { code: 'principles-unanswered', text: `This run changed files, and its ${unanswered} Answer each per playbooks/evidence-and-pr.md, then rebuild the report.` }
   if (!reportIsCurrent(state, home)) return { code: 'no-report', text: `This run changed files and has no evidence report built from the code as it is now. ${howToReport(home, state.run)}${strayNote(state, home)}` }
   // A Codex transcript names a subagent start another way, so the rule holds in Claude Code only.
   if (!input.turn_id && unreviewed(seen)) return { code: 'no-reviewer', text: 'This run changed files and no reviewer subagent was started. Start one whose brief opens with worker.md and workers/reviewer.md, per tools/check.md. Act on what it finds, then rebuild the report.' }

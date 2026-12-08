@@ -6,7 +6,7 @@ The report is built by `scripts/evidence-report.mjs` in this plugin. The entry s
 
 1. Use one evidence folder per run: `.agent-os/evidence/<run>/` in the main checkout, also when the change lives in another worktree. The folder ignores itself in git. The hook records which worktrees the run changed, so the report is tied to that code and goes stale when it changes. To tie the report to other code, name it with `"code"` in `evidence.json`, as one path or a list of paths. That replaces what the hook recorded.
 2. Run `verify-claim.md` for each claim. Save the artifacts in the folder.
-3. Write `evidence.json` in the folder.
+3. Write `evidence.json` in the folder. Under `principles`, give one entry for each principle that a step of a playbook the run used names as `principles/<name>.md`. Name the principle by its file name without `.md`. Give `answer`, the answer to the question on its `The test:` line, and `evidence`, what shows that answer: a commit, a test run, an artifact in the folder. When the principle did not apply, give `none` with the reason in place of both. The playbooks are those of the run's stages in `run.json`, and those the hook saw the run open, in its `playbooks` list. The script names each principle without an entry, with the step that names it, and refuses to build. A folder with no `run.json`, and a run whose `run.json` has no `playbooks` list because it opened before this rule, need no entry.
 
 ```json
 {
@@ -33,6 +33,10 @@ The report is built by `scripts/evidence-report.mjs` in this plugin. The entry s
       "verdict": "INCONCLUSIVE",
       "missing": "what a valid check would need"
     }
+  ],
+  "principles": [
+    { "principle": "verifiable-units", "answer": "yes, each commit passed the tests on its own", "evidence": "treatment/each-commit.txt" },
+    { "principle": "separate-shared-state", "none": "one worker changed one file" }
   ],
   "decisions": [{ "decision": "what you chose alone", "reason": "why" }],
   "discoveries": [{ "what": "what you found", "done": true, "commit": "abc1234" }],
