@@ -656,7 +656,7 @@ export function handle(input) {
       const problem = judge(command, home, taken.run, cwd) ?? refusal(command, taken, home, input)
       if (problem) return deny(problem)
       const started = Date.now()
-      const shellAt = input.turn_id ? new Date(started).toISOString() : taken.shellAt
+      const shellAt = new Date(started).toISOString()
       apply(session, { ...taken, applied: text, appliedAt: started, shellAt }, command, home, cwd, input)
       return allow()
     }

@@ -80,6 +80,24 @@ test('Codex applies a leading beta skill link and acknowledges the shell stage r
   assert.equal(confirmed.at, runJson(folder, run).hookReceipt.at)
 })
 
+test('Claude acknowledges a stage even when its shell has no session ID', () => {
+  const { folder } = repository()
+  const session = 'claude-linkless-receipt'
+  const run = 'claude-no-shell-id'
+  prompt(session, '/agent-os-beta:work Change a file', folder)
+  assert.deepEqual(begin(session, FEATURE(run), folder), {})
+
+  const args = ['begin', '--journey', 'something-new', '--stage', 'feature', '--run', run]
+  assert.match(cli(args, folder, null), /Hook acknowledgement is pending/)
+
+  const receipt = ['receipt', '--run', run, '--stage', 'feature']
+  assert.deepEqual(shell(session, 'node gate.mjs ' + receipt.join(' '), folder), {})
+  const confirmed = JSON.parse(cli(receipt, folder, null))
+  assert.equal(confirmed.event, 'PreToolUse')
+  assert.equal(confirmed.stage, 'feature')
+  assert.equal(confirmed.at, runJson(folder, run).hookReceipt.at)
+})
+
 test('an unattended shell start writes a request and cannot issue a hook receipt', () => {
   const { folder } = repository()
   const args = ['begin', '--journey', 'something-new', '--stage', 'feature', '--run', 'unattended']
