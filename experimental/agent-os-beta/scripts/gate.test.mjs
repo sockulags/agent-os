@@ -388,12 +388,13 @@ test('a stop with a current report is refused for no reviewer and for a cleaning
   const named = ['separate-shared-state', 'model-the-domain', 'verifiable-units', 'experience-first', 'idempotent-operations', 'redesign-from-the-requirement']
   const read = named.map((principle) => use('Read', { file_path: `C:\\p\\skills\\work\\principles\\${principle}.md` }))
   for (const [code, lines, refused] of [
-    ['no-reviewer', tidy, /no reviewer subagent/],
-    ['not-tidied', [reviewer, tidy[0]], /never opened tools\/no-comments\.md/],
+    ['no-reviewer', [...tidy, ...read], /no reviewer subagent/],
+    ['not-tidied', [reviewer, tidy[0], ...read], /never opened tools\/no-comments\.md/],
+    ['principles-unopened', [reviewer, ...tidy, ...read.slice(1)], /changed files.*never opened: principles\/separate-shared-state\.md\. /],
   ]) {
     const { folder } = repository()
     const transcript = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gate-codes-')), 'main.jsonl')
-    fs.writeFileSync(transcript, [...lines, ...read].join('\n'))
+    fs.writeFileSync(transcript, lines.join('\n'))
     prompt(code, '/agent-os-beta:work change a', folder)
     begin(code, FEATURE(code), folder)
     fs.writeFileSync(path.join(folder, 'a.txt'), 'two\n')
@@ -752,6 +753,23 @@ test('an entry for a principle counts only once the run opened that principle fi
   assert.match(stop('earlier', folder, { transcript_path: both }).reason, /does not answer the test/)
   start('earlier')
   assert.deepEqual(stop('earlier', folder, { transcript_path: transcript('main', playbook) }), {})
+  // A stop that ends no run keeps what it saw opened, so a later session of the run answers for it.
+  prompt('kept', '/agent-os-beta:work plan it', folder)
+  begin('kept', '--journey the-work-is-large --stage multi-unit-plan --run kept', folder)
+  assert.deepEqual(stop('kept', folder, { transcript_path: both }), {})
+  assert.deepEqual(runJson(folder, 'kept').principlesOpened, ['converge-on-the-target', 'verifiable-units'])
+  // A name is read the way the build reads it, without the spaces around it.
+  start('spaced')
+  fs.writeFileSync(path.join(folder, '.agent-os', 'evidence', 'spaced', 'evidence.json'), JSON.stringify({ principles: [{ principle: ' verifiable-units ', none: 'one unit' }, { principle: 'converge-on-the-target', none: 'the plan is no migration' }] }))
+  assert.deepEqual(stop('spaced', folder, { transcript_path: both }), {})
+  // An end command the hook could not read is taken as the shell judged it, and the stop then asks for the opens.
+  prompt('shell-end', '/agent-os-beta:work plan it', folder)
+  begin('shell-end', '--journey the-work-is-large --stage multi-unit-plan --run shell-end', folder)
+  fs.writeFileSync(path.join(folder, '.agent-os', 'evidence', 'shell-end', 'evidence.json'), JSON.stringify({ principles: [{ principle: 'verifiable-units', none: 'one unit' }, { principle: 'converge-on-the-target', none: 'the plan is no migration' }] }))
+  execFileSync(process.execPath, [script, 'end'], { cwd: folder, env: { ...process.env, AGENT_OS_BETA_SESSION: 'shell-end' }, stdio: 'pipe' })
+  assert.match(stop('shell-end', folder, { transcript_path: transcript('main', playbook) }).reason, /this run never opened: principles\/converge-on-the-target\.md/)
+  assert.deepEqual(stop('shell-end', folder, { transcript_path: both }), {})
+  assert.equal(runJson(folder, 'shell-end').open, false)
   // The scan does not follow a Codex subagent, and an empty transcript shows nothing, so neither is held to the rule.
   start('codex')
   assert.deepEqual(stop('codex', folder, { transcript_path: transcript('main', playbook), turn_id: 't' }), {})

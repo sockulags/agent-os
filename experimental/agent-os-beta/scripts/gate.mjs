@@ -315,7 +315,7 @@ function unopenedPrinciples(input, home, name, seen) {
   const opened = readJson(runFile(home, name))?.principlesOpened
   if (input.turn_id || seen.scope === 'unknown' || !Array.isArray(opened)) return null
   const entries = readJson(path.join(folderOf(home, name), 'evidence.json'))?.principles
-  const unread = [...new Set((Array.isArray(entries) ? entries : []).map((entry) => entry?.principle))].filter((principle) => typeof principle === 'string' && !opened.includes(principle)).sort()
+  const unread = [...new Set((Array.isArray(entries) ? entries : []).map((entry) => (typeof entry?.principle === 'string' ? entry.principle.trim() : null)))].filter((principle) => principle && !opened.includes(principle)).sort()
   return unread.length ? `evidence.json has an entry for ${unread.length === 1 ? 'a principle' : 'principles'} this run never opened: ${unread.map((principle) => `principles/${principle}.md`).join(' and ')}. Read each file, also for an entry with "none", then write the entry from what the file asks.` : null
 }
 
@@ -414,7 +414,9 @@ function takePending(session, state, home, input) {
   if (!command || command.at < state.openedAt || judge(command, home, state.run, command.cwd ?? home)) return state
   // The hook already carried this command out when it could read the shell line.
   if (sameCommand(state.applied && parseCommand(state.applied), command) && state.appliedAt > Date.parse(command.at) - 60000) return state
-  if (refusal(command, state, home, input)) return state
+  // The shell already told the agent this command was noted, so it is judged as the shell judged it, with no transcript.
+  // What only the transcript shows is asked by the stop, which can say so.
+  if (refusal(command, state, home, { ...input, transcript_path: undefined })) return state
   return apply(session, state, command, home, command.cwd ?? home, input)
 }
 
@@ -783,7 +785,11 @@ function handleStop(input, before, home) {
   const state = trees.length === (before.changed ?? []).length ? before : save(session, { ...before, changed: trees })
   if (state !== before) recordTrees(state, home)
   if (!(state.edited || trees.length) || run?.paused) {
-    if (!state.ending || !run || run.paused) return allow()
+    if (!state.ending || !run || run.paused) {
+      // A later session of the run answers for what this one read, so each stop keeps what it saw opened.
+      if (run && input.transcript_path) recordOpened(home, state.run, scanTranscript(input.transcript_path, state.openedAt))
+      return allow()
+    }
     // A run that changed nothing ends once it answered its principles. The scan may show a playbook the end command did not see.
     const owed = principlesOwed(state, home, input)
     if (owed) return refuseStop(session, state, run, home, owed)
