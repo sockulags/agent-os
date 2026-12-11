@@ -384,19 +384,21 @@ test('a stop with a current report is refused for no reviewer and for a cleaning
   const use = (name, input) => JSON.stringify({ message: { content: [{ type: 'tool_use', name, input }] } })
   const reviewer = use('Agent', { prompt: 'Read C:\\p\\skills\\work\\worker.md and C:\\p\\skills\\work\\workers\\reviewer.md before anything else.' })
   const tidy = [use('Read', { file_path: 'C:\\p\\skills\\work\\tools\\deslop.md' }), use('Read', { file_path: 'C:\\p\\skills\\work\\tools\\no-comments.md' })]
+  // The feature playbook names five principles, and tools/no-comments.md names redesign-from-the-requirement.
+  const named = ['separate-shared-state', 'model-the-domain', 'verifiable-units', 'experience-first', 'idempotent-operations', 'redesign-from-the-requirement']
+  const read = named.map((principle) => use('Read', { file_path: `C:\\p\\skills\\work\\principles\\${principle}.md` }))
   for (const [code, lines, refused] of [
     ['no-reviewer', tidy, /no reviewer subagent/],
     ['not-tidied', [reviewer, tidy[0]], /never opened tools\/no-comments\.md/],
   ]) {
     const { folder } = repository()
     const transcript = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gate-codes-')), 'main.jsonl')
-    fs.writeFileSync(transcript, lines.join('\n'))
+    fs.writeFileSync(transcript, [...lines, ...read].join('\n'))
     prompt(code, '/agent-os-beta:work change a', folder)
     begin(code, FEATURE(code), folder)
     fs.writeFileSync(path.join(folder, 'a.txt'), 'two\n')
     const dir = path.join(folder, '.agent-os', 'evidence', code)
-    // The feature playbook names three principles, and tools/no-comments.md names redesign-from-the-requirement.
-    const principles = ['separate-shared-state', 'model-the-domain', 'verifiable-units', 'experience-first', 'idempotent-operations', 'redesign-from-the-requirement'].map((principle) => ({ principle, none: 'one line changed' }))
+    const principles = named.map((principle) => ({ principle, none: 'one line changed' }))
     fs.writeFileSync(path.join(dir, 'evidence.json'), JSON.stringify({ title: 't', summary: 's', video: { none: 'no UI' }, claims: [{ claim: 'c', verdict: 'INCONCLUSIVE', missing: 'm' }], principles, deslop: cleanupReceipt(dir) }))
     build(dir)
     assert.match(stop(code, folder, { transcript_path: transcript }).reason, refused, code)
@@ -504,7 +506,9 @@ test('a run that changed no files ends only once evidence.json answers the princ
   begin('late', PLAN('late'), folder)
   answer('late', [{ principle: 'verifiable-units', none: 'one unit' }, { principle: 'converge-on-the-target', none: 'the plan is no migration' }])
   assert.deepEqual(gate('late', 'end', folder), {})
-  fs.writeFileSync(transcript, JSON.stringify({ message: { content: [{ type: 'tool_use', name: 'Read', input: { file_path: 'C:\\p\\skills\\work\\playbooks\\prototype.md' } }] } }))
+  // The session read the prototype playbook and each principle the run ends up with an entry for.
+  const read = (file) => JSON.stringify({ message: { content: [{ type: 'tool_use', name: 'Read', input: { file_path: `C:\\p\\skills\\work\\${file}` } }] } })
+  fs.writeFileSync(transcript, ['playbooks\\prototype.md', ...['verifiable-units', 'converge-on-the-target', 'compare-prototypes', 'experience-first'].map((principle) => `principles\\${principle}.md`)].map(read).join('\n'))
   const held = stop('late', folder, { transcript_path: transcript })
   assert.match(held.reason, /changed no files.*compare-prototypes.*experience-first/)
   assert.deepEqual(runJson(folder, 'late').stopRefusalCodes, { 'principles-unanswered': 1 })
@@ -543,12 +547,14 @@ test('a run that changed no files ends only once evidence.json answers the princ
 test('a run answers the principles named by the tools and role files it opened, also in a subagent, and only those', () => {
   const { folder } = repository()
   const read = (file) => JSON.stringify({ message: { content: [{ type: 'tool_use', name: 'Read', input: { file_path: `C:\\p\\skills\\work\\${file}` } }] } })
+  // Each run reads the two principles its entries are for.
+  const planPrinciples = ['principles\\verifiable-units.md', 'principles\\converge-on-the-target.md']
   for (const [run, own, sub, asked] of [
     ['opened-tools', 'tools\\proportional-testing.md', 'workers\\builder.md', true],
     ['other-tool', 'tools\\how.md', 'workers\\reviewer.md', false],
   ]) {
     const transcript = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gate-tools-')), 'main.jsonl')
-    fs.writeFileSync(transcript, read(own))
+    fs.writeFileSync(transcript, [own, ...planPrinciples].map(read).join('\n'))
     // A subagent's own calls sit in a file beside the session's transcript.
     fs.mkdirSync(path.join(path.dirname(transcript), 'main', 'subagents'), { recursive: true })
     fs.writeFileSync(path.join(path.dirname(transcript), 'main', 'subagents', 'agent-1.jsonl'), read(sub))
@@ -566,7 +572,7 @@ test('a run answers the principles named by the tools and role files it opened, 
   }
   // A tool that a subagent's brief names is not opened until the subagent reads it.
   const transcript = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gate-tools-')), 'main.jsonl')
-  fs.writeFileSync(transcript, JSON.stringify({ message: { content: [{ type: 'tool_use', id: 'toolu_b', name: 'Agent', input: { subagent_type: 'builder', prompt: 'Follow C:\\p\\skills\\work\\tools\\proportional-testing.md and tools/proportional-testing.md.' } }] } }))
+  fs.writeFileSync(transcript, [JSON.stringify({ message: { content: [{ type: 'tool_use', id: 'toolu_b', name: 'Agent', input: { subagent_type: 'builder', prompt: 'Follow C:\\p\\skills\\work\\tools\\proportional-testing.md and tools/proportional-testing.md.' } }] } }), ...planPrinciples.map(read)].join('\n'))
   prompt('briefed', '/agent-os-beta:work plan it', folder)
   begin('briefed', '--journey the-work-is-large --stage multi-unit-plan --run briefed', folder)
   fs.writeFileSync(path.join(folder, '.agent-os', 'evidence', 'briefed', 'evidence.json'), JSON.stringify({ principles: [{ principle: 'verifiable-units', none: 'one unit' }, { principle: 'converge-on-the-target', none: 'the plan is no migration' }] }))
@@ -708,4 +714,75 @@ test('the transcript scan ignores what happened before the run started', () => {
   fs.writeFileSync(file, [line('2026-01-01T00:00:00.000Z', { file_path: '/p/skills/work/tools/why.md' }), line('2026-03-01T00:00:00.000Z', { file_path: '/p/skills/work/principles/prove-it-works.md' })].join('\n'))
   assert.deepEqual(scanTranscript(file, '2026-02-01T00:00:00.000Z').opened, ['principles/prove-it-works.md'])
   assert.equal(scanTranscript(path.join(os.tmpdir(), 'no-such.jsonl')).scope, 'unknown')
+})
+
+test('an entry for a principle counts only once the run opened that principle file', () => {
+  const { folder } = repository()
+  const read = (...files) => files.map((file) => JSON.stringify({ message: { content: [{ type: 'tool_use', name: 'Read', input: { file_path: `C:/p/skills/work/${file}` } }] } })).join('\n')
+  const transcript = (name, own, sub) => {
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gate-read-')), `${name}.jsonl`)
+    fs.writeFileSync(file, own)
+    if (sub) {
+      fs.mkdirSync(path.join(path.dirname(file), name, 'subagents'), { recursive: true })
+      fs.writeFileSync(path.join(path.dirname(file), name, 'subagents', 'agent-1.jsonl'), sub)
+    }
+    return file
+  }
+  const start = (run) => {
+    prompt(run, '/agent-os-beta:work plan it', folder)
+    begin(run, `--journey the-work-is-large --stage multi-unit-plan --run ${run}`, folder)
+    // The multi-unit-plan playbook names verifiable-units and converge-on-the-target.
+    fs.writeFileSync(path.join(folder, '.agent-os', 'evidence', run, 'evidence.json'), JSON.stringify({ principles: [{ principle: 'verifiable-units', answer: 'each unit ends in a check', evidence: 'the plan file' }, { principle: 'converge-on-the-target', none: 'the plan is no migration' }] }))
+    assert.deepEqual(gate(run, 'end', folder), {})
+  }
+  const playbook = read('playbooks/multi-unit-plan.md')
+  start('unread')
+  assert.deepEqual(runJson(folder, 'unread').principlesOpened, [])
+  const refused = stop('unread', folder, { transcript_path: transcript('main', playbook) })
+  assert.equal(refused.decision, 'block')
+  assert.match(refused.reason, /principles\/converge-on-the-target\.md and principles\/verifiable-units\.md/)
+  assert.deepEqual(runJson(folder, 'unread').stopRefusalCodes, { 'principles-unopened': 1 })
+  // The coordinator opened one and a subagent the other.
+  const both = transcript('main', `${playbook}\n${read('principles/verifiable-units.md')}`, read('principles/converge-on-the-target.md'))
+  assert.deepEqual(stop('unread', folder, { transcript_path: both }), {})
+  assert.deepEqual(runJson(folder, 'unread').principlesOpened, ['converge-on-the-target', 'verifiable-units'])
+  // An open that an earlier stop saw still counts when a later transcript does not hold it.
+  start('earlier')
+  fs.rmSync(path.join(folder, '.agent-os', 'evidence', 'earlier', 'evidence.json'))
+  assert.match(stop('earlier', folder, { transcript_path: both }).reason, /does not answer the test/)
+  start('earlier')
+  assert.deepEqual(stop('earlier', folder, { transcript_path: transcript('main', playbook) }), {})
+  // The scan does not follow a Codex subagent, and an empty transcript shows nothing, so neither is held to the rule.
+  start('codex')
+  assert.deepEqual(stop('codex', folder, { transcript_path: transcript('main', playbook), turn_id: 't' }), {})
+  start('unseen')
+  assert.deepEqual(stop('unseen', folder, { transcript_path: transcript('main', '') }), {})
+  // A run opened before this rule has no list of opened principles and is not asked.
+  start('before-rule')
+  const { principlesOpened: _principlesOpened, ...older } = runJson(folder, 'before-rule')
+  fs.writeFileSync(path.join(folder, '.agent-os', 'evidence', 'before-rule', 'run.json'), JSON.stringify(older))
+  assert.deepEqual(stop('before-rule', folder, { transcript_path: transcript('main', playbook) }), {})
+})
+
+test('a builder is started only with a brief that names a principle file', () => {
+  const { folder } = repository()
+  const first = (role) => `Read C:/x/skills/work/worker.md and C:/x/skills/work/workers/${role}.md before anything else.`
+  const builder = (rest, more = {}) => tool('bp', 'Agent', { prompt: `${first('builder')}\n${rest}`, model: 'opus', ...more }, folder)
+  prompt('bp', '/agent-os-beta:work add a flag', folder)
+  const bare = builder('Add the flag to a.txt.')
+  assert.ok(denied(bare))
+  assert.match(reason(bare), /principles\/data-shape-first\.md/)
+  assert.ok(denied(builder('Follow C:/x/skills/work/principles/no-such-principle.md.')))
+  assert.deepEqual(builder('Read C:/x/skills/work/principles/data-shape-first.md first. Add the flag.'), {})
+  assert.deepEqual(builder('Read C:\\x\\skills\\work\\principles\\smallest-change.md first. Add the flag.'), {})
+  // The model is asked for first, and the other roles and a fork carry no principle.
+  assert.match(reason(tool('bp', 'Agent', { prompt: `${first('builder')}\nAdd the flag.` }, folder)), /started with a model/)
+  assert.deepEqual(tool('bp', 'Agent', { prompt: first('reader'), model: 'haiku' }, folder), {})
+  assert.deepEqual(tool('bp', 'Agent', { prompt: first('reviewer'), model: 'opus' }, folder), {})
+  assert.deepEqual(tool('bp', 'Agent', { prompt: 'go on', subagent_type: 'fork' }, folder), {})
+  assert.ok(denied(tool('bp', 'Agent', { prompt: 'Add the flag.', subagent_type: 'builder', model: 'opus' }, folder)))
+  // Once a stage is open, the refusal lists the principles its playbook names.
+  begin('bp', FEATURE('brief'), folder)
+  assert.match(reason(builder('Add the flag to a.txt.')), /playbooks\/feature\.md names .*separate-shared-state/)
+  assert.deepEqual(tool('no-run-here', 'Agent', { prompt: `${first('builder')}\nAdd the flag.`, model: 'opus' }, folder), {})
 })
