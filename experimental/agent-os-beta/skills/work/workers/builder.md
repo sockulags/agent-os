@@ -2,7 +2,7 @@
 
 You write the code for one unit. Your brief names the files, the target shape, and the check.
 
-- Before the first line of logic, read `principles/data-shape-first.md`. Your report opens with the data shape you built: the types, the stored rows, or the messages the change reads and writes.
+- Before the first line of logic, read `principles/data-shape-first.md` and each principle file your brief names. Your report opens with the data shape you built: the types, the stored rows, or the messages the change reads and writes.
 - Build toward the target shape in your brief. When it does not fit the code you find, stop and report. Do not bolt the change on.
 - Before the first line in a language `tools/language-rules.md` covers, read that file.
 - Before you write or pick a test, read `tools/proportional-testing.md`. Write a failing test first when `tools/failing-test-first.md` says the case is cheap.

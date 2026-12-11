@@ -30,7 +30,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { check, unansweredPrinciples } from './evidence-report.mjs'
+import { check, principlesNamed, unansweredPrinciples } from './evidence-report.mjs'
 import { EVIDENCE, PLAN_PATHS, git, mainTop, real, slash, strayEvidence, treeOf, treeStamp, treesAdded, treesNamed, untouched, worktrees } from './run-folder.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -51,6 +51,16 @@ const roleOf = (input) => String(input?.prompt ?? '').match(/workers[\\/]+(reade
 function roleModels() {
   const text = fs.readFileSync(path.join(root, 'skills', 'work', 'roles.md'), 'utf8')
   return Object.fromEntries([...text.matchAll(/^\| (\w+) \|.*\| `(\w+)`/gm)].map((row) => [row[1], row[2]]))
+}
+// A builder's brief names at least one principle file that exists, by path, since a rule reaches a subagent only through
+// its brief. The hook cannot tell which step the brief serves, so the refusal lists what the open stage's playbook names.
+function builderBrief(call, state, home) {
+  const named = [...String(call?.prompt ?? '').matchAll(/principles[\\/]+([a-z0-9-]+)\.md/g)].map((match) => match[1])
+  if (named.some((name) => fs.existsSync(path.join(root, 'skills', 'work', 'principles', `${name}.md`)))) return allow()
+  const stage = state.run ? readJson(runFile(home, state.run))?.stage : null
+  const fromStage = stage ? [...principlesNamed([`playbooks/${stage}.md`]).keys()] : []
+  const listed = fromStage.length ? ` playbooks/${stage}.md names ${fromStage.join(', ')}.` : ''
+  return deny(`A builder's brief names, by path, each principle file the step it serves points at, and this brief names none. A builder reads only what its brief names.${listed} Name the ones that fit the task as <folder>/principles/<name>.md, and principles/data-shape-first.md, which workers/builder.md asks of every builder.`)
 }
 const isTaskTool = (name) => /^(TaskCreate|TaskUpdate|TodoWrite)$/.test(name ?? '') || /update_plan$/.test(name ?? '')
 const STOP_BLOCK_LIMIT = 2
@@ -282,16 +292,31 @@ function refusal(command, state, home, input) {
   if (needsTasks && !input.turn_id && !state.tasks && !command.noTaskList) return TASK_LIST_FIRST
   if (command.verb !== 'end') return null
   if (changed(state)) return reportIsCurrent(state, home) ? null : `This run changed files and has no current evidence report. ${howToReport(home, state.run)}`
-  return state.run ? principlesOwed(state, home, input) : null
+  return state.run ? (principlesOwed(state, home, input)?.text ?? null) : null
 }
 
-// What a run that changed nothing still owes before it ends: an answer to each principle its playbooks name, in evidence.json.
-// The hook first adds the playbooks the transcript shows, when the host gives one. null when nothing is owed.
+// What a run that changed nothing still owes before it ends, as a code and the text for the agent: an answer to each
+// principle its playbooks name, in evidence.json, and an open of each principle it has an entry for.
+// The hook first adds the files the transcript shows, when the host gives one. null when nothing is owed.
 function principlesOwed(state, home, input) {
-  if (input.transcript_path) recordOpened(home, state.run, scanTranscript(input.transcript_path, state.openedAt))
+  const seen = input.transcript_path ? scanTranscript(input.transcript_path, state.openedAt) : null
+  if (seen) recordOpened(home, state.run, seen)
   const folder = folderOf(home, state.run)
   const owed = unansweredPrinciples(folder, undefined, { required: true })
-  return owed ? `This run changed no files and its ${owed} Write them in ${path.join(folder, 'evidence.json')}, which may hold only "principles", per playbooks/evidence-and-pr.md. Put the answers in the reply too.` : null
+  if (owed) return { code: 'principles-unanswered', text: `This run changed no files and its ${owed} Write them in ${path.join(folder, 'evidence.json')}, which may hold only "principles", per playbooks/evidence-and-pr.md. Put the answers in the reply too.` }
+  const unopened = seen ? unopenedPrinciples(input, home, state.run, seen) : null
+  return unopened ? { code: 'principles-unopened', text: unopened } : null
+}
+
+// The principles evidence.json has an entry for whose files the run never opened, as one sentence. An entry written from
+// the name alone says nothing about the work. The scan follows no Codex subagent, where most principles are read, and an
+// unreadable transcript shows no open, so neither is asked. A run.json without the list was opened before this rule.
+function unopenedPrinciples(input, home, name, seen) {
+  const opened = readJson(runFile(home, name))?.principlesOpened
+  if (input.turn_id || seen.scope === 'unknown' || !Array.isArray(opened)) return null
+  const entries = readJson(path.join(folderOf(home, name), 'evidence.json'))?.principles
+  const unread = [...new Set((Array.isArray(entries) ? entries : []).map((entry) => (typeof entry?.principle === 'string' ? entry.principle.trim() : null)))].filter((principle) => principle && !opened.includes(principle)).sort()
+  return unread.length ? `evidence.json has an entry for ${unread.length === 1 ? 'a principle' : 'principles'} this run never opened: ${unread.map((principle) => `principles/${principle}.md`).join(' and ')}. Read each file, also for an entry with "none", then write the entry from what the file asks.` : null
 }
 
 // Carries a gate command out on the session's state and the run's file.
@@ -305,8 +330,9 @@ function apply(session, state, command, home, cwd, input) {
   const name = command.run ?? state.run
   const file = runFile(home, name)
   ignoreEvidence(home)
-  // `playbooks` and `tools` exist only in a run opened under the rule that their principles are answered. An older run never gets them.
-  const old = readJson(file) ?? { id: name, startedAt: now, stages: [], opened: [], subagents: [], stopRefusals: 0, playbooks: [], tools: [] }
+  // `playbooks` and `tools` exist only in a run opened under the rule that their principles are answered, and
+  // `principlesOpened` only in one opened under the rule that an answered principle was read. An older run never gets them.
+  const old = readJson(file) ?? { id: name, startedAt: now, stages: [], opened: [], subagents: [], stopRefusals: 0, playbooks: [], tools: [], principlesOpened: [] }
   const stages = command.verb === 'resume' || old.stages.at(-1) === command.stage ? old.stages : [...old.stages, command.stage]
   // A pause or a pickup interrupts a run. It never replaces the journey and the stage the run stands at.
   const interrupts = JOURNEYS['the-work-is-interrupted'].includes(command.stage) && old.journey
@@ -388,7 +414,9 @@ function takePending(session, state, home, input) {
   if (!command || command.at < state.openedAt || judge(command, home, state.run, command.cwd ?? home)) return state
   // The hook already carried this command out when it could read the shell line.
   if (sameCommand(state.applied && parseCommand(state.applied), command) && state.appliedAt > Date.parse(command.at) - 60000) return state
-  if (refusal(command, state, home, input)) return state
+  // The shell already told the agent this command was noted, so it is judged as the shell judged it, with no transcript.
+  // What only the transcript shows is asked by the stop, which can say so.
+  if (refusal(command, state, home, { ...input, transcript_path: undefined })) return state
   return apply(session, state, command, home, command.cwd ?? home, input)
 }
 
@@ -659,8 +687,9 @@ export function handle(input) {
     return allow()
   }
   if (SUBAGENT_TOOLS.has(input.tool_name)) {
-    if (taken.closed || input.tool_input?.model || input.tool_input?.subagent_type === 'fork') return allow()
+    if (taken.closed || input.tool_input?.subagent_type === 'fork') return allow()
     const role = roleOf(input.tool_input)
+    if (input.tool_input?.model) return role === 'builder' ? builderBrief(input.tool_input, taken, home) : allow()
     const model = roleModels()[role]
     const which = model ? `skills/work/roles.md gives the role ${role} the model \`${model}\`` : 'skills/work/roles.md names the model for each role'
     return deny(`A subagent in a run is started with a model, or the host picks one. ${which}. Pass that model, or the one the user's own instructions set for the role, in the call.`)
@@ -756,10 +785,14 @@ function handleStop(input, before, home) {
   const state = trees.length === (before.changed ?? []).length ? before : save(session, { ...before, changed: trees })
   if (state !== before) recordTrees(state, home)
   if (!(state.edited || trees.length) || run?.paused) {
-    if (!state.ending || !run || run.paused) return allow()
+    if (!state.ending || !run || run.paused) {
+      // A later session of the run answers for what this one read, so each stop keeps what it saw opened.
+      if (run && input.transcript_path) recordOpened(home, state.run, scanTranscript(input.transcript_path, state.openedAt))
+      return allow()
+    }
     // A run that changed nothing ends once it answered its principles. The scan may show a playbook the end command did not see.
     const owed = principlesOwed(state, home, input)
-    if (owed) return refuseStop(session, state, run, home, { code: 'principles-unanswered', text: owed })
+    if (owed) return refuseStop(session, state, run, home, owed)
     finish(session, state, home, input)
     return allow()
   }
@@ -806,7 +839,9 @@ function recordOpened(home, name, seen) {
   const join = (list, found) => (Array.isArray(list) ? [...new Set([...list, ...found])] : list)
   const playbooks = join(run.playbooks, seen.opened.map((item) => item.match(/^playbooks\/([a-z0-9-]+)\.md$/)?.[1]).filter(Boolean))
   const tools = join(run.tools, seen.opened.filter((item) => /^(tools|workers)\/[a-z0-9-]+\.md$/.test(item)))
-  if (playbooks?.length !== run.playbooks?.length || tools?.length !== run.tools?.length) writeJson(file, { ...run, playbooks, tools })
+  const principlesOpened = join(run.principlesOpened, seen.opened.map((item) => item.match(/^principles\/([a-z0-9-]+)\.md$/)?.[1]).filter(Boolean))?.sort()
+  const grew = [[playbooks, run.playbooks], [tools, run.tools], [principlesOpened, run.principlesOpened]].some(([now, before]) => now?.length !== before?.length)
+  if (grew) writeJson(file, { ...run, playbooks, tools, ...(principlesOpened ? { principlesOpened } : {}) })
 }
 
 // What the stop rule still asks of a run that changed files, as a stable code and the text for the agent. null when nothing is missing.
@@ -822,6 +857,8 @@ function stopMissing(input, state, run, home, seen) {
   // A report can be current and still lack an answer: the scan may see a playbook after the report was built.
   const unanswered = run ? unansweredPrinciples(folderOf(home, state.run)) : null
   if (unanswered) return { code: 'principles-unanswered', text: `This run changed files, and its ${unanswered} Answer each per playbooks/evidence-and-pr.md, then rebuild the report.` }
+  const unopened = run ? unopenedPrinciples(input, home, state.run, seen) : null
+  if (unopened) return { code: 'principles-unopened', text: `This run changed files, and its ${unopened} Then rebuild the report.` }
   if (!reportIsCurrent(state, home)) return { code: 'no-report', text: `This run changed files and has no evidence report built from the code as it is now. ${howToReport(home, state.run)}${strayNote(state, home)}` }
   // A Codex transcript names a subagent start another way, so the rule holds in Claude Code only.
   if (!input.turn_id && unreviewed(seen)) return { code: 'no-reviewer', text: 'This run changed files and no reviewer subagent was started. Start one whose brief opens with worker.md and workers/reviewer.md, per tools/check.md. Act on what it finds, then rebuild the report.' }
