@@ -392,18 +392,15 @@ function takePending(session, state, home, input) {
   return apply(session, state, command, home, command.cwd ?? home, input)
 }
 
-// The package files a tool call's text names. A name counts only when the package has the file, so a guessed path or a
-// file of another project with the same folder names does not.
-function namedFiles(text, command = text) {
-  const full = /skills[\\/]+work[\\/]+((?:tools|playbooks|principles|workers)[\\/]+[a-z-]+\.md)/g
-  // A shell line that moved into the entry's folder, or a path held in a shell variable, names the file with no entry folder in front.
-  const bare = /(?:^|[\s"'`(\\/])((?:tools|playbooks|principles|workers)\/[a-z-]+\.md)/g
-  // A shell line that moved into one of the four folders names its files with no folder at all.
-  const moved = /\bcd\s+["']?[^\s"';&|]*[\\/](tools|playbooks|principles|workers)[\\/]?["']?(?=\s|;|&|$)/
-  const names = [...text.matchAll(full)].map((match) => match[1].replace(/[\\/]+/g, '/'))
-  names.push(...[...text.matchAll(bare)].map((match) => match[1]))
-  const folder = command.match(moved)?.[1]
-  if (folder) names.push(...[...command.matchAll(/(?:^|[\s"'`])([a-z-]+\.md)\b/g)].map((match) => `${folder}/${match[1]}`))
+function packageFilesNamed(text, command = text) {
+  const pathFromEntry = /skills[\\/]+work[\\/]+((?:tools|playbooks|principles|workers)[\\/]+[a-z-]+\.md)/g
+  const pathFromFolder =/(?:^|[\s"'`(\\/])((?:tools|playbooks|principles|workers)\/[a-z-]+\.md)/g
+  const cdIntoFolder =/\bcd\s+["']?[^\s"';&|]*[\\/](tools|playbooks|principles|workers)[\\/]?["']?(?=\s|;|&|$)/
+  const fileNameAlone = /(?:^|[\s"'`])([a-z-]+\.md)\b/g
+  const names = [...text.matchAll(pathFromEntry)].map((match) => match[1].replace(/[\\/]+/g, '/'))
+  names.push(...[...text.matchAll(pathFromFolder)].map((match) => match[1]))
+  const folder = command.match(cdIntoFolder)?.[1]
+  if (folder) names.push(...[...command.matchAll(fileNameAlone)].map((match) => `${folder}/${match[1]}`))
   return names.filter((name) => fs.existsSync(path.join(root, 'skills', 'work', ...name.split('/'))))
 }
 
@@ -448,7 +445,7 @@ export function scanTranscript(file, since) {
           subagents.push({ role: roleOf({ prompt: call.arguments, subagent_type: args?.agent_type }), model: args?.model ?? 'default', named: Boolean(args?.model) })
           continue
         }
-        for (const name of namedFiles(strings(args ?? call.arguments ?? call.input).join(' '))) opened.add(name)
+        for (const name of packageFilesNamed(strings(args ?? call.arguments ?? call.input).join(' '))) opened.add(name)
         continue
       }
       const content = entry.message?.content
@@ -474,7 +471,7 @@ export function scanTranscript(file, since) {
           continue
         }
         const command = commandText(part.input)
-        for (const name of namedFiles(`${part.input?.file_path ?? ''} ${command}`, command)) opened.add(name)
+        for (const name of packageFilesNamed(`${part.input?.file_path ?? ''} ${command}`, command)) opened.add(name)
       }
     }
   }

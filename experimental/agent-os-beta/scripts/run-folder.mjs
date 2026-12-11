@@ -94,17 +94,14 @@ const LEFT_OUT = [EVIDENCE, ...PLAN_PATHS]
 const SCOPE = ['--', ':(top)', ...LEFT_OUT.map((name) => `:(top,exclude)${name}`)]
 const uncommitted = (top) => (git(top, ['status', '--porcelain=v1', '-uall', '--no-renames', ...SCOPE]) ?? '').split('\n').filter(Boolean)
 
-// The committed entries outside evidence and plans. Only a folder on the way to a left-out path is listed further,
-// so a large tree costs little more than its top level. null before the first commit.
-function committedEntries(top, folder = '') {
-  const listing = git(top, ['ls-tree', `HEAD:${folder}`])
-  if (listing == null) return null
+function committedOutsidePlans(top, folder = '') {
   const entries = []
-  for (const line of listing.split('\n').filter(Boolean)) {
+  for (const line of (git(top, ['ls-tree', `HEAD:${folder}`]) ?? '').split('\n').filter(Boolean)) {
     const tab = line.indexOf('\t')
     const name = `${folder ? `${folder}/` : ''}${line.slice(tab + 1)}`
     if (LEFT_OUT.includes(name)) continue
-    if (LEFT_OUT.some((left) => left.startsWith(`${name}/`))) entries.push(...(committedEntries(top, name) ?? []))
+    const holdsLeftOutPath = LEFT_OUT.some((left) => left.startsWith(`${name}/`))
+    if (holdsLeftOutPath) entries.push(...committedOutsidePlans(top, name))
     else entries.push(`${line.slice(0, tab)} ${name}`)
   }
   return entries
@@ -116,7 +113,7 @@ export function treeStamp(cwd) {
   const top = git(cwd, ['rev-parse', '--show-toplevel'])?.trim()
   if (!top) return null
   const hash = createHash('sha256')
-  hash.update(committedEntries(top)?.join('\n') ?? 'no commit')
+  hash.update(committedOutsidePlans(top).join('\n'))
   for (const line of uncommitted(top)) {
     const stat = fs.statSync(path.join(top, line.slice(3).replace(/^"|"$/g, '')), { throwIfNoEntry: false })
     hash.update(`${line}:${stat?.size ?? 0}:${stat?.mtimeMs ?? 0}`)
