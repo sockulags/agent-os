@@ -338,14 +338,25 @@ test('the beta\'s command inside a message starts nothing, and the session is to
   assert.deepEqual(prompt('m2', 'See docs/agent-os-beta:work for more', folder), {})
 })
 
-test('a plan under .agent-os/work is a plan, not code', () => {
-  const { folder } = repository()
+test('a plan is a plan, not code, also once it is committed', () => {
+  const { folder, run } = repository()
+  const since = Date.now() - 1000
   prompt('k1', '/agent-os-beta:work plan it', folder)
   begin('k1', '--journey the-work-is-large --stage multi-unit-plan --run planned', folder)
   assert.deepEqual(tool('k1', 'Write', { file_path: '.agent-os/work/planned/plan.md' }, folder), {})
   fs.mkdirSync(path.join(folder, '.agent-os', 'work', 'planned'), { recursive: true })
   fs.writeFileSync(path.join(folder, '.agent-os', 'work', 'planned', 'plan.md'), '# plan\n')
   assert.deepEqual(stop('k1', folder), {})
+  fs.mkdirSync(path.join(folder, 'intents'))
+  fs.writeFileSync(path.join(folder, 'intents', 'plan.md'), '# plan\n')
+  run('add', 'intents', '.agent-os/work')
+  run('commit', '-q', '-m', 'plan')
+  assert.deepEqual(stop('k1', folder), {})
+  assert.equal(untouched(folder, since), true)
+  fs.writeFileSync(path.join(folder, 'a.txt'), 'two\n')
+  run('commit', '-q', '-am', 'code')
+  assert.equal(untouched(folder, since), false)
+  assert.equal(stop('k1', folder).decision, 'block')
 })
 
 test('while units are delivered the run log is asked for when a commit has landed, not at each edit', () => {
@@ -367,11 +378,19 @@ test('while units are delivered the run log is asked for when a commit has lande
   assert.deepEqual(stop('l1', folder), {})
 })
 
-test('a commit in the same second as the run opened is the run\'s, since git keeps whole seconds', () => {
-  const { folder } = repository()
+test('a commit in the same second as the run opened is the run\'s, since git keeps whole seconds, and so is a merge of older work', () => {
+  const { folder, run } = repository()
   const second = Number(git(folder, ['log', '-1', '--format=%ct']).trim()) * 1000
   assert.equal(untouched(folder, second + 999), false)
   assert.equal(untouched(folder, second + 1000), true)
+  const since = Date.now() - 1000
+  run('checkout', '-q', '-b', 'older')
+  fs.writeFileSync(path.join(folder, 'b.txt'), 'older\n')
+  run('add', 'b.txt')
+  execFileSync('git', ['-C', folder, '-c', 'user.name=t', '-c', 'user.email=t@example.test', 'commit', '-q', '-m', 'older'], { stdio: 'ignore', env: { ...process.env, GIT_COMMITTER_DATE: new Date(second).toISOString(), GIT_AUTHOR_DATE: new Date(second).toISOString() } })
+  run('checkout', '-q', '-')
+  run('merge', '-q', '--no-ff', '-m', 'merge', 'older')
+  assert.equal(untouched(folder, since), false)
 })
 
 test('a worktree the run makes is the run\'s, also by a relative path or with its first change in the same line', () => {
