@@ -90,29 +90,45 @@ export function treesNamed(text, trees) {
 // Files that are plans or policy, not code: a change to one needs a begun run and no evidence report.
 export const PLAN_PATHS = ['intents', '.agent-os/work', 'CLAUDE.md', 'AGENTS.md']
 
-// One hash for the commit and the working tree of one worktree, with evidence and plans left out. null outside a repository.
+const LEFT_OUT = [EVIDENCE, ...PLAN_PATHS]
+const SCOPE = ['--', ':(top)', ...LEFT_OUT.map((name) => `:(top,exclude)${name}`)]
+const uncommitted = (top) => (git(top, ['status', '--porcelain=v1', '-uall', '--no-renames', ...SCOPE]) ?? '').split('\n').filter(Boolean)
+
+function committedOutsidePlans(top, folder = '') {
+  const entries = []
+  for (const line of (git(top, ['ls-tree', `HEAD:${folder}`]) ?? '').split('\n').filter(Boolean)) {
+    const tab = line.indexOf('\t')
+    const name = `${folder ? `${folder}/` : ''}${line.slice(tab + 1)}`
+    if (LEFT_OUT.includes(name)) continue
+    const holdsLeftOutPath = LEFT_OUT.some((left) => left.startsWith(`${name}/`))
+    if (holdsLeftOutPath) entries.push(...committedOutsidePlans(top, name))
+    else entries.push(`${line.slice(0, tab)} ${name}`)
+  }
+  return entries
+}
+
+// One hash for the committed content and the working tree of one worktree, with evidence and plans left out,
+// so a commit of a plan alone keeps the hash. null outside a repository.
 export function treeStamp(cwd) {
   const top = git(cwd, ['rev-parse', '--show-toplevel'])?.trim()
   if (!top) return null
-  const scope = ['--', ':(top)', ...[EVIDENCE, ...PLAN_PATHS].map((name) => `:(top,exclude)${name}`)]
-  const status = (git(top, ['status', '--porcelain=v1', '-uall', '--no-renames', ...scope]) ?? '').split('\n').filter(Boolean)
   const hash = createHash('sha256')
-  hash.update(git(top, ['rev-parse', 'HEAD']) ?? 'no commit')
-  for (const line of status) {
+  hash.update(committedOutsidePlans(top).join('\n'))
+  for (const line of uncommitted(top)) {
     const stat = fs.statSync(path.join(top, line.slice(3).replace(/^"|"$/g, '')), { throwIfNoEntry: false })
     hash.update(`${line}:${stat?.size ?? 0}:${stat?.mtimeMs ?? 0}`)
   }
   return hash.digest('hex').slice(0, 16)
 }
 
-// True when a worktree has no change of its own and its commit is older than the second the given time falls in.
-// A worktree made during a run has no earlier state to compare with. A commit the run made is newer than the run.
+// True when a worktree has no change of its own outside evidence and plans, and no commit from the second the given
+// time falls in onward touches a file outside them. A merge counts as one commit, so a merge of older work is the run's too.
+// A worktree made during a run has no earlier state to compare with.
 // Git keeps a commit's time in whole seconds, so a commit in the same second as the run counts as the run's.
 export function untouched(top, since) {
-  const committed = Number(git(top, ['log', '-1', '--format=%ct'])?.trim() ?? 0) * 1000
-  const scope = ['--', ':(top)', ...[EVIDENCE, ...PLAN_PATHS].map((name) => `:(top,exclude)${name}`)]
-  const status = (git(top, ['status', '--porcelain=v1', '-uall', '--no-renames', ...scope]) ?? '').trim()
-  return committed > 0 && committed < Math.floor(since / 1000) * 1000 && status === ''
+  const second = Math.floor(since / 1000)
+  const recent = (git(top, ['log', '--first-parent', `--since=@${second}`, '--format=%ct', 'HEAD', ...SCOPE]) ?? '').split('\n').filter((line) => line && Number(line) >= second)
+  return recent.length === 0 && uncommitted(top).length === 0
 }
 
 // The folders a shell line makes with `git worktree add`, as full paths. A relative one is read from `cwd`,
