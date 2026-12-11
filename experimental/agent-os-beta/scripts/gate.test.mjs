@@ -618,7 +618,7 @@ test('the scan reads subagent files, takes the role from the brief, and sees a b
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-sub-'))
   const file = path.join(dir, 'main.jsonl')
   const use = (name, input) => JSON.stringify({ message: { content: [{ type: 'tool_use', name, input }] } })
-  fs.writeFileSync(file, [use('Agent', { subagent_type: 'general-purpose', prompt: 'Read C:\\p\\skills\\work\\worker.md and C:\\p\\skills\\work\\workers\\reviewer.md before anything else.' }), use('Bash', { command: 'cd "C:/p/skills/work" && cat playbooks/evidence-and-pr.md' }), use('Bash', { command: 'cat docs/tools/other.md' })].join('\n'))
+  fs.writeFileSync(file, [use('Agent', { subagent_type: 'general-purpose', prompt: 'Read C:\\p\\skills\\work\\worker.md and C:\\p\\skills\\work\\workers\\reviewer.md before anything else.' }), use('Bash', { command: 'cd "C:/p/skills/work" && cat playbooks/evidence-and-pr.md' }), use('Bash', { command: 'cat docs/tools/other.md' }), use('Read', { file_path: 'C:\\p\\skills\\work\\workers\\writing-contract.md' })].join('\n'))
   fs.mkdirSync(path.join(dir, 'main', 'subagents'), { recursive: true })
   fs.writeFileSync(path.join(dir, 'main', 'subagents', 'agent-1.jsonl'), use('Read', { file_path: 'C:\\p\\skills\\work\\tools\\language-rules.md' }))
   const seen = scanTranscript(file)
@@ -653,10 +653,42 @@ test('a turn may end while a subagent works in the background, and is held again
   assert.equal(stop('b1', folder, { transcript_path: transcript }).decision, 'block')
 })
 
-test('a transcript of another shape still yields the package files it names', () => {
+test('a Codex transcript yields its subagents and the package files its calls opened after the run started', () => {
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gate-codex-')), 't.jsonl')
-  fs.writeFileSync(file, `${JSON.stringify({ type: 'item.completed', item: { type: 'command_execution', command: 'Get-Content .agents/skills/work/tools/restate.md, .agents\\\\skills\\\\work\\\\playbooks\\\\feature.md' } })}\n`)
-  assert.deepEqual(scanTranscript(file).opened, ['playbooks/feature.md', 'tools/restate.md'])
+  const item = (at, payload) => JSON.stringify({ timestamp: at, type: 'response_item', payload })
+  const spawn = (at, args) => item(at, { type: 'function_call', name: 'spawn_agent', namespace: 'collaboration', arguments: JSON.stringify({ task_name: 'x', fork_turns: 'none', message: 'gAAAA', ...args }), call_id: `call_${at}` })
+  const exec = (at, command) => item(at, { type: 'custom_tool_call', name: 'exec', call_id: `call_x${at}`, input: `const r = await tools.shell({command: ${JSON.stringify(command)}})` })
+  const before = '2026-01-01T00:00:00.000Z'
+  const after = '2026-03-01T00:00:00.000Z'
+  fs.writeFileSync(
+    file,
+    [
+      JSON.stringify({ timestamp: before, type: 'session_meta', payload: { cwd: 'C:\\p\\skills\\work\\tools\\why.md' } }),
+      exec(before, 'Get-Content C:\\p\\skills\\work\\tools\\why.md'),
+      spawn(before, { agent_type: 'worker', model: 'gpt-old' }),
+      spawn(after, { agent_type: 'adversarial_reviewer', model: 'gpt-6.2-sol' }),
+      spawn('2026-03-01T00:00:01.000Z', { note: 'Read C:\\p\\skills\\work\\workers\\builder.md first' }),
+      spawn('2026-03-01T00:00:03.000Z', {}),
+      exec(after, 'Get-Content C:\\p\\skills\\work\\tools\\check.md, C:\\p\\skills\\work\\tools\\guide.md'),
+      exec('2026-03-01T00:00:02.000Z', 'cd C:\\p\\skills\\work\\playbooks; Get-Content feature.md'),
+      item(after, { type: 'function_call', name: 'shell', arguments: JSON.stringify({ command: ['bash', '-lc', 'cat principles/prove-it-works.md'] }), call_id: 'call_shell' }),
+      item(after, { type: 'function_call', name: 'wait', arguments: '{"cell_id":"1"}', call_id: 'call_wait' }),
+      item(after, { type: 'custom_tool_call_output', call_id: 'call_x', output: 'C:\\p\\skills\\work\\tools\\restate.md' }),
+      item(after, { type: 'function_call_output', call_id: 'call_y', output: 'skills/work/tools/deslop.md' }),
+      item(after, { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Read skills/work/tools/no-comments.md' }] }),
+      JSON.stringify({ timestamp: after, type: 'event_msg', payload: { type: 'item_completed', text: 'skills/work/tools/sharpen.md' } }),
+    ].join('\n'),
+  )
+  const seen = scanTranscript(file, '2026-02-01T00:00:00.000Z')
+  assert.deepEqual(seen.subagents, [
+    { role: 'adversarial_reviewer', model: 'gpt-6.2-sol', named: true },
+    { role: 'builder', model: 'default', named: false },
+    { role: 'default', model: 'default', named: false },
+  ])
+  assert.deepEqual(seen.opened, ['playbooks/feature.md', 'principles/prove-it-works.md', 'tools/check.md'])
+  assert.equal(seen.scope, 'coordinator')
+  fs.writeFileSync(file, `${JSON.stringify({ timestamp: after, type: 'session_meta', payload: {} })}\n`)
+  assert.deepEqual(scanTranscript(file), { opened: [], subagents: [], scope: 'coordinator', working: 0 })
 })
 
 test('a run is told which of the two cleaning tools it never opened', () => {

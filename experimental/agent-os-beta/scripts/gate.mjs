@@ -392,17 +392,35 @@ function takePending(session, state, home, input) {
   return apply(session, state, command, home, command.cwd ?? home, input)
 }
 
-// Reads from the session's transcript which of the package's files the run opened and which subagents it started.
-// A subagent's own tool calls sit in files beside the session's transcript, in Claude Code.
-export function scanTranscript(file, since) {
-  const opened = new Set()
-  const subagents = []
-  if (!file || !fs.existsSync(file)) return { opened: [], subagents, scope: 'unknown' }
+// The package files a tool call's text names. A name counts only when the package has the file, so a guessed path or a
+// file of another project with the same folder names does not.
+function namedFiles(text, command = text) {
   const full = /skills[\\/]+work[\\/]+((?:tools|playbooks|principles|workers)[\\/]+[a-z-]+\.md)/g
+  // A shell line that moved into the entry's folder, or a path held in a shell variable, names the file with no entry folder in front.
   const bare = /(?:^|[\s"'`(\\/])((?:tools|playbooks|principles|workers)\/[a-z-]+\.md)/g
   // A shell line that moved into one of the four folders names its files with no folder at all.
   const moved = /\bcd\s+["']?[^\s"';&|]*[\\/](tools|playbooks|principles|workers)[\\/]?["']?(?=\s|;|&|$)/
-  const exists = (name) => fs.existsSync(path.join(root, 'skills', 'work', ...name.split('/')))
+  const names = [...text.matchAll(full)].map((match) => match[1].replace(/[\\/]+/g, '/'))
+  names.push(...[...text.matchAll(bare)].map((match) => match[1]))
+  const folder = command.match(moved)?.[1]
+  if (folder) names.push(...[...command.matchAll(/(?:^|[\s"'`])([a-z-]+\.md)\b/g)].map((match) => `${folder}/${match[1]}`))
+  return names.filter((name) => fs.existsSync(path.join(root, 'skills', 'work', ...name.split('/'))))
+}
+
+const CODEX_CALLS = new Set(['function_call', 'custom_tool_call'])
+const strings = (value) => (typeof value === 'string' ? [value] : value && typeof value === 'object' ? Object.values(value).flatMap(strings) : [])
+
+// Reads from the session's transcript which of the package's files the run opened and which subagents it started.
+// A subagent's own tool calls sit in files beside the session's transcript, in Claude Code. A Codex transcript holds
+// each call as a `response_item`. Its subagent briefs are encrypted, so a Codex subagent's role comes from its agent type.
+export function scanTranscript(file, since) {
+  const opened = new Set()
+  const subagents = []
+  let text = ''
+  try {
+    text = file ? fs.readFileSync(file, 'utf8') : ''
+  } catch {}
+  if (!text.trim()) return { opened: [], subagents, scope: 'unknown' }
   const folder = path.join(path.dirname(file), path.basename(file, '.jsonl'), 'subagents')
   const sides = fs.existsSync(folder) ? fs.readdirSync(folder).filter((name) => name.endsWith('.jsonl')).map((name) => path.join(folder, name)) : []
   // The host writes the model each subagent really ran on in a file beside its transcript.
@@ -416,10 +434,23 @@ export function scanTranscript(file, since) {
   const background = new Map()
   const calls = new Set()
   for (const source of [file, ...sides]) {
-    for (const line of fs.readFileSync(source, 'utf8').split('\n')) {
-      if (!line.includes('tool_use') && !line.includes('task-notification')) continue
+    for (const line of (source === file ? text : fs.readFileSync(source, 'utf8')).split('\n')) {
+      const codex = line.includes('"response_item"') && /"(function|custom_tool)_call"/.test(line)
+      if (!codex && !line.includes('tool_use') && !line.includes('task-notification')) continue
       const entry = readJson2(line)
       if (!entry || (since && entry.timestamp && entry.timestamp < since)) continue
+      const call = entry.type === 'response_item' && CODEX_CALLS.has(entry.payload?.type) ? entry.payload : null
+      if (call) {
+        if (call.call_id && calls.has(call.call_id)) continue
+        if (call.call_id) calls.add(call.call_id)
+        const args = typeof call.arguments === 'string' ? readJson2(call.arguments) : null
+        if (call.name === 'spawn_agent') {
+          subagents.push({ role: roleOf({ prompt: call.arguments, subagent_type: args?.agent_type }), model: args?.model ?? 'default', named: Boolean(args?.model) })
+          continue
+        }
+        for (const name of namedFiles(strings(args ?? call.arguments ?? call.input).join(' '))) opened.add(name)
+        continue
+      }
       const content = entry.message?.content
       // Background work reports its end in a later message that names its call. A subagent that only
       // waits on work of its own sends the same kind of message, and is still at work.
@@ -442,19 +473,12 @@ export function scanTranscript(file, since) {
           subagents.push({ role, model: models[part.id] ?? part.input?.model ?? 'default', named: Boolean(part.input?.model) })
           continue
         }
-        const text = `${part.input?.file_path ?? ''} ${commandText(part.input)}`
-        for (const match of text.matchAll(full)) opened.add(match[1].replace(/[\\/]+/g, '/'))
-        // A shell line that moved into the entry's folder names the file with no folder in front.
-        // A path held in a shell variable hides the entry's folder, so a file the package really has counts as well.
-        for (const match of text.matchAll(bare)) if (/skills[\\/]+work/.test(text) || exists(match[1])) opened.add(match[1])
-        const folder = commandText(part.input).match(moved)?.[1]
-        if (folder) for (const match of commandText(part.input).matchAll(/(?:^|[\s"'`])([a-z-]+\.md)\b/g)) if (exists(`${folder}/${match[1]}`)) opened.add(`${folder}/${match[1]}`)
+        const command = commandText(part.input)
+        for (const name of namedFiles(`${part.input?.file_path ?? ''} ${command}`, command)) opened.add(name)
       }
     }
   }
   const working = [...background.values()].filter((startedAt) => Date.now() - startedAt < BACKGROUND_KEPT_MS).length
-  // A Codex transcript has another shape. When nothing was read the Claude way, the paths are taken from the raw lines.
-  if (!opened.size && !calls.size) for (const match of fs.readFileSync(file, 'utf8').matchAll(full)) opened.add(match[1].replace(/[\\/]+/g, '/'))
   return { opened: [...opened].sort(), subagents, scope: sides.length ? 'coordinator and subagents' : 'coordinator', working }
 }
 function readJson2(text) {
