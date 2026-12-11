@@ -673,6 +673,11 @@ test('a Codex transcript yields its subagents and the package files its calls op
       exec('2026-03-01T00:00:02.000Z', 'cd C:\\p\\skills\\work\\playbooks; Get-Content feature.md'),
       item(after, { type: 'function_call', name: 'shell', arguments: JSON.stringify({ command: ['bash', '-lc', 'cat principles/prove-it-works.md'] }), call_id: 'call_shell' }),
       item(after, { type: 'function_call', name: 'wait', arguments: '{"cell_id":"1"}', call_id: 'call_wait' }),
+      item(after, { type: 'function_call', name: 'send_message', arguments: JSON.stringify({ message: 'Read skills/work/tools/recall.md' }), call_id: 'call_send' }),
+      item(after, { type: 'function_call', name: 'followup_task', arguments: JSON.stringify({ message: 'Read skills/work/workers/judge.md' }), call_id: 'call_followup' }),
+      item(after, { type: 'function_call', name: 'send_message_to_user_async', arguments: JSON.stringify({ message: 'See skills/work/tools/sharpen.md' }), call_id: 'call_user' }),
+      item(after, { type: 'function_call', name: 'request_user_input_async', arguments: JSON.stringify({ questions: [{ question: 'Open skills/work/tools/reframe.md?' }] }), call_id: 'call_ask' }),
+      item(after, { type: 'function_call', name: 'read_file', arguments: JSON.stringify({ path: 'C:\\p\\skills\\work\\tools\\how.md' }), call_id: 'call_read' }),
       item(after, { type: 'custom_tool_call_output', call_id: 'call_x', output: 'C:\\p\\skills\\work\\tools\\restate.md' }),
       item(after, { type: 'function_call_output', call_id: 'call_y', output: 'skills/work/tools/deslop.md' }),
       item(after, { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Read skills/work/tools/no-comments.md' }] }),
@@ -685,7 +690,7 @@ test('a Codex transcript yields its subagents and the package files its calls op
     { role: 'builder', model: 'default', named: false },
     { role: 'default', model: 'default', named: false },
   ])
-  assert.deepEqual(seen.opened, ['playbooks/feature.md', 'principles/prove-it-works.md', 'tools/check.md'])
+  assert.deepEqual(seen.opened, ['playbooks/feature.md', 'principles/prove-it-works.md', 'tools/check.md', 'tools/how.md'])
   assert.equal(seen.scope, 'coordinator')
   fs.writeFileSync(file, `${JSON.stringify({ timestamp: after, type: 'session_meta', payload: {} })}\n`)
   assert.deepEqual(scanTranscript(file), { opened: [], subagents: [], scope: 'coordinator', working: 0 })

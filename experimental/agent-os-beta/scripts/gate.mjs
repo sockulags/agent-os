@@ -405,7 +405,7 @@ function packageFilesNamed(text, command = text) {
 }
 
 const CODEX_CALLS = new Set(['function_call', 'custom_tool_call'])
-const strings = (value) => (typeof value === 'string' ? [value] : value && typeof value === 'object' ? Object.values(value).flatMap(strings) : [])
+const codexCommandAndPaths = (call, args) => [call.input, args?.file_path, args?.path, args?.patch, args?.input, commandText(args)].filter((part) => typeof part === 'string').join(' ')
 
 // Reads from the session's transcript which of the package's files the run opened and which subagents it started.
 // A subagent's own tool calls sit in files beside the session's transcript, in Claude Code. A Codex transcript holds
@@ -445,7 +445,7 @@ export function scanTranscript(file, since) {
           subagents.push({ role: roleOf({ prompt: call.arguments, subagent_type: args?.agent_type }), model: args?.model ?? 'default', named: Boolean(args?.model) })
           continue
         }
-        for (const name of packageFilesNamed(strings(args ?? call.arguments ?? call.input).join(' '))) opened.add(name)
+        for (const name of packageFilesNamed(codexCommandAndPaths(call, args))) opened.add(name)
         continue
       }
       const content = entry.message?.content
