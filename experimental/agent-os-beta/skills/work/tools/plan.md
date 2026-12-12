@@ -10,8 +10,8 @@ Match the depth to the work. Do not ask the user which depth to use.
    - A change that crosses modules. Run `architect.md` for the shape and `blast-radius.md` for what it reaches.
    - Work that needs several pull requests. Continue with every step below.
 2. Read the project's policy, the request, and the code before you ask anything. Check the real flows, states, error paths, and integrations. For a rebuild, list what is kept, replaced, migrated, and removed.
-3. Ask only what the product should do. Give your recommendation and what changes with the other answer. Record each decision with its reason and what was ruled out.
-4. List every screen or state a person will see change, per role. Mark each one decided, left to the build, or open. An open screen is an open question. Never guess a layout.
+3. Reuse decisions already made. Ask together about unresolved choices only when they materially alter the requested result. Give your recommendation and record the reason.
+4. List the changed states by role. Use established layout and interaction patterns for reversible details. Identify any unresolved choice that changes what a user can do.
 5. Write acceptance examples: a condition, an action, and the result a person or a caller can observe.
 6. Name the check for the whole result: the commands to run and what they must show.
 7. Write a file only for an initiative or when the user asks. `playbooks/initiative.md` says where. Otherwise put the contract in the reply, in a form a tracker issue can carry.

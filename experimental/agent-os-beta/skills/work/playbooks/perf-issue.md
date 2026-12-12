@@ -13,9 +13,9 @@ Use this for a slowness someone has measured or can show. Do not read source in 
    - Do it when the user is not waiting.
    - Do it at the same time as something else.
    - Do it cheaper.
-3. Plan the fix from the measurement. Hand it to one subagent. This step is not optional. The brief names the measured cause, the files, and the command that measures. Read the diff. Measure again after each attempt with the same command, data, and machine state as the baseline, per `principles/verifiable-units.md`.
+3. Change the measured cause per `principles/verifiable-units.md`. Repeat the command with the same data, warmup and machine state. Record sample count and spread.
 4. Compare the two captures as numbers, not by eye. A result you cannot read as better or worse is `INCONCLUSIVE`.
-5. Run `playbooks/evidence-and-pr.md`. The baseline and treatment are the two measurements.
+5. When several attempts are needed, continue with `playbooks/hillclimb.md`. Otherwise run `playbooks/evidence-and-pr.md` with both measurements.
 
 Hands over: the measurement command and the baseline, to `playbooks/hillclimb.md` when the target needs many attempts.
 

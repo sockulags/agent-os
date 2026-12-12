@@ -1,6 +1,6 @@
 # Roles
 
-A subagent has one role. The entry names the role in the brief and passes the model for it. A project or a user changes a line here.
+Use one role per delegated task. Choose the role for its responsibility first. The model column gives Claude Code defaults. Use an available model with the required capability and follow user and project settings.
 
 | Role | Does | Changes | Model level | Model to pass in Claude Code |
 |---|---|---|---|---|
@@ -14,5 +14,5 @@ A subagent has one role. The entry names the role in the brief and passes the mo
 - Pass the model in the call that starts the subagent. With no model in the call, the host picks one, and for a builder that has been its strongest. In Claude Code, the hook refuses an `Agent` or `Task` call inside a run that names no model, except a fork, which runs on the session's model.
 - When the user's own instructions name a model for a role, pass that one in place of the table's.
 - In another host whose subagent call takes no model, say so in the reply and name the role only.
-- A fix round goes to a fresh subagent with the first brief, every later instruction, and the earlier report.
+- When a delegated attempt repeats a failed assumption, give a fresh worker the original brief, relevant decisions and failed observation.
 - The hook writes each subagent's role and the model it really ran on in the run's line in `~/.agent-os/runs.jsonl`, and whether the call named a model. Change a line here from what those lines show.

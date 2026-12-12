@@ -804,3 +804,86 @@ test('a builder is started only with a brief that names a principle file', () =>
   assert.match(reason(builder('Add the flag to a.txt.')), /playbooks\/feature\.md names .*separate-shared-state/)
   assert.deepEqual(tool('no-run-here', 'Agent', { prompt: `${first('builder')}\nAdd the flag.`, model: 'opus' }, folder), {})
 })
+
+test('a stored check replaces task copying and survives a stage change and resume', () => {
+  const { folder } = repository()
+  const run = 'criterion'
+  prompt(run, '$work find where the setting is read', folder)
+  const start = 'begin --journey something-new --stage investigation --run criterion'
+  const parsed = parseCommand('gate.mjs begin --check "show --stage flag" --stage investigation --run criterion')
+  assert.equal(parsed.check, 'show --stage flag')
+  assert.equal(parsed.stage, 'investigation')
+  assert.match(reason(gate(run, start + ' --check "   "', folder)), /acceptance check/)
+  assert.deepEqual(gate(run, start + ' --check "identify the setting reader"', folder), {})
+  assert.equal(runJson(folder, run).acceptance, 'identify the setting reader')
+  assert.match(reason(gate(run, start + ' --check "skip the check"', folder)), /original check/)
+  assert.deepEqual(gate(run, 'begin --journey the-work-is-interrupted --stage pause-safely --run criterion', folder), {})
+  prompt('pickup-check', '$work continue', folder)
+  assert.deepEqual(gate('pickup-check', 'resume --run criterion', folder), {})
+  assert.deepEqual(gate('pickup-check', 'begin --journey the-work-is-large --stage multi-unit-plan --run criterion', folder), {})
+  assert.equal(runJson(folder, run).acceptance, 'identify the setting reader')
+  assert.deepEqual(gate('pickup-check', 'end', folder), {})
+  assert.deepEqual(stop('pickup-check', folder), {})
+  assert.equal(runJson(folder, run).open, false)
+})
+
+test('an existing run cannot drop its principle requirements by adding a check', () => {
+  const { folder } = repository()
+  prompt('older-check', '$work update the setting', folder)
+  begin('older-check', FEATURE('older-check'), folder)
+  assert.match(reason(gate('older-check', `begin ${FEATURE('older-check')} --check "a new check"`, folder)), /original check/)
+  assert.match(reason(gate('older-check', 'end', folder)), /does not answer/)
+})
+
+test('local edits allow explicit self review but still require a current report and cleanup', () => {
+  const { folder } = repository()
+  const run = 'local-edit'
+  prompt(run, '$work replace one with two', folder)
+  assert.deepEqual(gate(run, `begin ${FEATURE(run)} --check "file contains two"`, folder), {})
+  fs.writeFileSync(path.join(folder, 'a.txt'), 'two\n')
+  const dir = path.join(folder, '.agent-os', 'evidence', run)
+  const transcript = path.join(dir, 'reads.jsonl')
+  const reads = ['deslop', 'no-comments'].map((name) => JSON.stringify({ message: { content: [{ type: 'tool_use', name: 'Read', input: { file_path: `C:/p/skills/work/tools/${name}.md` } }] } }))
+  fs.writeFileSync(transcript, reads.join('\n'))
+  const value = fs.readFileSync(path.join(folder, 'a.txt'), 'utf8')
+  assert.equal(value, 'two\n')
+  fs.writeFileSync(path.join(dir, 'readback.txt'), value)
+  const evidence = {
+    title: 'Replacement', summary: 'Updated file', video: { none: 'Text only' },
+    claims: [{ claim: 'file contains two', verdict: 'VERIFIED', check: 'Read a.txt', treatment: { text: 'readback.txt' } }],
+    deslop: cleanupReceipt(dir),
+  }
+  const save = () => fs.writeFileSync(path.join(dir, 'evidence.json'), JSON.stringify(evidence))
+  save()
+  assert.throws(() => build(dir), /review.mode/)
+  evidence.review = { mode: 'self', result: 'Checked adjacent lines for unintended edits.' }
+  save()
+  build(dir)
+  const report = fs.readFileSync(path.join(dir, 'summary.md'), 'utf8')
+  assert.match(report, /Acceptance check: file contains two/)
+  assert.match(report, /Review \(self\): Checked adjacent lines/)
+  assert.match(report, /file contains two \| VERIFIED \| Read a.txt/)
+  assert.deepEqual(stop(run, folder, { transcript_path: transcript }), {})
+  assert.equal(runJson(folder, run).open, false)
+  fs.writeFileSync(path.join(folder, 'a.txt'), 'three\n')
+  assert.throws(() => check(dir), /older than the code/)
+})
+
+test('multi-unit work cannot report self review as independent review', () => {
+  const { folder } = repository()
+  const run = 'units-review'
+  prompt(run, '$work deliver both changes', folder)
+  assert.deepEqual(gate(run, 'begin --journey the-work-is-large --stage deliver-units --run units-review --check "both checks pass"', folder), {})
+  const dir = path.join(folder, '.agent-os', 'evidence', run)
+  const save = (mode) => fs.writeFileSync(path.join(dir, 'evidence.json'), JSON.stringify({
+    title: 'Units', summary: 'Both units', video: { none: 'No UI' },
+    claims: [{ claim: 'both checks pass', verdict: 'INCONCLUSIVE', missing: 'no runner' }],
+    review: { mode, result: 'Compared the combined diff against both requirements.' },
+    deslop: cleanupReceipt(dir),
+  }))
+  save('self')
+  assert.throws(() => build(dir), /needs independent review/)
+  save('independent')
+  build(dir)
+  check(dir)
+})
