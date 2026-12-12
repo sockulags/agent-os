@@ -193,12 +193,12 @@ test('refuses a video or captions that are missing, outside the folder, or not W
   assert.throws(() => build(folder), /not a \.vtt file/)
 })
 
-test('needs the video of a UI change, or a sentence on why the change has no UI', () => {
+test('needs a recording or a reason why none was made', () => {
   const { folder } = repo()
   write(folder, { video: undefined, claims: [claim()] })
   assert.throws(() => build(folder), /has no "video"/)
   write(folder, { video: { none: ' ' }, claims: [claim()] })
-  assert.throws(() => build(folder), /why the change has no UI/)
+  assert.throws(() => build(folder), /why no recording was made/)
   write(folder, { video: { none: 'Only the hook changed.' }, claims: [claim()] })
   const result = build(folder, { html: true })
   assert.match(fs.readFileSync(result.summary, 'utf8'), /^No video: Only the hook changed\.$/m)

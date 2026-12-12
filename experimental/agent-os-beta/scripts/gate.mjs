@@ -5,9 +5,8 @@
 //                   context lists the runs that are still open in the project and says when a review is due.
 // PreToolUse:       an edit is refused until the run has begun. A run begins, and each later stage opens, with
 //                   `node <plugin>/scripts/gate.mjs begin --journey <name> --stage <playbook> --run <short-name>`.
-//                   The begin command is refused until a task list call was seen.
-// Stop:             a run that changed files may not end a turn without a current evidence report that answers the
-//                   principles its playbooks name. While
+//                   Include --check with the observable result on the first begin. Older runs use the task list.
+// Stop:             a changed run needs a current report and a review result. While
 //                   `deliver-units` still has units left, the run log must be newer than the last commit instead.
 //                   A subagent or a command still working in the background lets the turn end.
 //                   After two refusals the turn may end, with a message to the user.
@@ -114,9 +113,9 @@ const writeState = (session, state) => writeJson(stateFile(session), state)
 const allow = () => ({})
 const deny = (reason) => ({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `[agent-os-beta] ${reason}` } })
 
-const HOW_TO_BEGIN = `Read the playbook file for the stage, then run: node "${script}" begin --journey <name> --stage <playbook> --run <short-name>. Add --baseline <path under ${EVIDENCE}> for a stage that needs one.`
+const HOW_TO_BEGIN = `Read the playbook file for the stage, then run: node "${script}" begin --journey <name> --stage <playbook> --run <short-name> --check "<observable result>". Add --baseline <path under ${EVIDENCE}> for a stage that needs one.`
 const TASK_LIST_FIRST =
-  'The playbook steps are not in the task list yet. Copy them into the task list tool, with the playbook path as the first item, then run the command again. If the host has no task list tool, add --no-task-list "<why>" to the command and say so in the reply.'
+  'Start a new run with --check "<observable result>". For an older run use the task list before continuing, or --no-task-list "<why>" if unavailable.'
 
 function commandText(input) {
   const command = input?.command ?? input?.cmd
@@ -134,24 +133,29 @@ export function editedPaths(input) {
   return [...new Set(paths)]
 }
 
-const flag = (command, name) => {
-  // A bare value ends at a space or at the shell's own marks, so `--run name; next command` gives `name`.
-  const match = command.match(new RegExp(`--${name}(?:[= ]+(?:"([^"]*)"|'([^']*)'|([^\\s;&|-][^\\s;&|]*)))?`))
+// A bare value ends at a space or a shell separator.
+function option(command, name) {
+  const match = command.match(new RegExp(`(?:^|\\s)--${name}(?=[=\\s]|$)(?:[= ]+(?:"([^"]*)"|'([^']*)'|([^\\s;&|-][^\\s;&|]*)))?`))
   if (!match) return null
-  return match[1] ?? match[2] ?? match[3] ?? true
+  return { raw: match[0], value: match[1] ?? match[2] ?? match[3] ?? true }
 }
+const flag = (command, name) => option(command, name)?.value ?? null
 
 // Reads a gate command from a shell line. Returns null for any other command.
 export function parseCommand(command) {
   const found = command.match(/gate\.mjs["']?\s+(begin|resume|end|last-unit)(?![\w-])/)
   if (!found) return null
   const verb = found[1]
-  const text = command.slice(found.index + found[0].length)
+  let text = command.slice(found.index + found[0].length)
+  // An outcome may describe a flag such as --stage. Keep its words out of the other options.
+  const outcome = verb === 'begin' && option(text, 'check')
+  if (outcome) text = text.replace(outcome.raw, ' ')
   const pick = (name) => {
     const value = flag(text, name)
     return typeof value === 'string' ? value : null
   }
-  return { verb, journey: pick('journey'), stage: pick('stage'), run: pick('run'), baseline: pick('baseline'), noTaskList: pick('no-task-list') }
+  const check = outcome && typeof outcome.value === 'string' ? outcome.value.trim() : ''
+  return { verb, journey: pick('journey'), stage: pick('stage'), run: pick('run'), baseline: pick('baseline'), noTaskList: pick('no-task-list'), ...(outcome ? { check } : {}) }
 }
 
 // `home` is the main checkout. The session keeps it, so these ask git nothing.
@@ -259,6 +263,7 @@ export function judge(command, home, run = null, cwd = home) {
     if (!run) return 'no run is open in this session.'
     return readJson(runFile(home, run))?.paused ? PAUSED_STAYS_OPEN : null
   }
+  if (command.check === '' || /[\r\n]/.test(command.check ?? '')) return 'Write the acceptance check on one line.'
   if (!command.journey) return `begin needs --journey <name>. The journeys are ${Object.keys(JOURNEYS).join(', ')}, and none when no journey fits.`
   if (command.journey !== 'none' && !JOURNEYS[command.journey]) return `journey "${command.journey}" does not exist. The journeys are ${Object.keys(JOURNEYS).join(', ')}, and none when no journey fits.`
   if (!command.stage) return 'begin needs --stage <playbook>.'
@@ -270,6 +275,7 @@ export function judge(command, home, run = null, cwd = home) {
   // A run that delivered units leaves that stage only with its run log written.
   if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) return `run name "${name}" must be lower case letters, digits, and hyphens.`
   const standing = readJson(runFile(home, name))
+  if (standing && command.check && command.check !== standing.acceptance) return 'Keep the original check for this run. Omit --check on later stages or start a new run for another goal.'
   if (standing && UNIT_STAGES.has(standing.stage) && command.stage !== standing.stage && !fs.existsSync(path.join(folderOf(home, name), 'run-log.md'))) {
     return `this run delivered units and has no run log. Write one row per unit in ${path.join(folderOf(home, name), 'run-log.md')} first: the unit, its branch or commit, its check result, and the reviewer's status.`
   }
@@ -288,7 +294,11 @@ export function judge(command, home, run = null, cwd = home) {
 // What stops a gate command the session's own state knows about: the task list, a change with no report, and a run
 // that changed nothing and has not answered its principles.
 function refusal(command, state, home, input) {
-  const needsTasks = command.verb === 'begin' || command.verb === 'resume'
+  // A stored acceptance check replaces the task list for the entire run, including a resume.
+  const starts = command.verb === 'begin' || command.verb === 'resume'
+  const name = command.run ?? state.run
+  const existing = starts && name ? readJson(runFile(home, name)) : null
+  const needsTasks = starts && !(existing ? existing.acceptance : command.check)
   if (needsTasks && !input.turn_id && !state.tasks && !command.noTaskList) return TASK_LIST_FIRST
   if (command.verb !== 'end') return null
   if (changed(state)) return reportIsCurrent(state, home) ? null : `This run changed files and has no current evidence report. ${howToReport(home, state.run)}`
@@ -333,6 +343,7 @@ function apply(session, state, command, home, cwd, input) {
   // `playbooks` and `tools` exist only in a run opened under the rule that their principles are answered, and
   // `principlesOpened` only in one opened under the rule that an answered principle was read. An older run never gets them.
   const old = readJson(file) ?? { id: name, startedAt: now, stages: [], opened: [], subagents: [], stopRefusals: 0, playbooks: [], tools: [], principlesOpened: [] }
+  if (command.check && !old.acceptance && command.verb === 'begin') old.acceptance = command.check
   const stages = command.verb === 'resume' || old.stages.at(-1) === command.stage ? old.stages : [...old.stages, command.stage]
   // A pause or a pickup interrupts a run. It never replaces the journey and the stage the run stands at.
   const interrupts = JOURNEYS['the-work-is-interrupted'].includes(command.stage) && old.journey
@@ -390,7 +401,7 @@ function looseFor(state, home) {
 }
 
 // Two readings of one gate command. A run name left out in one of them is the session's own run.
-const sameCommand = (one, other) => Boolean(one && other) && one.verb === other.verb && one.journey === other.journey && one.stage === other.stage && (!one.run || !other.run || one.run === other.run)
+const sameCommand = (one, other) => Boolean(one && other) && one.verb === other.verb && one.journey === other.journey && one.stage === other.stage && one.check === other.check && (!one.run || !other.run || one.run === other.run)
 
 function registration(home, name, stage) {
   const run = readJson(runFile(home, name))
@@ -861,7 +872,8 @@ function stopMissing(input, state, run, home, seen) {
   if (unopened) return { code: 'principles-unopened', text: `This run changed files, and its ${unopened} Then rebuild the report.` }
   if (!reportIsCurrent(state, home)) return { code: 'no-report', text: `This run changed files and has no evidence report built from the code as it is now. ${howToReport(home, state.run)}${strayNote(state, home)}` }
   // A Codex transcript names a subagent start another way, so the rule holds in Claude Code only.
-  if (!input.turn_id && unreviewed(seen)) return { code: 'no-reviewer', text: 'This run changed files and no reviewer subagent was started. Start one whose brief opens with worker.md and workers/reviewer.md, per tools/check.md. Act on what it finds, then rebuild the report.' }
+  const selfReviewed = run?.acceptance && readJson(path.join(folderOf(home, state.run), 'evidence.json'))?.review?.mode === 'self'
+  if (!input.turn_id && unreviewed(seen) && !selfReviewed) return { code: 'no-reviewer', text: 'This run changed files and no reviewer subagent was started. Start one whose brief opens with worker.md and workers/reviewer.md, per tools/check.md. Act on what it finds, then rebuild the report.' }
   if (!input.turn_id && untidied(seen).length) return { code: 'not-tidied', text: `This run changed files and never opened ${untidied(seen).join(' and ')}. Read each one, run it on the change, then rebuild the report.` }
   return null
 }
@@ -888,7 +900,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       if (!done) writeJson(file, { ...command, text, cwd, top: slash(home), at: new Date().toISOString() })
       const name = command.run ?? state?.run
       const where = mode === 'begin' && name ? ` The run's folder is ${folderOf(home, name)}.` : ''
-      const answers = mode === 'end' && name && fs.existsSync(path.join(folderOf(home, name), 'evidence.json')) ? ` The run's answers to its principles are in ${path.join(folderOf(home, name), 'evidence.json')}. Put them in the reply too.` : ''
+      const answers = mode === 'end' && name && !readJson(runFile(home, name))?.acceptance && fs.existsSync(path.join(folderOf(home, name), 'evidence.json')) ? ` The run's answers to its principles are in ${path.join(folderOf(home, name), 'evidence.json')}. Put them in the reply too.` : ''
       if (mode === 'begin') {
         console.log(done ? `Stage registered by the hook.${where}` : `Stage requested. Hook acknowledgement is pending.${where}`)
       } else console.log(`${mode} noted.${answers}`)

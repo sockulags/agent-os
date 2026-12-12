@@ -5,7 +5,7 @@ Produces one video of the real app with captions, checks that stop the recording
 The recorder is `agent-video`, a command installed on the machine. It is not a part of this plugin. `agent-video schema` prints every field of a script.
 
 1. Run `agent-video doctor`. When the command is missing, stop and tell the user to install it from `https://github.com/sockulags/video`. Never run `agent-video setup` without the user's yes. It downloads a voice model and a browser. When `agent-video validate` later rejects `setup` or `hide` in the script, the installed recorder is too old. Stop and tell the user.
-2. List the claims the video must show, two to five. Each claim becomes an `expect` in the script.
+2. List the claims that depend on the sequence. Give each one an `expect` in the script.
 3. Work from the run's evidence folder from here on, so every path below is inside it. The hook prints the folder's full path. Write the script as `video/run.yaml`. Start from the template the project's verify skill names, when it has one. Set these fields.
    - `server` holds the project's start command. `cwd` is the full path of the checkout that holds the changed code. `reuseExisting` is `false`, so the recording starts the app and refuses when something already listens on the port. `timeout` is the seconds the app may take to answer, 120 when left out. Set it higher for an app that compiles on its first request. Each of steps 4, 5, and 6 starts the app and stops it again.
    - `setup` logs in before the recording begins. Name the project's login module by its full path under `module`, and the test user under `with`. Use a list of actions under `do` for a login that needs no code.
@@ -13,7 +13,7 @@ The recorder is `agent-video`, a command installed on the machine. It is not a p
    - `voice` is `{ provider: none }` unless the user asked for a voice.
    - Each step has a caption under `say`, in the user's language. It says what the viewer sees and which claim it proves, as one or two full sentences.
    - Each claim has an `expect` in the step that states it, or in the next one.
-   - Every new or changed element gets a `highlight` action with a short `label`, in the step that shows it. The video covers every UI change of the run, not only the claims.
+   - Use a `highlight` action with a short `label` when it helps locate the state change.
 4. Run `agent-video explore video/run.yaml`. It logs in the same way and lists the elements of the page with selectors. Use those selectors.
 5. Try the script: `agent-video render video/run.yaml --preview --json -o video/preview.mp4`.
    - Exit code 1 means the script is wrong. `agent-video validate video/run.yaml` names the field.

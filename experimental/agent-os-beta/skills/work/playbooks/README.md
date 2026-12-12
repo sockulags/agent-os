@@ -19,16 +19,16 @@ Each playbook has one of two states. `built` means the file exists and has run a
 | visual-parity | the code should be cleaner | written | pstack |
 | initiative | the work is large | built | agent-os capture-intent, plan-work, shape-work |
 | multi-unit-plan | the work is large | written | pstack multi-phase plan |
-| deliver-units | the work is large | written, new in the rebuild | new |
+| deliver-units | the work is large | built | new |
 | authoring-a-skill | the beta changes | written | pstack |
 | eval | the beta changes | written | pstack |
-| evidence-and-pr | shared exit | written | new, cursor-team-kit verify-this |
+| evidence-and-pr | shared exit | built | new |
 | tend-pipeline | shared exit | written, shaped by one Tekton pipeline read through read-only tools | new |
 | land | shared exit | written, starts only on the user's yes to merge | new |
 | autonomous-run | way to run a journey | written | pstack |
 | pause-safely | the work is interrupted | written | pstack |
 | figure-it-out | way to run a journey | written | pstack |
-| guide | fits any journey | written | new |
+| guide | fits any journey | built | new |
 
 The seven journeys and their stages, in order:
 
@@ -36,8 +36,8 @@ The seven journeys and their stages, in order:
 2. It is broken. `runtime-forensics` or `trace-forensics` when the cause is unknown, then `bug-fix`.
 3. Something new. `investigation`, then `prototype` when a choice is open, then `feature`.
 4. The work is large. `initiative` or `multi-unit-plan`, then `deliver-units`.
-5. The code should be cleaner. `refactoring`, then `visual-parity` when the change touches a screen.
+5. The code should be cleaner. Capture the original screens before `refactoring` when appearance must stay identical. Use `visual-parity` to compare the result.
 6. The work is interrupted. `pause-safely`, then `session-pickup`.
 7. The beta changes. `authoring-a-skill`, then `eval` when the file changes one that already works.
 
-Every stage that changes code ends with `evidence-and-pr`. After the push it is followed by `tend-pipeline`, and on the user's word to merge by `land`. `autonomous-run` and `figure-it-out` are not journeys. Each one wraps a journey. `guide` fits any journey: it runs when the user asks for a guide, when a change touches something a guide describes, and before the exit of `deliver-units`.
+A code change ends in one `evidence-and-pr` report. After an authorized push use `tend-pipeline`. Only an authorized merge uses `land`. Use `autonomous-run` for unattended work, `figure-it-out` for unusual migrations and `guide` for affected readers.

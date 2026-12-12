@@ -1,6 +1,6 @@
 # Hillclimb
 
-**You own the metric and the honesty of the experiment. Subagents make the attempts.**
+**You own the metric and the experiment.**
 
 Use this to improve one measurable thing against a target, over many attempts. One change, one measurement, keep or revert. Never stack changes you have not measured, and never claim a win from reading code.
 
@@ -9,7 +9,7 @@ Use this to improve one measurable thing against a target, over many attempts. O
 3. Open a log with `tools/decision-log.md`, one row per attempt. This is the trigger for long work. Read the log before each attempt.
 4. Give each hypothesis a mechanism, such as "this blocks first paint because", not "try caching something". Order the hypotheses by the seven mantras in `playbooks/perf-issue.md`, cheapest first.
 5. Loop, one hypothesis per round.
-   - Hand the change to a subagent with a tight brief. With several independent hypotheses, give each its own worktree, where the project's rules allow one.
+   - Test one change at a time. Isolate independent attempts in separate worktrees when running them concurrently.
    - Measure before and after with the frozen measurement. Run the tests.
    - Keep the change only when the metric moves past the noise and the tests pass. Otherwise revert it in full.
    - One unit of change per accepted fix. Log the row either way.

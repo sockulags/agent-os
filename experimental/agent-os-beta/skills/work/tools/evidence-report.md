@@ -5,8 +5,8 @@ Produces `summary.md`, the report the user reads to judge the work without readi
 The report is built by `scripts/evidence-report.mjs` in this plugin. The entry says where `<plugin>` is. The script refuses to build when a claim lacks the artifact its verdict needs.
 
 1. Use one evidence folder per run: `.agent-os/evidence/<run>/` in the main checkout, also when the change lives in another worktree. The folder ignores itself in git. The hook records which worktrees the run changed, so the report is tied to that code and goes stale when it changes. To tie the report to other code, name it with `"code"` in `evidence.json`, as one path or a list of paths. That replaces what the hook recorded.
-2. Run `verify-claim.md` for each claim. Save the artifacts in the folder.
-3. Write `evidence.json` in the folder. Under `principles`, give one entry for each principle that a step of a playbook the run used, or a tool or role file it opened, names as `principles/<name>.md`. Name the principle by its file name without `.md`. Give `answer`, the answer to the question on its `The test:` line, and `evidence`, what shows that answer: a commit, a test run, an artifact in the folder. When the principle did not apply, give `none` with the reason in place of both. The playbooks are those of the run's stages in `run.json`, and those the hook saw the run open, in its `playbooks` list. The tools and role files are those the hook saw the run or its subagents open, in its `tools` list. The script names each principle without an entry, with the step that names it, and refuses to build. A folder with no `run.json`, and a run whose `run.json` has no `playbooks` list because it opened before this rule, need no entry. A run with no `tools` list is not asked for what tools name.
+2. Reuse current observations from `verify-claim.md` for each claim. Save the artifacts in the folder.
+3. Write `evidence.json`. For a run with `acceptance` in `run.json`, record `review.mode` as `self` or `independent` and `review.result` as the concrete risk checked and finding. Include `principles` only for decisions they changed or exceptions. Give the principle name, answer and evidence. Older runs with a playbook list but no acceptance check still require an entry for each principle named by the stages, opened playbooks, tools and roles. Use `none` with a reason when one did not apply. This older rule also applies before `end` without code changes.
 
 ```json
 {
@@ -40,9 +40,9 @@ The report is built by `scripts/evidence-report.mjs` in this plugin. The entry s
     "result": "12 passed, exit 0",
     "text": "treatment/deslop-check.txt"
   },
+  "review": { "mode": "independent", "result": "The reviewer repeated the retry and found one stored row." },
   "principles": [
-    { "principle": "verifiable-units", "answer": "yes, each commit passed the tests on its own", "evidence": "treatment/each-commit.txt" },
-    { "principle": "separate-shared-state", "none": "one worker changed one file" }
+    { "principle": "idempotent-operations", "answer": "Retries reuse the request key to avoid duplicate rows.", "evidence": "treatment/retry.txt" }
   ],
   "decisions": [{ "decision": "what you chose alone", "reason": "why" }],
   "discoveries": [{ "what": "what you found", "done": true, "commit": "abc1234" }],
@@ -56,7 +56,7 @@ The report is built by `scripts/evidence-report.mjs` in this plugin. The entry s
 
 4. For a registered code run, `deslop` is required. Replace `removed` with `none` and its reason when no removal was needed. Save the check output inside the run folder and give its path in `deslop.text`. The report shows the hook receipt from `run.json` with the deslop receipt. A manual report with no hook receipt shows that registration is unverified.
 5. Under `changes.core`, list only the files that carry the change. They are what the page shows first when the user asks for it.
-6. `video` is required. When the change touches the UI, name the one video of the run there, which shows every UI change. When it has none, write `"video": { "none": "<why the change has no UI>" }`, and the report says so in one line. The build fails when `video` is missing. `file` is the recording and `captions` is its WebVTT file. Both sit inside the evidence folder. `record-video.md` says how to record them. The report names the video by its path, so keep the video in the folder. Keep the recorder's `video/run.json` beside the video as well. The report lists from it the checks that passed, what was done before the recording, what was hidden, and whether the recording started the app. The build fails when that file says the recording used an app that already answered.
+6. Include `video`. For a sequence use `record-video.md` and keep the recording, WebVTT captions and recorder metadata together. Otherwise use `"video": {"none": "Static layout checked in screenshots"}` or the actual reason. If recording was necessary but failed, mark the affected claim `INCONCLUSIVE`.
 7. Leave out `baseline` when a claim has no before side. The claim then shows its result alone.
 8. Build the report: `node <plugin>/scripts/evidence-report.mjs <short-name>`. The script finds the run's folder in the main checkout from any worktree. Add `--html` only when the user asks for a page. It writes `report.html` beside the report, which shows each artifact, plays the video, and lists the diff of at most forty files.
 9. If the script refuses, fix the evidence. Do not change a verdict to make it build. The build fails when a subfolder holds files that no claim, the video, the baseline, or the deslop receipt refers to. Delete that subfolder or refer to its files from `evidence.json`. This keeps captures from an earlier fix round out of the report.

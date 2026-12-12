@@ -8,8 +8,7 @@
 // <run> is a run's short name or the path of its evidence folder. A run's folder is in the main checkout.
 //
 // The folder holds evidence.json and the artifacts it names. See skills/work/tools/evidence-report.md.
-// The script refuses to build a report whose claims its artifacts do not support, or that leaves the test of a principle
-// the run's playbooks name unanswered.
+// Check the evidence structure and review record. Only a reader can judge whether an artifact supports the claim.
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -136,14 +135,14 @@ export function validate(folder, evidence) {
 }
 
 // The one video of the run, with an optional text track. Both stay files beside the report.
-// A run states either: a change to the UI has its video, and one with no UI change says so under "none".
+// Record a sequence or explain why this claim needs no recording.
 export function readVideo(folder, video) {
   if (video === undefined || video === null) {
-    throw new EvidenceError('evidence.json has no "video". Name the video of every UI change, or write { "none": "why the change has no UI" }.')
+    throw new EvidenceError('evidence.json has no "video". Name the recording or write { "none": "why no recording was made" }.')
   }
   if (typeof video !== 'object') throw new EvidenceError('"video" must be an object with "file", or with "none".')
   if (video.none !== undefined) {
-    if (typeof video.none !== 'string' || !video.none.trim()) throw new EvidenceError('video none: say in a sentence why the change has no UI.')
+    if (typeof video.none !== 'string' || !video.none.trim()) throw new EvidenceError('video none: say in a sentence why no recording was made.')
     return { none: video.none.trim() }
   }
   const file = artifactPath(folder, video.file, 'video')
@@ -211,6 +210,18 @@ function deslopReceipt(folder, value, run) {
     if (typeof value[field] !== 'string' || !value[field].trim()) throw new EvidenceError(`deslop."${field}" is required.`)
   }
   return { removed, none, check: value.check, result: value.result, text: value.text, file: artifactPath(folder, value.text, 'deslop') }
+}
+
+// The author can check a local edit. A delivery across units always needs another reader.
+function reviewLines(run, review) {
+  if (!run?.acceptance) return []
+  if (!['self', 'independent'].includes(review?.mode) || typeof review.result !== 'string' || !review.result.trim()) {
+    throw new EvidenceError('Record review.mode (self or independent) and review.result with the risk checked and the finding.')
+  }
+  if (review.mode === 'self' && run.stages.some((stage) => ['initiative', 'multi-unit-plan', 'deliver-units'].includes(stage))) {
+    throw new EvidenceError('A change across units needs independent review.')
+  }
+  return [`Acceptance check: ${run.acceptance}`, `Review (${review.mode}): ${review.result.trim()}`]
 }
 
 function receiptLines(run, deslop) {
@@ -303,7 +314,7 @@ export function readPrinciples(entries, work = WORK) {
 }
 
 // The required principles that evidence.json gives no entry, each with the steps that name it.
-const unansweredOf = (run, names, work) => [...requiredPrinciples(run, work)].filter(([name]) => !names.includes(name))
+const unansweredOf = (run, names, work) => run?.acceptance ? [] : [...requiredPrinciples(run, work)].filter(([name]) => !names.includes(name))
 const unansweredText = (missing) =>
   `evidence.json does not answer the test of ${missing.map(([name, steps]) => `${name} (named in ${steps.join(', ')})`).join(', ')}. Add each to "principles" with "answer" and "evidence", or with "none" and why it did not apply.`
 
@@ -651,7 +662,7 @@ export function build(folder, { html = false, work = WORK } = {}) {
   const video = readVideo(folder, evidence.video)
   const run = readRun(folder)
   const deslop = deslopReceipt(folder, evidence.deslop, run)
-  const receipts = receiptLines(run, deslop)
+  const receipts = [...reviewLines(run, evidence.review), ...receiptLines(run, deslop)]
   const principles = readPrinciples(evidence.principles, work)
   const missing = unansweredOf(run, principles.map((entry) => entry.name), work)
   if (missing.length) throw new EvidenceError(unansweredText(missing))
@@ -750,7 +761,9 @@ export function check(folder) {
   const builtAt = Math.max(time(summary), time(page))
   if (time(path.join(folder, 'evidence.json')) > builtAt) throw new EvidenceError('evidence.json changed after the report was built. Rebuild it.')
   const run = readRun(folder)
-  const deslop = deslopReceipt(folder, readJson(path.join(folder, 'evidence.json'))?.deslop, run)
+  const evidence = readJson(path.join(folder, 'evidence.json'))
+  reviewLines(run, evidence?.review)
+  const deslop = deslopReceipt(folder, evidence?.deslop, run)
   if (Date.parse(run?.hookReceipt?.at) > builtAt) throw new EvidenceError('The hook receipt changed after the report was built. Rebuild it.')
   if (deslop && time(deslop.file) > builtAt) throw new EvidenceError('deslop output changed after the report was built. Rebuild it.')
   const built = read(summary).match(STAMP)?.[1] ?? read(page).match(/<meta name="agent-os-evidence" content="([^"]*)">/)?.[1]
