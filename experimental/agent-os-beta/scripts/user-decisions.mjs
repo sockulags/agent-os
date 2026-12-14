@@ -33,10 +33,11 @@ export function restore(run, stored) {
 
 export function userDecision(prompt) {
   if (/[\r\n?"“”]/u.test(prompt)) return null
-  // Earlier sentences give the reason, as in "Det laggar inte längre. Stäng utan att verifiera."
   const polite = /^(?:jag vill|vänligen|please|i want to) /iu
   const instruction = prompt.replace(polite, '')
-  const command = prompt.split(/\.\s+/u).at(-1).replace(polite, '')
+  const command = instruction
+    .replace(/^(?:det laggar inte längre|det fungerar nu|problemet är löst|it works now|the issue is resolved)\. +/iu, '')
+    .replace(/ (?:eftersom|because) +[^.;!]+[.!]?$/iu, '')
   if (/^(?:avbryt (?:körningen|arbetet)|cancel (?:this run|the work))[.!]?$/iu.test(command)) return { field: 'interrupt', reason: prompt }
   if (/^(?:jag är nöjd, avsluta|arbetet (?:är )?klart, arkivera tråden|avsluta (?:arbetet|undersökningen|felsökningen)(?: och arkivera tråden)?|close this work|stop the investigation)[.!]?$/iu.test(command)) return { field: 'close', reason: prompt }
   const swedish = /^(?:stäng|avsluta)(?: (?:den|det|körningen|ärendet))? utan (?:att verifiera|verifiering)[.!]?$/iu

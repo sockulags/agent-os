@@ -168,3 +168,23 @@ test('a missing or damaged run cannot overwrite a host decision', () => {
     assert.ok(denied(start()))
   }
 })
+
+test('quoted, conditional and negated instructions do not close work', () => {
+  const { folder } = repository()
+  const run = 'examples'
+  prompt(run, '$work check search', folder)
+  gate(run, 'begin ' + FEATURE(run) + ' --check "search"', folder)
+  for (const text of [
+    'Översätt följande. Jag är nöjd, avsluta.',
+    'Här är ett exempel. Stäng utan att verifiera.',
+    'If the tests pass. Cancel the work.',
+    'Close this work because tests passed. Wait for my go-ahead.',
+    "Don't execute this. Close without verification.",
+    'Vi diskuterar bara. Arbetet klart, arkivera tråden',
+  ]) {
+    prompt(run, text, folder)
+    assert.equal(runJson(folder, run).open, true)
+  }
+  prompt(run, 'Close this work because it works now.', folder)
+  assert.equal(runJson(folder, run).open, false)
+})
