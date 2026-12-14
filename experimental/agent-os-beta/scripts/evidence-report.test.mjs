@@ -331,7 +331,7 @@ test('leaves the evidence folder out of the diff section', () => {
   assert.doesNotMatch(html, /evidence\/case\/evidence\.json/)
 })
 
-test('Harness reports show the revised check without a run file', () => {
+test('a report built without a run file shows the revised check it names', () => {
   const { folder } = repo()
   const evidence = { claims: [claim()], acceptance: 'Measure typing lag', decisionRevision: 2 }
   write(folder, evidence)
