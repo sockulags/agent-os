@@ -25,8 +25,10 @@
 // beta did not start.
 import { commandText, readJson2, roleOf, scanTranscript, SUBAGENT_TOOLS } from './transcript.mjs'
 export { scanTranscript }
-import { decisionPath, restore, snapshot, userDecision } from './user-decisions.mjs'
-import { execFileSync } from 'node:child_process'
+import { decisionPath, nearDecision, snapshot, userDecision } from './user-decisions.mjs'
+import { argValue, commandFromArgs, editedPaths, parseCommand, sameCommand } from './gate-command.mjs'
+export { editedPaths, parseCommand }
+import { evidenceAt, folderOf, logFile, readJson, readRaw, readState, runFile, stateDir, stateFile, writeJson, writeState } from './gate-store.mjs'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -84,35 +86,6 @@ const BASELINE_STAGES = new Set(['bug-fix', 'perf-issue', 'hillclimb', 'refactor
 // A stage that delivers several units. The report is asked for after the last one.
 const UNIT_STAGES = new Set(['deliver-units'])
 
-const stateDir = () => process.env.AGENT_OS_BETA_STATE ?? path.join(os.tmpdir(), 'agent-os-beta')
-const logFile = () => process.env.AGENT_OS_BETA_LOG ?? path.join(os.homedir(), '.agent-os', 'runs.jsonl')
-const stateFile = (session) => path.join(stateDir(), `${String(session).replace(/[^\w-]/g, '_')}.json`)
-const readRaw = (file) => {
-  try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'))
-  } catch {
-    return null
-  }
-}
-const readJson = (file) => {
-  const value = readRaw(file)
-  if (path.basename(file) !== 'run.json' || path.basename(path.dirname(path.dirname(file))) !== 'evidence') return value
-  return restore(value, readRaw(decisionPath(stateDir(), file)))
-}
-const readState = (session) => readJson(stateFile(session))
-// Hook calls of one session run side by side. A whole file swapped in at once is never read half written.
-function writeJson(file, value) {
-  fs.mkdirSync(path.dirname(file), { recursive: true })
-  const draft = `${file}.${process.pid}.tmp`
-  fs.writeFileSync(draft, JSON.stringify(value, null, 1))
-  try {
-    fs.renameSync(draft, file)
-  } catch {
-    fs.writeFileSync(file, JSON.stringify(value, null, 1))
-    fs.rmSync(draft, { force: true })
-  }
-}
-const writeState = (session, state) => writeJson(stateFile(session), state)
 
 const allow = () => ({})
 const deny = (reason) => ({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `[agent-os-beta] ${reason}` } })
@@ -121,45 +94,7 @@ const HOW_TO_BEGIN = `Read the playbook file for the stage, then run: node "${sc
 const TASK_LIST_FIRST =
   'Start a new run with --check "<observable result>". For an older run use the task list before continuing, or --no-task-list "<why>" if unavailable.'
 
-// Files an edit call targets. A Claude tool carries a path. Codex apply_patch carries patch headers.
-export function editedPaths(input) {
-  const paths = ['file_path', 'path', 'notebook_path'].map((key) => input?.[key]).filter((value) => typeof value === 'string' && value)
-  for (const text of [input?.patch, input?.input, commandText(input)]) {
-    if (typeof text !== 'string' || !text.includes('*** Begin Patch')) continue
-    for (const match of text.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$|^\*\*\* Move to: (.+)$/gm)) paths.push((match[1] ?? match[2]).trim())
-  }
-  return [...new Set(paths)]
-}
 
-// A bare value ends at a space or a shell separator.
-function option(command, name) {
-  const match = command.match(new RegExp(`(?:^|\\s)--${name}(?=[=\\s]|$)(?:[= ]+(?:"([^"]*)"|'([^']*)'|([^\\s;&|-][^\\s;&|]*)))?`))
-  if (!match) return null
-  return { raw: match[0], value: match[1] ?? match[2] ?? match[3] ?? true }
-}
-const flag = (command, name) => option(command, name)?.value ?? null
-
-// Reads a gate command from a shell line. Returns null for any other command.
-export function parseCommand(command) {
-  const found = command.match(/gate\.mjs["']?\s+(begin|resume|end|last-unit)(?![\w-])/)
-  if (!found) return null
-  const verb = found[1]
-  let text = command.slice(found.index + found[0].length)
-  // An outcome may describe a flag such as --stage. Keep its words out of the other options.
-  const outcome = verb === 'begin' && option(text, 'check')
-  if (outcome) text = text.replace(outcome.raw, ' ')
-  const pick = (name) => {
-    const value = flag(text, name)
-    return typeof value === 'string' ? value : null
-  }
-  const check = outcome && typeof outcome.value === 'string' ? outcome.value.trim() : ''
-  return { verb, journey: pick('journey'), stage: pick('stage'), run: pick('run'), baseline: pick('baseline'), noTaskList: pick('no-task-list'), ...(outcome ? { check } : {}) }
-}
-
-// `home` is the main checkout. The session keeps it, so these ask git nothing.
-const evidenceAt = (home) => path.join(home, ...EVIDENCE.split('/'))
-const folderOf = (home, run) => path.join(evidenceAt(home), run)
-const runFile = (home, run) => path.join(folderOf(home, run), 'run.json')
 
 // A worktree that did not exist when the run opened has no earlier state to compare with.
 const MADE_LATER = 'new'
@@ -305,8 +240,11 @@ function refusal(command, state, home, input) {
   const existing = starts && name ? readJson(runFile(home, name)) : null
   const needsTasks = starts && !(existing ? existing.acceptance : command.check)
   if (needsTasks && !input.turn_id && !state.tasks && !command.noTaskList) return TASK_LIST_FIRST
-  if (command.verb !== 'end') return null
   const current = state.run ? readJson(runFile(home, state.run)) : null
+  if (starts && name !== state.run && current?.decisionRevision && current.open !== false && current.closedBy !== 'user') {
+    return `The user revised the run ${state.run}, so it holds the session also while paused. Resume it and end it with a current verified evidence report, or ask the user to close it without verification, before another run begins.`
+  }
+  if (command.verb !== 'end') return null
   if (state.run && !current && readRaw(decisionPath(stateDir(), runFile(home, state.run)))) return 'The run metadata is missing or damaged.'
   if (current?.decisionRevision && current.closedBy !== 'user' && !verifiedReport(state, home)) return 'The user revised this run. End it with a current verified evidence report, or let the user close it without verification.'
   if (changed(state) || (state.run && readJson(runFile(home, state.run))?.changed?.length)) return reportIsCurrent(state, home) ? null : `This run changed files and has no current evidence report. ${howToReport(home, state.run)}`
@@ -409,8 +347,6 @@ function looseFor(state, home) {
   return null
 }
 
-// Two readings of one gate command. A run name left out in one of them is the session's own run.
-const sameCommand = (one, other) => Boolean(one && other) && one.verb === other.verb && one.journey === other.journey && one.stage === other.stage && one.check === other.check && (!one.run || !other.run || one.run === other.run)
 
 function registration(home, name, stage) {
   const run = readJson(runFile(home, name))
@@ -478,13 +414,13 @@ function finish(session, state, home, input) {
   const joined = joinRun(home, run, seen, sessionKey(session))
   const claims = readJson(path.join(folderOf(home, state.run), 'evidence.json'))?.claims
   const outcome = run.closedBy === 'user' ? run.outcome
-    : !Array.isArray(claims) || !claims.length ? 'NOT VERIFIED'
+    : !Array.isArray(claims) || !claims.length ? (changed(state) || run.changed?.length || changedTrees({ stamps: run.trees }).length ? 'NOT VERIFIED' : 'NO CHANGE')
       : claims.every((claim) => claim?.verdict === 'VERIFIED') && reportIsCurrent(state, home) ? 'VERIFIED' : 'BLOCKED'
   // A revised run closes unverified only by the user's own decision.
   if ((outcome === 'BLOCKED' && run.acceptance) || (run.decisionRevision && run.closedBy !== 'user' && outcome !== 'VERIFIED')) {
     writeJson(file, { ...run, ...joined, outcome, open: true })
     writeState(session, { ...state, ending: false, ended: false, closed: false })
-    return
+    return { systemMessage: `[agent-os-beta] The run ${state.run} stays open: its outcome is ${outcome}, and only a current report whose claims are all VERIFIED ends it. Fix the cause and rebuild the report, or the user can close it without verification.` }
   }
   const closed = { ...run, ...joined, outcome, open: false, endedAt: new Date().toISOString() }
   writeJson(file, closed)
@@ -579,6 +515,8 @@ const context = (text) => ({ hookSpecificOutput: { hookEventName: 'UserPromptSub
 // Every message inside a begun run may be a correction. No run in the log had recorded one, also where the user corrected the agent.
 const LESSON =
   '[agent-os-beta] A run is open. When this message corrects you, follow tools/record-lesson.md. A mistake a later session would repeat goes into the repository\'s policy file, not into private memory, which no other agent sees.'
+const NO_DECISION =
+  'This message holds words of a decision about the run, but the hook recorded none, so the run is unchanged. If the user meant to close it or change its goal, scope or check, say so in the first line of your reply and give the forms the hook reads: "Close without verification", "Close this work" or "Cancel this run" as a message of its own with nothing after it, or one labelled line such as "New check: <check>".'
 // The session's own state, not run.json: a passing stop closes run.json while the session is still held to the run.
 // Only the end command closes the run for the reminder.
 const inBegunRun = (session) => {
@@ -586,23 +524,33 @@ const inBegunRun = (session) => {
   return state?.phase === 'begun' && Boolean(state.run) && !state.closed
 }
 
+function waitForNewRun(session, state, cwd) {
+  const tops = ownTrees(state)
+  const fresh = { phase: 'open', openedAt: new Date().toISOString(), home: state.home, trees: { list: worktrees(cwd) }, stamps: Object.fromEntries(tops.map((top) => [top, treeStamp(top)])), touched: tops }
+  writeState(session, fresh)
+  return fresh
+}
+
 function decide(session, input, decision) {
   const state = readState(session)
   const file = runFile(state.home, state.run)
   const run = readJson(file)
-  if (!run || run.closedBy || run.paused) return allow()
+  if (!run || run.closedBy) return allow()
   const { field, value, reason } = decision
+  const closes = field === 'close' || field === 'interrupt'
+  if (run.paused && !closes) return context('This run is paused. Resume it before its goal, scope or check changes.')
   if (field === 'acceptance' && !run.acceptance) return context('This older run keeps its task list. Start a new run to use a stored check.')
   const previous = { goal: run.goal, requestedScope: run.requestedScope, acceptance: run.acceptance }
   const revision = (run.decisionRevision ?? 0) + 1
   const at = new Date().toISOString()
   const entry = { revision, at, previous, field, value, reason }
   const revised = { ...run, decisionRevision: revision, decisionHistory: [...(run.decisionHistory ?? []), entry] }
-  if (field === 'close' || field === 'interrupt') {
+  if (closes) {
     const closed = { ...revised, closedBy: 'user', closedAt: at, outcome: field === 'interrupt' ? 'INTERRUPTED' : 'NOT VERIFIED' }
     writeJson(decisionPath(stateDir(), file), snapshot(closed))
     writeJson(file, closed)
     finish(session, { ...state, ending: true }, state.home, input)
+    waitForNewRun(session, readState(session), input.cwd ?? state.home)
     return context('The user closed this run without verification. Stop work. Say what remains unverified. Do not claim success.')
   }
   const updated = { ...revised, [field]: value, outcome: undefined, open: true }
@@ -622,6 +570,7 @@ export function handle(input) {
     const prompt = input.prompt.trim()
     const decision = userDecision(prompt)
     if (decision && inBegunRun(session)) return decide(session, input, decision)
+    if (!decision && inBegunRun(session) && !startsRun(prompt) && nearDecision(prompt)) return context(`${LESSON} ${NO_DECISION}`)
     if (!startsRun(prompt)) {
       if (NAMED_INSIDE.test(prompt)) return context(NOT_STARTED)
       return inBegunRun(session) ? context(LESSON) : allow()
@@ -648,10 +597,10 @@ export function handle(input) {
     const review = runsSinceReview() >= REVIEW_AFTER ? ` ${runsSinceReview()} runs have ended since the package was last reviewed. End your reply with one line that says a review is due. Start nothing for it yourself.` : ''
     return context(`[agent-os-beta] A run is open. Edits are refused until it has begun. ${HOW_TO_BEGIN} The run keeps its evidence in ${path.join(evidenceAt(home), '<short-name>')}, in the main checkout, also when the work is in another worktree.${resume}${review}`)
   }
-  const stored = readState(session)
-  if (!stored) return allow()
-  const home = stored.home ?? mainTop(cwd)
-  if (stored.run && readJson(runFile(home, stored.run))?.closedBy === 'user') return allow()
+  const found = readState(session)
+  if (!found) return allow()
+  const home = found.home ?? mainTop(cwd)
+  const stored = found.run && readJson(runFile(home, found.run))?.closedBy === 'user' ? waitForNewRun(session, found, cwd) : found
   const taken = takePending(session, stored, home, input)
   if (input.hook_event_name === 'Stop') return handleStop(input, taken.adding?.length ? save(session, withTrees(taken, cwd)) : taken, home)
   if (input.hook_event_name !== 'PreToolUse') return allow()
@@ -779,8 +728,7 @@ function handleStop(input, before, home) {
     // A run that changed nothing ends once it answered its principles. The scan may show a playbook the end command did not see.
     const owed = principlesOwed(state, home, input)
     if (owed) return refuseStop(session, state, run, home, owed)
-    finish(session, state, home, input)
-    return allow()
+    return finish(session, state, home, input) ?? allow()
   }
   // A turn may end while a subagent or a background command still works. The rule is asked again when the next turn ends.
   const seen = scanTranscript(input.transcript_path, state.openedAt)
@@ -790,8 +738,7 @@ function handleStop(input, before, home) {
   if (!missing) {
     // The count is of refusals in a row. A stop that passes starts it again.
     const calm = state.stopBlocks ? save(session, { ...state, stopBlocks: 0 }) : state
-    if (run && !(UNIT_STAGES.has(run.stage) && !run.lastUnit)) finish(session, calm, home, input)
-    return allow()
+    return (run && !(UNIT_STAGES.has(run.stage) && !run.lastUnit) && finish(session, calm, home, input)) || allow()
   }
   return refuseStop(session, state, run, home, missing)
 }
@@ -857,8 +804,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const [mode, ...args] = process.argv.slice(2)
   const cwd = process.cwd()
   if (['begin', 'resume', 'end', 'last-unit'].includes(mode)) {
-    const text = `gate.mjs ${mode} ${args.map((arg) => (/\s/.test(arg) ? `"${arg}"` : arg)).join(' ')}`
-    const command = parseCommand(text)
+    const text = `gate.mjs ${mode} ${args.join(' ')}`
+    const command = commandFromArgs(mode, args)
     // The host gives the shell the session's id. With it the command is judged on the session's own state,
     // from whichever folder it was run in, and only that session's hook takes it.
     const session = process.env.AGENT_OS_BETA_SESSION ?? process.env.CLAUDE_CODE_SESSION_ID ?? null
@@ -881,10 +828,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       } else console.log(`${mode} noted.${answers}`)
     }
   } else if (mode === 'close') {
-    const text = args.map((arg) => (/\s/.test(arg) ? `"${arg}"` : arg)).join(' ')
-    const name = flag(text, 'run')
+    const name = argValue(args, 'run')
     const self = process.env.AGENT_OS_BETA_SESSION || process.env.CLAUDE_CODE_SESSION_ID || null
-    const problem = typeof name === 'string' ? closeRun(mainTop(cwd), name, { force: flag(text, 'force') === true, self }) : 'close needs --run <short-name>.'
+    const problem = typeof name === 'string' ? closeRun(mainTop(cwd), name, { force: argValue(args, 'force') === true, self }) : 'close needs --run <short-name>.'
     if (problem) {
       console.error(`[agent-os-beta] ${problem}`)
       process.exitCode = 1
@@ -894,9 +840,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     fs.appendFileSync(logFile(), `${JSON.stringify({ kind: 'review', at: new Date().toISOString() })}\n`)
     console.log('review noted.')
   } else if (mode === 'receipt') {
-    const text = args.join(' ')
-    const name = flag(text, 'run')
-    const stage = flag(text, 'stage')
+    const name = argValue(args, 'run')
+    const stage = argValue(args, 'stage')
     if (typeof name !== 'string' || !/^[\w-]+$/.test(name) || typeof stage !== 'string') {
       console.error('receipt needs --run <short-name> and --stage <playbook>.')
       process.exitCode = 2
