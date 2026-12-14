@@ -23,6 +23,7 @@
 //
 // A session with no open run is never touched. A prompt that names the command inside its text is told that the
 // beta did not start.
+import { decisionPath, restore, snapshot, userDecision } from './user-decisions.mjs'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
@@ -88,12 +89,17 @@ const UNIT_STAGES = new Set(['deliver-units'])
 const stateDir = () => process.env.AGENT_OS_BETA_STATE ?? path.join(os.tmpdir(), 'agent-os-beta')
 const logFile = () => process.env.AGENT_OS_BETA_LOG ?? path.join(os.homedir(), '.agent-os', 'runs.jsonl')
 const stateFile = (session) => path.join(stateDir(), `${String(session).replace(/[^\w-]/g, '_')}.json`)
-const readJson = (file) => {
+const readRaw = (file) => {
   try {
     return JSON.parse(fs.readFileSync(file, 'utf8'))
   } catch {
     return null
   }
+}
+const readJson = (file) => {
+  const value = readRaw(file)
+  if (path.basename(file) !== 'run.json' || path.basename(path.dirname(path.dirname(file))) !== 'evidence') return value
+  return restore(value, readRaw(decisionPath(stateDir(), file)))
 }
 const readState = (session) => readJson(stateFile(session))
 // Hook calls of one session run side by side. A whole file swapped in at once is never read half written.
@@ -256,7 +262,9 @@ const PAUSED_STAYS_OPEN = 'this run is paused, and a paused run stays open. Do n
 export function judge(command, home, run = null, cwd = home) {
   if (command.verb === 'resume') {
     if (!command.run) return 'resume needs --run <short-name>.'
-    return readJson(runFile(home, command.run)) ? null : `run "${command.run}" does not exist in this project.`
+    const existing = readJson(runFile(home, command.run))
+    if (existing?.closedBy === 'user') return 'The user closed this run without verification. Start a new run for further work.'
+    return existing ? null : `run "${command.run}" does not exist in this project.`
   }
   if (command.verb === 'last-unit') return run ? null : 'no run is open in this session.'
   if (command.verb === 'end') {
@@ -274,7 +282,12 @@ export function judge(command, home, run = null, cwd = home) {
   if (!name) return 'begin needs --run <short-name> the first time. It names the evidence folder.'
   // A run that delivered units leaves that stage only with its run log written.
   if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) return `run name "${name}" must be lower case letters, digits, and hyphens.`
-  const standing = readJson(runFile(home, name))
+  const metadata = runFile(home, name)
+  const standing = readJson(metadata)
+  if (fs.existsSync(decisionPath(stateDir(), metadata)) && (!standing || standing.id !== name || !Array.isArray(standing.stages))) {
+    return 'The run metadata is missing or damaged. Restore it or choose another run name.'
+  }
+  if (standing?.closedBy === 'user') return 'The user closed this run without verification. Start a new run for further work.'
   if (standing && command.check && command.check !== standing.acceptance) return 'Keep the original check for this run. Omit --check on later stages or start a new run for another goal.'
   if (standing && UNIT_STAGES.has(standing.stage) && command.stage !== standing.stage && !fs.existsSync(path.join(folderOf(home, name), 'run-log.md'))) {
     return `this run delivered units and has no run log. Write one row per unit in ${path.join(folderOf(home, name), 'run-log.md')} first: the unit, its branch or commit, its check result, and the reviewer's status.`
@@ -301,7 +314,10 @@ function refusal(command, state, home, input) {
   const needsTasks = starts && !(existing ? existing.acceptance : command.check)
   if (needsTasks && !input.turn_id && !state.tasks && !command.noTaskList) return TASK_LIST_FIRST
   if (command.verb !== 'end') return null
-  if (changed(state)) return reportIsCurrent(state, home) ? null : `This run changed files and has no current evidence report. ${howToReport(home, state.run)}`
+  const current = state.run ? readJson(runFile(home, state.run)) : null
+  if (state.run && !current && readRaw(decisionPath(stateDir(), runFile(home, state.run)))) return 'The run metadata is missing or damaged.'
+  if (current?.decisionRevision && current.closedBy !== 'user' && !verifiedReport(state, home)) return 'The user revised this run. End it with a current verified evidence report, or let the user close it without verification.'
+  if (changed(state) || (state.run && readJson(runFile(home, state.run))?.changed?.length)) return reportIsCurrent(state, home) ? null : `This run changed files and has no current evidence report. ${howToReport(home, state.run)}`
   return state.run ? (principlesOwed(state, home, input)?.text ?? null) : null
 }
 
@@ -342,7 +358,7 @@ function apply(session, state, command, home, cwd, input) {
   ignoreEvidence(home)
   // `playbooks` and `tools` exist only in a run opened under the rule that their principles are answered, and
   // `principlesOpened` only in one opened under the rule that an answered principle was read. An older run never gets them.
-  const old = readJson(file) ?? { id: name, startedAt: now, stages: [], opened: [], subagents: [], stopRefusals: 0, playbooks: [], tools: [], principlesOpened: [] }
+  const old = readJson(file) ?? { id: name, goal: state.initialGoal, startedAt: now, stages: [], opened: [], subagents: [], stopRefusals: 0, playbooks: [], tools: [], principlesOpened: [] }
   if (command.check && !old.acceptance && command.verb === 'begin') old.acceptance = command.check
   const stages = command.verb === 'resume' || old.stages.at(-1) === command.stage ? old.stages : [...old.stages, command.stage]
   // A pause or a pickup interrupts a run. It never replaces the journey and the stage the run stands at.
@@ -354,8 +370,9 @@ function apply(session, state, command, home, cwd, input) {
   const captured = target && real(target).startsWith(real(evidenceAt(home)) + path.sep)
   const baseline = command.verb === 'resume' || interrupts ? (state.baseline ?? null) : captured ? { path: target, mark: baselineMark(target) } : null
   // A run the close command closed is held to the stop rule again once a session begins or resumes it.
-  const { worktrees: _old, closedBy: _closedBy, ...kept } = run
+  const { worktrees: _old, closedBy: _closedBy, closedAt: _closedAt, outcome: _outcome, ...kept } = run
   const hookReceipt = { stage: command.stage ?? run.stage, event: input.hook_event_name, at: now }
+  writeJson(decisionPath(stateDir(), file), snapshot(kept))
   writeJson(file, { ...kept, open: true, hookReceipt, trees: treesOfRun(kept.trees, { ...state, run: name }) })
   return save(session, { ...state, phase: 'begun', run: name, ending: false, closed: false, baseline })
 }
@@ -541,7 +558,10 @@ export function runsSinceReview() {
 // The run's one line in the log, from a closed run.json and what was seen of the run: the files it opened, its subagents, and the scope of that scan.
 function runLine(home, run, seen) {
   const project = path.basename(home)
-  return { kind: 'run', id: `${project}/${run.id}`, project, journey: run.journey, stages: run.stages, opened: seen.opened, subagents: seen.subagents, scope: seen.scope, stopRefusals: run.stopRefusals ?? 0, stopRefusalCodes: run.stopRefusalCodes ?? {}, lessons: seen.opened.includes('tools/record-lesson.md') ? 1 : 0, endedAt: run.endedAt }
+  const decision = run.decisionRevision
+    ? { decisionRevision: run.decisionRevision, outcome: run.outcome, closedBy: run.closedBy, reason: run.decisionHistory.at(-1).reason }
+    : {}
+  return { kind: 'run', ...decision, id: `${project}/${run.id}`, project, journey: run.journey, stages: run.stages, opened: seen.opened, subagents: seen.subagents, scope: seen.scope, stopRefusals: run.stopRefusals ?? 0, stopRefusalCodes: run.stopRefusalCodes ?? {}, lessons: seen.opened.includes('tools/record-lesson.md') ? 1 : 0, endedAt: run.endedAt }
 }
 // Puts one line in the log. A run that ends twice replaces its line.
 function writeLine(line) {
@@ -558,7 +578,17 @@ function finish(session, state, home, input) {
   // The playbook is read before the stage begins, so the scan starts where the session opened the run.
   const { working: _working, ...seen } = scanTranscript(input.transcript_path, state.openedAt)
   const joined = joinRun(home, run, seen, sessionKey(session))
-  const closed = { ...run, ...joined, open: false, endedAt: new Date().toISOString() }
+  const claims = readJson(path.join(folderOf(home, state.run), 'evidence.json'))?.claims
+  const outcome = run.closedBy === 'user' ? run.outcome
+    : !Array.isArray(claims) || !claims.length ? 'NOT VERIFIED'
+      : claims.every((claim) => claim?.verdict === 'VERIFIED') && reportIsCurrent(state, home) ? 'VERIFIED' : 'BLOCKED'
+  // A revised run closes unverified only by the user's own decision.
+  if ((outcome === 'BLOCKED' && run.acceptance) || (run.decisionRevision && run.closedBy !== 'user' && outcome !== 'VERIFIED')) {
+    writeJson(file, { ...run, ...joined, outcome, open: true })
+    writeState(session, { ...state, ending: false, ended: false, closed: false })
+    return
+  }
+  const closed = { ...run, ...joined, outcome, open: false, endedAt: new Date().toISOString() }
   writeJson(file, closed)
   writeLine(runLine(home, closed, joined))
   writeState(session, { ...state, ending: false, ended: true, closed: Boolean(state.ending) })
@@ -625,10 +655,13 @@ export function closeRun(home, name, { force = false, self = null } = {}) {
   const held = holders(home, name, self)
   if (self && held.includes(sessionKey(self))) return 'this session holds the run. End it with the end command.'
   if (held.length && !force) return `the session ${held.join(' and ')} still holds this run and wrote its state within the last ${HELD_MS / 60000} minutes. Close the run there, or add --force when that session is gone.`
+  const needsReport = run.acceptance || run.decisionRevision || run.changed?.length || changedTrees({ stamps: run.trees }).length
+  if (needsReport && !verifiedReport({ run: name }, home)) return 'This run needs a current verified evidence report. Only the user can close it without verification.'
   const joined = joinRun(home, run, null, null)
   // `endedAt` keeps the time a stop last ended the run, and is the close time for a run no stop ended. `closedAt` is when this command closed it.
   const now = new Date().toISOString()
   const closed = { ...run, ...joined, open: false, endedAt: run.endedAt ?? now, closedAt: now, closedBy: 'close' }
+  writeJson(decisionPath(stateDir(), file), snapshot(closed))
   writeJson(file, closed)
   writeLine({ ...runLine(home, closed, joined), closedAt: now, closedBy: 'close' })
   return null
@@ -655,13 +688,42 @@ const inBegunRun = (session) => {
   return state?.phase === 'begun' && Boolean(state.run) && !state.closed
 }
 
+function decide(session, input, decision) {
+  const state = readState(session)
+  const file = runFile(state.home, state.run)
+  const run = readJson(file)
+  if (!run || run.closedBy || run.paused) return allow()
+  const { field, value, reason } = decision
+  if (field === 'acceptance' && !run.acceptance) return context('This older run keeps its task list. Start a new run to use a stored check.')
+  const previous = { goal: run.goal, requestedScope: run.requestedScope, acceptance: run.acceptance }
+  const revision = (run.decisionRevision ?? 0) + 1
+  const at = new Date().toISOString()
+  const entry = { revision, at, previous, field, value, reason }
+  const revised = { ...run, decisionRevision: revision, decisionHistory: [...(run.decisionHistory ?? []), entry] }
+  if (field === 'close' || field === 'interrupt') {
+    const closed = { ...revised, closedBy: 'user', closedAt: at, outcome: field === 'interrupt' ? 'INTERRUPTED' : 'NOT VERIFIED' }
+    writeJson(decisionPath(stateDir(), file), snapshot(closed))
+    writeJson(file, closed)
+    finish(session, { ...state, ending: true }, state.home, input)
+    return context('The user closed this run without verification. Stop work. Say what remains unverified. Do not claim success.')
+  }
+  const updated = { ...revised, [field]: value, outcome: undefined, open: true }
+  writeJson(decisionPath(stateDir(), file), snapshot(updated))
+  writeJson(file, updated)
+  writeState(session, { ...state, ending: false, ended: false, stopBlocks: 0 })
+  return context('User decision recorded. Read run.json again. Rerun the affected checks and rebuild evidence with decisionRevision ' + revision + '.')
+}
+
 export function handle(input) {
   const session = input.session_id
   if (!session) return allow()
   markAlive(session)
   const cwd = input.cwd ?? process.cwd()
   if (input.hook_event_name === 'UserPromptSubmit') {
-    const prompt = String(input.prompt ?? '')
+    if (typeof input.prompt !== 'string' || input.agent_id || input.agent_type || input.tool_input || input.tool_name || (input.role && input.role !== 'user')) return allow()
+    const prompt = input.prompt.trim()
+    const decision = userDecision(prompt)
+    if (decision && inBegunRun(session)) return decide(session, input, decision)
     if (!startsRun(prompt)) {
       if (NAMED_INSIDE.test(prompt)) return context(NOT_STARTED)
       return inBegunRun(session) ? context(LESSON) : allow()
@@ -676,6 +738,7 @@ export function handle(input) {
     // The folder the session stands in is the run's from the start. The agent's own shell works there.
     writeState(session, {
       phase: 'open',
+      initialGoal: prompt.replace(CODEX_MENTION, '').replace(COMMAND, '').trim(),
       openedAt: new Date().toISOString(),
       home,
       trees: { list },
@@ -690,6 +753,7 @@ export function handle(input) {
   const stored = readState(session)
   if (!stored) return allow()
   const home = stored.home ?? mainTop(cwd)
+  if (stored.run && readJson(runFile(home, stored.run))?.closedBy === 'user') return allow()
   const taken = takePending(session, stored, home, input)
   if (input.hook_event_name === 'Stop') return handleStop(input, taken.adding?.length ? save(session, withTrees(taken, cwd)) : taken, home)
   if (input.hook_event_name !== 'PreToolUse') return allow()
@@ -736,7 +800,12 @@ export function handle(input) {
   }
   if (!EDIT_TOOLS.has(input.tool_name)) return allow()
   const state = withTrees(taken, cwd)
-  const places = editedPaths(input.tool_input).map((file) => place(file, cwd, state.trees.list))
+  const targets = editedPaths(input.tool_input)
+  if (targets.some(file => {
+    const target = real(path.resolve(cwd, file))
+    return target.startsWith(real(stateDir()) + path.sep) || /[/\\]evidence[/\\][^/\\]+[/\\]run\.json$/i.test(target)
+  })) return deny('The host owns run metadata. Only a direct user instruction can change a decision.')
+  const places = targets.map((file) => place(file, cwd, state.trees.list))
   const stray = places.find((spot) => spot.stray)?.stray
   if (stray) return deny(`This file is in the evidence folder of the worktree ${stray}. The run keeps its evidence in ${state.run ? folderOf(home, state.run) : path.join(evidenceAt(home), '<run>')}, in the main checkout. Write it there.`)
   if (places.length && places.every((spot) => spot.where === 'evidence')) return allow()
@@ -755,11 +824,19 @@ function howToReport(home, run) {
   return `Follow playbooks/evidence-and-pr.md. The run's folder is ${folder}, in the main checkout. Then run: node "${reportScript}" "${folder}". Give a claim the verdict INCONCLUSIVE when no check could run.`
 }
 const changed = (state) => Boolean(state.edited) || changedTrees(state).length > 0
+function verifiedReport(state, home) {
+  const claims = readJson(path.join(folderOf(home, state.run), 'evidence.json'))?.claims
+  return reportIsCurrent(state, home) && Array.isArray(claims) && claims.length > 0 && claims.every((claim) => claim?.verdict === 'VERIFIED')
+}
+
 function reportIsCurrent(state, home) {
   const folder = evidenceAt(home)
   const names = state.run ? [state.run] : fs.existsSync(folder) ? fs.readdirSync(folder) : []
   return names.some((name) => {
     try {
+      const file = runFile(home, name)
+      const stored = readRaw(decisionPath(stateDir(), file))
+      if (stored && JSON.stringify(snapshot(readRaw(file))) !== JSON.stringify(stored)) return false
       check(path.join(folder, name))
       return true
     } catch {
@@ -791,11 +868,11 @@ function handleStop(input, before, home) {
   const session = input.session_id
   const run = before.run ? readJson(runFile(home, before.run)) : null
   // A run the close command closed stays closed. A stop of a session still on it neither counts nor rewrites its line.
-  if (run?.closedBy === 'close') return allow()
+  if (run?.closedBy === 'close' || run?.closedBy === 'user') return allow()
   const trees = changedTrees(before)
   const state = trees.length === (before.changed ?? []).length ? before : save(session, { ...before, changed: trees })
   if (state !== before) recordTrees(state, home)
-  if (!(state.edited || trees.length) || run?.paused) {
+  if (!(state.edited || trees.length || run?.changed?.length) || run?.paused) {
     if (!state.ending || !run || run.paused) {
       // A later session of the run answers for what this one read, so each stop keeps what it saw opened.
       if (run && input.transcript_path) recordOpened(home, state.run, scanTranscript(input.transcript_path, state.openedAt))

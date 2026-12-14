@@ -330,3 +330,21 @@ test('leaves the evidence folder out of the diff section', () => {
   assert.match(html, /<code>app\.js<\/code>/)
   assert.doesNotMatch(html, /evidence\/case\/evidence\.json/)
 })
+
+test('Harness reports show the revised check without a run file', () => {
+  const { folder } = repo()
+  const evidence = { claims: [claim()], acceptance: 'Measure typing lag', decisionRevision: 2 }
+  write(folder, evidence)
+  const summary = fs.readFileSync(build(folder).summary, 'utf8')
+  assert.match(summary, /^Decision revision: 2$/m)
+  assert.match(summary, /^Acceptance check: Measure typing lag$/m)
+  check(folder)
+  for (const acceptance of ['', 'one\ntwo', null, undefined]) {
+    write(folder, { ...evidence, acceptance })
+    assert.throws(() => build(folder), /acceptance/)
+  }
+  for (const decisionRevision of [0, -1, 1.5, '2', null]) {
+    write(folder, { ...evidence, decisionRevision })
+    assert.throws(() => build(folder), /decisionRevision/)
+  }
+})
