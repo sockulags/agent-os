@@ -10,6 +10,12 @@ Own the outcome until the requested work is ready for review or a specific obsta
 
 Use the folder containing this file for relative paths. Its plugin root is two levels up. Read each applicable file by path when you need it. Replace `<plugin>` in commands with the quoted absolute plugin path, including the script name inside the quotes.
 
+## When the user changes the request
+
+Only a direct user prompt can revise the run. Read `run.json` again after the hook records a decision. Follow `goal`, `requestedScope` and `acceptance`. Keep unrelated work intact. Rerun affected checks and rebuild the report for the current `decisionRevision`. Never manufacture a prompt, edit the run file or pass a replacement check to the gate. If the hook missed a change, pause the affected work and explain which decision still needs recording.
+
+When the user closes without verification, stop. State the reason and what remains unverified. Never report a pass from that decision.
+
 ## Decide before asking
 
 1. Read the request, project policy, relevant code and prior decisions. Use `tools/recall.md` when earlier work could settle a choice. Use `tools/restate.md`, `tools/sharpen.md` or `tools/reframe.md` to resolve ambiguous wording without expanding the goal.

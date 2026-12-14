@@ -213,6 +213,31 @@ function deslopReceipt(folder, value, run) {
 }
 
 // The author can check a local edit. A delivery across units always needs another reader.
+function decisionLines(folder, run, evidence) {
+  if (!run && evidence?.decisionRevision !== undefined && fs.existsSync(path.join(folder, 'run.json'))) throw new EvidenceError('Cannot read run.json.')
+  if (run?.closedBy === 'user') throw new EvidenceError('The user closed this run without verification.')
+  const revision = evidence?.decisionRevision
+  if (run && revision !== run.decisionRevision) throw new EvidenceError('Use the current decisionRevision from run.json and rerun the checks.')
+  if (revision === undefined) return []
+  if (!Number.isSafeInteger(revision) || revision < 1) throw new EvidenceError('decisionRevision must be a positive integer.')
+  if (run) {
+    const last = run.decisionHistory?.at(-1)
+    const changedAt = Date.parse(last?.at)
+    if (last?.revision !== revision || !Number.isFinite(changedAt)) throw new EvidenceError('Missing decision history for this revision.')
+    for (const claim of validate(folder, evidence)) {
+      if (claim.treatment.artifacts.some(({ file }) => fs.statSync(file).mtimeMs < changedAt)) {
+        throw new EvidenceError('Capture new treatment evidence after the user decision.')
+      }
+    }
+  }
+  const acceptance = run ? run.acceptance : evidence.acceptance
+  if (run && evidence.acceptance !== undefined && evidence.acceptance !== acceptance) throw new EvidenceError('The acceptance check changed. Read run.json.')
+  if ((!run || acceptance !== undefined) && (typeof acceptance !== 'string' || !acceptance.trim() || /[\r\n]/.test(acceptance))) {
+    throw new EvidenceError('Provide acceptance on one line for the revised decision.')
+  }
+  return [`Decision revision: ${revision}`, ...(acceptance ? [`Acceptance check: ${acceptance.trim()}`] : [])]
+}
+
 function reviewLines(run, review) {
   if (!run?.acceptance) return []
   if (!['self', 'independent'].includes(review?.mode) || typeof review.result !== 'string' || !review.result.trim()) {
@@ -221,7 +246,8 @@ function reviewLines(run, review) {
   if (review.mode === 'self' && run.stages.some((stage) => ['initiative', 'multi-unit-plan', 'deliver-units'].includes(stage))) {
     throw new EvidenceError('A change across units needs independent review.')
   }
-  return [`Acceptance check: ${run.acceptance}`, `Review (${review.mode}): ${review.result.trim()}`]
+  const acceptance = run.decisionRevision ? [] : [`Acceptance check: ${run.acceptance}`]
+  return [...acceptance, `Review (${review.mode}): ${review.result.trim()}`]
 }
 
 function receiptLines(run, deslop) {
@@ -661,6 +687,7 @@ export function build(folder, { html = false, work = WORK } = {}) {
   const claims = validate(folder, evidence)
   const video = readVideo(folder, evidence.video)
   const run = readRun(folder)
+  const decisions = decisionLines(folder, run, evidence)
   const deslop = deslopReceipt(folder, evidence.deslop, run)
   const receipts = [...reviewLines(run, evidence.review), ...receiptLines(run, deslop)]
   const principles = readPrinciples(evidence.principles, work)
@@ -708,7 +735,7 @@ ${renderVideo(folder, video)}
 <section><h2>Claims</h2>${claims.map(renderClaim).join('\n')}</section>
 ${renderList('Principles', principles, (entry) => `<code>${escapeHtml(entry.name)}</code>. ${escapeHtml(entry.test)} <span class="note">${escapeHtml(answer(entry))}</span>`)}
 ${renderRun(run)}
-${renderList('Execution receipts', receipts, escapeHtml)}
+${renderList('Execution receipts', [...decisions, ...receipts], escapeHtml)}
 ${renderList('Decisions the agent took alone', evidence.decisions, decision)}
 ${renderList('Discoveries', evidence.discoveries, discovery)}
 ${renderList('Not verified', evidence.unverified, escapeHtml)}
@@ -725,6 +752,7 @@ ${renderChanges(stamp, evidence.changes, folder)}
   const summary = [
     `## ${evidence.title}`,
     '',
+    ...(decisions.length ? [...decisions, ''] : []),
     evidence.summary,
     '',
     ...(video.none ? [`No video: ${video.none}`, ''] : [`Video: ${path.relative(folder, video.file).split(path.sep).join('/')}`, ...video.facts.map((fact) => `- ${fact}`), '']),
@@ -762,6 +790,10 @@ export function check(folder) {
   if (time(path.join(folder, 'evidence.json')) > builtAt) throw new EvidenceError('evidence.json changed after the report was built. Rebuild it.')
   const run = readRun(folder)
   const evidence = readJson(path.join(folder, 'evidence.json'))
+  const decisions = decisionLines(folder, run, evidence)
+  if (decisions.length && !read(summary).startsWith(['## ' + evidence.title, '', ...decisions, ''].join('\n'))) {
+    throw new EvidenceError('The decisionRevision or acceptance changed. Rebuild the report.')
+  }
   reviewLines(run, evidence?.review)
   const deslop = deslopReceipt(folder, evidence?.deslop, run)
   if (Date.parse(run?.hookReceipt?.at) > builtAt) throw new EvidenceError('The hook receipt changed after the report was built. Rebuild it.')
