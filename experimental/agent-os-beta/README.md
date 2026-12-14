@@ -175,3 +175,16 @@ NOTICE.md, licenses/
 ```
 
 To rename the command, change `name` in `skills/work/SKILL.md`, the folder name `skills/work`, and the two paths in `scripts/lint-contract.mjs` and this file.
+
+## Optional teams
+
+Run `node --test scripts/teams.test.mjs` here for examples of the host calls. The ordinary delegation rules in `skills/work/roles.md` still work without a team.
+
+Import `organization` from `scripts/teams.mjs` in the trusted host. Keep one writer for each user. Give it only its own latest saved JSON snapshot. Persist `save()` after changes and context reads outside worker access. Never restore an old snapshot to undo a team edit. On first use, set `retentionDays` and `contextLimit` in the second argument. The defaults flag unused facts after 90 days and return up to 20 entries per context. Age alone never deletes a row.
+
+1. Call `propose(definitions, evidence)` with the full roster and an outcome reference. Keep project facts out of definitions and evidence. Show the user the before and after definitions, evidence and affected teams. Let the user edit or reject the proposal. Bind approval to the reviewed proposal ID. Call `approve` only from the user's action. A rollback proposes a previous version by number. Version zero is empty.
+2. Call `start` with a project, team ID, needed member IDs and the allowed peer pairs. Use a null team for a temporary group. Supply the user and project lists of allowed tools, scope labels and available models. The host enforces the returned limits and the existing role rules when launching each member. Set `blind` for every blind task. Give each worker only its own brief, context and bound peer handle. Show `log()` to the coordinator and user. The default limit is 16 messages per task. Call `close()` to discard them.
+3. Save a deliberate fact with `remember`. Give its member, team, project, source, reason, key and value. A null team applies across that member's teams in the project. Only a shared preference with a null project travels between projects. List parent IDs for derived entries. Search by member, team, project, source or minimum age in days. Use `correct` and `pin` on individual IDs.
+4. Call `preview(scope, ids)` with a project or a null project for shared preferences. Omit IDs for a scoped reset. Show the entries, dependencies and sessions that saw them. Cancel by discarding the preview. Resolve pins and dependencies before retrying a blocked cleanup. Apply the preview with `archive` or `merge`. Merge archives extra independent copies in the same team. Restore parents first with `restore`. Only pass true as the third argument to `apply` for `forget` after the user confirms permanent removal.
+
+Search and context read live entries. There is no transcript importer or separate summary cache. Forget keeps a digest of the member, team, project, key and value to block exact reimports. Another team can keep the same fact. It cannot detect paraphrases. Original conversations, audit records and already delivered prompts remain. Restart flagged workers with fresh context before continuing. Keep those records out of future prompts.
