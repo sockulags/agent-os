@@ -26,13 +26,11 @@ const runJson = (at, run) => JSON.parse(fs.readFileSync(path.join(at, '.agent-os
 const state = (session) => JSON.parse(fs.readFileSync(path.join(process.env.AGENT_OS_BETA_STATE, `${session}.json`), 'utf8'))
 const slash = (file) => file.split(path.sep).join('/')
 
-// The command as a shell runs it. `session` is the id the host gives the shell, or null for a host that gives none.
-function cli(args, at, session) {
-  const env = { ...process.env, AGENT_OS_BETA_SESSION: session ?? '' }
-  if (!session) {
-    delete env.AGENT_OS_BETA_SESSION
-    delete env.CLAUDE_CODE_SESSION_ID
-  }
+// An explicit host binding supplied by the opening hook when the shell has no native ID.
+function cli(args, at, session, host = 'claude') {
+  const env = { ...process.env, AGENT_OS_BETA_SESSION: session, AGENT_OS_BETA_HOST: host }
+  delete env.CODEX_THREAD_ID
+  delete env.CLAUDE_CODE_SESSION_ID
   return execFileSync(process.execPath, [script, ...args], { cwd: at, env, stdio: 'pipe', encoding: 'utf8' })
 }
 
@@ -70,41 +68,10 @@ test('Codex applies a leading beta skill link and acknowledges the shell stage r
   const receipt = ['receipt', '--run', run, '--stage', 'feature']
   const shellEvent = { ...input, hook_event_name: 'PreToolUse', tool_name: 'exec_command' }
   assert.deepEqual(handle({ ...shellEvent, tool_input: { cmd: 'node gate.mjs ' + args.join(' ') } }), {})
-  assert.match(cli(args, folder, null), /Hook acknowledgement is pending/)
-  assert.throws(() => cli(receipt, folder, null), /No hook acknowledgement/)
-  assert.deepEqual(handle({ ...shellEvent, tool_input: { cmd: 'node gate.mjs ' + receipt.join(' ') } }), {})
-  const confirmed = JSON.parse(cli(receipt, folder, null))
-  assert.equal(confirmed.run, run)
+  assert.match(cli(args, folder, session_id, 'codex'), /Stage registered/)
+  const confirmed = JSON.parse(cli(receipt, folder, session_id, 'codex'))
   assert.equal(confirmed.event, 'PreToolUse')
-  assert.equal(confirmed.stage, 'feature')
-  assert.equal(confirmed.at, runJson(folder, run).hookReceipt.at)
-})
-
-test('Claude acknowledges a stage even when its shell has no session ID', () => {
-  const { folder } = repository()
-  const session = 'claude-linkless-receipt'
-  const run = 'claude-no-shell-id'
-  prompt(session, '/agent-os-beta:work Change a file', folder)
-  assert.deepEqual(begin(session, FEATURE(run), folder), {})
-
-  const args = ['begin', '--journey', 'something-new', '--stage', 'feature', '--run', run]
-  assert.match(cli(args, folder, null), /Hook acknowledgement is pending/)
-
-  const receipt = ['receipt', '--run', run, '--stage', 'feature']
-  assert.deepEqual(shell(session, 'node gate.mjs ' + receipt.join(' '), folder), {})
-  const confirmed = JSON.parse(cli(receipt, folder, null))
-  assert.equal(confirmed.event, 'PreToolUse')
-  assert.equal(confirmed.stage, 'feature')
-  assert.equal(confirmed.at, runJson(folder, run).hookReceipt.at)
-})
-
-test('an unattended shell start writes a request and cannot issue a hook receipt', () => {
-  const { folder } = repository()
-  const args = ['begin', '--journey', 'something-new', '--stage', 'feature', '--run', 'unattended']
-  assert.match(cli(args, folder, null), /Stage requested\. Hook acknowledgement is pending/)
-  assert.match(cli(['status'], folder, null), /no open run in this project/)
-  assert.throws(() => cli(['receipt', '--run', 'unattended', '--stage', 'feature'], folder, null), /No hook acknowledgement/)
-  assert.equal(fs.existsSync(path.join(folder, '.agent-os', 'evidence', 'unattended', 'run.json')), false)
+  assert.equal(confirmed.requestId, runJson(folder, run).hookReceipt.requestId)
 })
 
 function cleanupReceipt(folder) {
@@ -137,7 +104,8 @@ test('a change in a worktree counts once the run has worked there, and another s
   assert.deepEqual(Object.keys(runJson(folder, 'own-trees').trees).sort(), [slash(folder), slash(mine)].sort())
   prompt('w2', '/agent-os-beta:work change a', folder)
   begin('w2', FEATURE('by-edit'), folder)
-  tool('w2', 'Edit', { file_path: path.join(mine, 'b.txt') }, folder)
+  assert.ok(denied(tool('w2', 'Edit', { file_path: path.join(mine, 'b.txt') }, folder)))
+  assert.deepEqual(tool('w2', 'Edit', { file_path: path.join(theirs, 'b.txt') }, folder), {})
   assert.equal(stop('w2', folder).decision, 'block')
 })
 
@@ -224,10 +192,10 @@ test('a gate command reaches only the session whose shell ran it, from whichever
   assert.ok(said.includes(path.join(folder, '.agent-os', 'evidence', 'second')))
   assert.equal(fs.existsSync(path.join(elsewhere, '.agent-os')), false)
   // The first session's hook runs next. The command is not its own, so it leaves it.
-  assert.deepEqual(shell('one', 'ls', folder), {})
+  assert.deepEqual(shell('one', 'git status', folder), {})
   assert.equal(runJson(folder, 'first').journey, 'something-new')
   assert.equal(state('one').run, 'first')
-  assert.deepEqual(shell('two', 'ls', folder), {})
+  assert.deepEqual(shell('two', 'git status', folder), {})
   assert.equal(runJson(folder, 'second').stage, 'multi-unit-plan')
   assert.equal(state('two').run, 'second')
 })
@@ -237,29 +205,9 @@ test('a command the hook already carried out leaves no second copy, and the end 
   prompt('d1', '/agent-os-beta:work change a', folder)
   begin('d1', FEATURE('once'), folder)
   cli(['begin', '--journey', 'something-new', '--stage', 'feature', '--run', 'once'], folder, 'd1')
-  assert.deepEqual(fs.readdirSync(process.env.AGENT_OS_BETA_STATE).filter((name) => name.startsWith('pending-') && name.includes('d1')), [])
+  assert.equal(JSON.parse(cli(['receipt', '--run', 'once', '--stage', 'feature'], folder, 'd1')).requestId, runJson(folder, 'once').hookReceipt.requestId)
   tool('d1', 'Edit', { file_path: 'a.txt' }, folder)
   assert.throws(() => cli(['end'], folder, 'd1'), /no current evidence report/)
-})
-
-test('a host that gives the shell no session id: the command is taken by the session whose shell call was running', () => {
-  const { folder } = repository()
-  const codex = (session, name, input) => handle({ hook_event_name: 'PreToolUse', session_id: session, turn_id: 't', tool_name: name, tool_input: input, cwd: folder })
-  const patch = { input: '*** Begin Patch\n*** Update File: a.txt\n*** End Patch\n' }
-  prompt('c1', '$work change a', folder)
-  prompt('c2', '$work change b', folder)
-  assert.ok(denied(codex('c1', 'apply_patch', patch)))
-  assert.throws(() => cli(['begin', '--journey', 'no-such', '--stage', 'feature', '--run', 'x'], folder, null))
-  codex('c2', 'shell', { command: ['ls'] })
-  codex('c1', 'shell', { command: ['bash', '-lc', 'node "$G" begin ...'] })
-  cli(['begin', '--journey', 'something-new', '--stage', 'feature', '--run', 'loose'], folder, null)
-  // A begin with no run name could be anyone's. It is never taken.
-  cli(['begin', '--journey', 'something-new', '--stage', 'prototype'], folder, null)
-  assert.deepEqual(codex('c2', 'apply_patch', patch).hookSpecificOutput?.permissionDecision, 'deny')
-  assert.deepEqual(codex('c1', 'apply_patch', patch), {})
-  assert.equal(runJson(folder, 'loose').stage, 'feature')
-  assert.equal(state('c1').run, 'loose')
-  assert.equal(state('c2').run, undefined)
 })
 
 test('a report is stamped on the worktree the run changed, and says so when that worktree is removed', () => {
@@ -423,7 +371,7 @@ test('a worktree the run makes is the run\'s, also by a relative path or with it
 })
 
 test('a baseline stops holding edits when a stage with none begins, and a test file named as the baseline is never held', () => {
-  const { folder } = repository()
+  const { folder, linked } = repository()
   const baseline = path.join(folder, '.agent-os', 'evidence', 'leave', 'baseline')
   fs.mkdirSync(baseline, { recursive: true })
   fs.writeFileSync(path.join(baseline, 'pin.txt'), 'pinned\n')
@@ -432,22 +380,12 @@ test('a baseline stops holding edits when a stage with none begins, and a test f
   shell('x1', 'node "C:/x/scripts/gate.mjs" begin --journey none --stage none', folder)
   fs.appendFileSync(path.join(baseline, 'pin.txt'), 'more\n')
   assert.deepEqual(tool('x1', 'Edit', { file_path: 'a.txt' }, folder), {})
-  prompt('x2', '/agent-os-beta:work fix the bug', folder)
-  fs.writeFileSync(path.join(folder, 'repro.test.js'), 'fails\n')
-  begin('x2', '--journey it-is-broken --stage bug-fix --run repro --baseline repro.test.js', folder)
-  fs.writeFileSync(path.join(folder, 'repro.test.js'), 'fails differently\n')
-  assert.deepEqual(tool('x2', 'Edit', { file_path: 'a.txt' }, folder), {})
-})
-
-test('a command from a shell whose session has no run is left for that session and taken by no other', () => {
-  const { folder } = repository()
-  const codex = (session, name, input) => handle({ hook_event_name: 'PreToolUse', session_id: session, turn_id: 't', tool_name: name, tool_input: input, cwd: folder })
-  prompt('y1', '$work change a', folder)
-  codex('y1', 'shell', { command: ['ls'] })
-  cli(['begin', '--journey', 'something-new', '--stage', 'feature', '--run', 'stolen'], folder, 'nobody')
-  codex('y1', 'shell', { command: ['ls'] })
-  assert.equal(state('y1').run, undefined)
-  assert.equal(fs.existsSync(path.join(folder, '.agent-os', 'evidence', 'stolen')), false)
+  const fix = linked('repro')
+  prompt('x2', '/agent-os-beta:work fix the bug', fix)
+  fs.writeFileSync(path.join(fix, 'repro.test.js'), 'fails\n')
+  begin('x2', '--journey it-is-broken --stage bug-fix --run repro --baseline repro.test.js', fix)
+  fs.writeFileSync(path.join(fix, 'repro.test.js'), 'fails differently\n')
+  assert.deepEqual(tool('x2', 'Edit', { file_path: 'a.txt' }, fix), {})
 })
 
 test('a second stage begun in a way the hook cannot read is carried out, not taken for the first', () => {

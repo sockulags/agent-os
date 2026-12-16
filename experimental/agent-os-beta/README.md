@@ -31,7 +31,7 @@ This folder is not part of the published package. `npm` ships `cli/`, `plugins/`
 - Without the hook, runs skipped the playbook, the baseline, and the subagent, although the entry told them to. Text was not enough.
 - Earlier runs used mandatory delegation. The revised entry lets the coordinator implement a bounded edit and reserves independent review for consequential changes.
 - The first real run delivered an e-forms epic in four units and one pull request. It showed that a count of refused stops must start again after a stop that passes, and that a review of the whole branch after the last unit finds faults the unit reviews miss.
-- Sessions that ran side by side in e-forms showed three faults. A run counted the changes of every worktree of the repository. A gate command from one session reached another session's run. A run in a linked worktree kept its evidence in that worktree. All three are fixed. A run now counts only the worktrees it touched, a gate command reaches the session that sent it, and every run keeps its files in the main checkout.
+- Parallel sessions use distinct host identities and reserve their own Git worktrees. See the session rules below.
 - Nobody read `report.html`. `summary.md` is now the report, and the page is built only with `--html`.
 - The video scripts of this package grew into a recorder of their own. `agent-video` replaced them on 2026-12-02. It adds a pointer, checks that stop the recording, a frame per step to review, and a GIF. The report reads its `run.json`.
 
@@ -95,6 +95,14 @@ Then give it a goal:
 ```
 /agent-os-beta:work how does the Stop hook decide to block a turn? don't change any code.
 ```
+
+## Sessions and parallel work
+
+Before parallel writes, give each independent task its own Git branch and worktree outside the primary checkout, across Codex, Claude Code and Gemini Antigravity. Check existing worktrees first. Reuse only a worktree dedicated to this task. If another session uses the checkout or ownership is uncertain, create a sibling worktree before editing. Set the working directory for every command and edit to that worktree. Keep shared evidence in the main checkout under a unique run name. Read-only inspection needs no worktree.
+
+The gate reads `CODEX_THREAD_ID` or `CLAUDE_CODE_SESSION_ID`. The Antigravity adapter maps `conversationId` to a Gemini session. Without a native shell ID, use `AGENT_OS_BETA_HOST` and `AGENT_OS_BETA_SESSION` from the opening hook for that invocation only. A missing, conflicting or unknown identity cannot enqueue a request. Old unowned requests are ignored. Start a fresh session after upgrading.
+
+A request belongs to one host, session and prompt. A receipt must match the current request ID, session, run and stage. Reuse an existing run through explicit resume. For separate tasks choose distinct run names. The gate checks edit paths and shell working directories. Shell scripts can access paths the hook cannot see. Use the actual worktree as the process working directory. Worktree reservations expire after one hour of inactivity or when the session ends.
 
 ## Try it in Codex
 
@@ -161,6 +169,9 @@ skills/work/principles/       one file per principle
 skills/work/guides/           the forms a guide must hold
 scripts/gate.mjs              the hook
 scripts/gate-command.mjs      reads a gate command and the files of an edit from a tool call
+scripts/agy-hook.mjs          maps Gemini Antigravity events to the gate
+scripts/gate-session.mjs      binds shell requests and receipts to a host session
+scripts/gate-worktree.mjs     reserves Git worktrees for parallel sessions
 scripts/gate-store.mjs        reads and writes the session state, the run log and run.json
 scripts/user-decisions.mjs    reads a user decision from a prompt and keeps its stored copy
 scripts/run-folder.mjs        where a run keeps its files, and which worktree a path is in

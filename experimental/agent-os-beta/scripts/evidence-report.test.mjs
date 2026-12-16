@@ -313,7 +313,7 @@ test('check fails once the code or evidence.json changes after the report was bu
   write(folder, { claims: [claim()] })
   build(folder)
   assert.match(check(folder), /^[0-9a-f]{40} [0-9a-f]{12}$/)
-  const earlier = new Date(Date.now() - 5000)
+  const earlier = new Date(fs.statSync(path.join(folder, 'evidence.json')).mtimeMs - 5000)
   fs.utimesSync(path.join(folder, 'summary.md'), earlier, earlier)
   assert.throws(() => check(folder), /evidence\.json changed after the report was built/)
   build(folder)
