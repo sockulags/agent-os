@@ -27,6 +27,10 @@ Never merge, deploy, delete data, force push a shared branch, message others or 
 
 ## Start and resume
 
+Before parallel writes, give each independent task its own Git branch and worktree outside the primary checkout, across Codex, Claude Code and Gemini Antigravity. Check existing worktrees first. Reuse only a worktree dedicated to this task. If another session uses the checkout or ownership is uncertain, create a sibling worktree before editing. Set the working directory for every command and edit to that worktree. Keep shared evidence in the main checkout under a unique run name. Read-only inspection needs no worktree.
+
+Use the host session ID. When the shell lacks it, use only the host and session values from this chat’s opening hook for each gate command. If the hook did not supply a binding or the receipt fails, stop before editing. Never copy a session ID from another chat or a state file.
+
 1. Choose the first needed stage below. Read its playbook. For a review alone use `--journey none --stage none`. Track remaining work in the host task list when several steps depend on each other.
 2. Use one evidence folder under `.agent-os/evidence/<run>/` in the main checkout, including work in linked worktrees. Before `bug-fix`, `perf-issue`, `hillclimb`, `refactoring` or `visual-parity`, finish the relevant capture in `baseline/`. Capture every view that must remain identical before the first edit.
 3. Run `node <plugin>/scripts/gate.mjs begin --journey <name> --stage <stage> --run <short-name> --check "saved setting survives restart"`. Replace the example with a short observable result in your own words. Use plain text without shell syntax or secrets. Add `--baseline <path>` for the five stages above.

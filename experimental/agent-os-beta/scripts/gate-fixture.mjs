@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
+for (const key of ['AGENT_OS_BETA_SESSION', 'AGENT_OS_BETA_HOST', 'CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID']) delete process.env[key]
 process.env.AGENT_OS_BETA_STATE = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-state-'))
 process.env.AGENT_OS_BETA_LOG = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gate-log-')), 'runs.jsonl')
 const { handle, parseCommand, editedPaths, scanTranscript, runsSinceReview, unreviewed, untidied, closeRun } = await import('./gate.mjs')
@@ -12,12 +13,18 @@ const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-cwd-'))
 const script = path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), 'gate.mjs')
 const denied = (output) => output.hookSpecificOutput?.permissionDecision === 'deny'
 const reason = (output) => output.hookSpecificOutput?.permissionDecisionReason ?? ''
-const prompt = (session, text, at = cwd) => handle({ hook_event_name: 'UserPromptSubmit', session_id: session, prompt: text, cwd: at })
-const tool = (session, name, input, at = cwd) => handle({ hook_event_name: 'PreToolUse', session_id: session, tool_name: name, tool_input: input, cwd: at })
+const codex = new Set()
+const event = session => ({ session_id: session, ...(codex.has(session) ? { turn_id: 't' } : {}) })
+const prompt = (session, text, at = cwd, host = 'claude') => {
+  if (host === 'codex') codex.add(session)
+  else codex.delete(session)
+  return handle({ hook_event_name: 'UserPromptSubmit', ...event(session), prompt: text, cwd: at })
+}
+const tool = (session, name, input, at = cwd) => handle({ hook_event_name: 'PreToolUse', ...event(session), tool_name: name, tool_input: input, cwd: at })
 const tasks = (session, name = 'TaskCreate') => tool(session, name, { subject: 'playbooks/feature.md' })
 const gate = (session, rest, at = cwd) => tool(session, 'Bash', { command: `node "C:/x/scripts/gate.mjs" ${rest}` }, at)
 const begin = (session, rest, at = cwd) => (tasks(session), gate(session, `begin ${rest}`, at))
-const stop = (session, at = cwd, more = {}) => handle({ hook_event_name: 'Stop', session_id: session, cwd: at, ...more })
+const stop = (session, at = cwd, more = {}) => handle({ hook_event_name: 'Stop', ...event(session), cwd: at, ...more })
 const FEATURE = (run) => `--journey something-new --stage feature --run ${run}`
 const { build, check } = await import('./evidence-report.mjs')
 const runJson = (at, run) => JSON.parse(fs.readFileSync(path.join(at, '.agent-os', 'evidence', run, 'run.json'), 'utf8'))

@@ -147,7 +147,7 @@ test('a real command the hook cannot read registers through the shell command', 
   const line = `echo starting \\; true; node gate.mjs begin --journey something-new --stage feature --run ${session} --check "toast shows"`
   assert.equal(parseCommand(line), null)
   tool(session, 'Bash', { command: line }, folder)
-  const output = execFileSync(process.execPath, [script, 'begin', '--journey', 'something-new', '--stage', 'feature', '--run', session, '--check', 'toast shows'], { cwd: folder, env: { ...process.env, AGENT_OS_BETA_SESSION: session }, encoding: 'utf8' })
+  const output = execFileSync(process.execPath, [script, 'begin', '--journey', 'something-new', '--stage', 'feature', '--run', session, '--check', 'toast shows'], { cwd: folder, env: { ...process.env, CLAUDE_CODE_SESSION_ID: session }, encoding: 'utf8' })
   assert.match(output, /pending/)
   tool(session, 'Read', { file_path: 'a.txt' }, folder)
   assert.equal(runJson(folder, session).acceptance, 'toast shows')
@@ -161,6 +161,6 @@ test('the shell command agrees with the hook on a check with quotes', () => {
   const args = ['begin', '--journey', 'something-new', '--stage', 'feature', '--run', session, '--check', 'toast shows "Saved"']
   tool(session, 'Bash', { command: `node gate.mjs begin --journey something-new --stage feature --run ${session} --check 'toast shows "Saved"'` }, folder)
   assert.equal(runJson(folder, session).acceptance, 'toast shows "Saved"')
-  const output = execFileSync(process.execPath, [script, ...args], { cwd: folder, env: { ...process.env, AGENT_OS_BETA_SESSION: session }, encoding: 'utf8' })
+  const output = execFileSync(process.execPath, [script, ...args], { cwd: folder, env: { ...process.env, CLAUDE_CODE_SESSION_ID: session }, encoding: 'utf8' })
   assert.match(output, /registered by the hook/)
 })

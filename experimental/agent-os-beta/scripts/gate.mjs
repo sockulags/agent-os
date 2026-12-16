@@ -26,10 +26,12 @@
 import { commandText, readJson2, roleOf, scanTranscript, SUBAGENT_TOOLS } from './transcript.mjs'
 export { scanTranscript }
 import { decisionPath, nearDecision, snapshot, userDecision } from './user-decisions.mjs'
-import { argValue, commandFromArgs, editedPaths, parseCommand, sameCommand } from './gate-command.mjs'
+import { argValue, commandFromArgs, editedPaths, parseCommand } from './gate-command.mjs'
 export { editedPaths, parseCommand }
 import { evidenceAt, folderOf, logFile, readJson, readRaw, readState, runFile, stateDir, stateFile, writeJson, writeState } from './gate-store.mjs'
-import { createHash } from 'node:crypto'
+import { alreadyApplied, enqueue, identity, registerRun, registration, runConflict, sessionError, superseded, shellIdentity, takeRequest } from './gate-session.mjs'
+import { claimTree, discardForeignStamp, initialLease, occupied, shellAccess } from './gate-worktree.mjs'
+import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -66,8 +68,6 @@ function builderBrief(call, state, home) {
 }
 const isTaskTool = (name) => /^(TaskCreate|TaskUpdate|TodoWrite)$/.test(name ?? '') || /update_plan$/.test(name ?? '')
 const STOP_BLOCK_LIMIT = 2
-// A gate command nobody picked up is dropped after this long.
-const PENDING_KEPT_MS = 10 * 60 * 1000
 const REVIEW_AFTER = 5
 
 export const JOURNEYS = {
@@ -127,7 +127,7 @@ function touch(state, tops) {
 }
 
 // A session that began under an older hook holds a stamp for every worktree and no list of its own. It is judged on all of them.
-const ownTrees = (state) => state.touched ?? Object.keys(state.stamps ?? {})
+const ownTrees = (state) => (state.touched ?? Object.keys(state.stamps ?? {})).filter(top => !state.binding || !occupied(top, state))
 
 // A worktree that changed and was then removed stays in the list, since its change still needs a report.
 function changedTrees(state) {
@@ -236,13 +236,19 @@ export function judge(command, home, run = null, cwd = home) {
 function refusal(command, state, home, input) {
   // A stored acceptance check replaces the task list for the entire run, including a resume.
   const starts = command.verb === 'begin' || command.verb === 'resume'
+  if (!starts && command.run && command.run !== state.run) return 'This command must name the current run.'
   const name = command.run ?? state.run
   const existing = starts && name ? readJson(runFile(home, name)) : null
+  const conflict = starts && runConflict(command, state, existing)
+  if (conflict) return conflict
   const needsTasks = starts && !(existing ? existing.acceptance : command.check)
   if (needsTasks && !input.turn_id && !state.tasks && !command.noTaskList) return TASK_LIST_FIRST
   const current = state.run ? readJson(runFile(home, state.run)) : null
   if (starts && name !== state.run && current?.decisionRevision && current.open !== false && current.closedBy !== 'user') {
     return `The user revised the run ${state.run}, so it holds the session also while paused. Resume it and end it with a current verified evidence report, or ask the user to close it without verification, before another run begins.`
+  }
+  if (starts && state.run && name !== state.run && !state.closed && !state.ended && current?.open && !current.paused) {
+    return 'This session already has an active run. End or pause it before changing runs.'
   }
   if (command.verb !== 'end') return null
   if (state.run && !current && readRaw(decisionPath(stateDir(), runFile(home, state.run)))) return 'The run metadata is missing or damaged.'
@@ -277,11 +283,19 @@ function unopenedPrinciples(input, home, name, seen) {
 
 // Carries a gate command out on the session's state and the run's file.
 function apply(session, state, command, home, cwd, input) {
+  return registerRun(home, command.run ?? state.run, command, state, () => commitStage(session, state, command, home, cwd, input))
+}
+
+function commitStage(session, state, command, home, cwd, input) {
   const now = new Date().toISOString()
   if (command.verb === 'end') return save(session, { ...state, ending: true })
   if (command.verb === 'last-unit') {
     writeJson(runFile(home, state.run), { ...readJson(runFile(home, state.run)), lastUnit: true })
     return state
+  }
+  if (state.phase === 'open') {
+    const touched = ownTrees(state).filter(top => !claimTree(top, state))
+    state = { ...state, touched }
   }
   const name = command.run ?? state.run
   const file = runFile(home, name)
@@ -301,10 +315,11 @@ function apply(session, state, command, home, cwd, input) {
   const baseline = command.verb === 'resume' || interrupts ? (state.baseline ?? null) : captured ? { path: target, mark: baselineMark(target) } : null
   // A run the close command closed is held to the stop rule again once a session begins or resumes it.
   const { worktrees: _old, closedBy: _closedBy, closedAt: _closedAt, outcome: _outcome, ...kept } = run
-  const hookReceipt = { stage: command.stage ?? run.stage, event: input.hook_event_name, at: now }
+  const requestId = command.requestId ?? randomUUID()
+  const hookReceipt = { host: state.host, owner: session, requestId, stage: command.stage ?? run.stage, event: input.hook_event_name, at: now }
   writeJson(decisionPath(stateDir(), file), snapshot(kept))
   writeJson(file, { ...kept, open: true, hookReceipt, trees: treesOfRun(kept.trees, { ...state, run: name }) })
-  return save(session, { ...state, phase: 'begun', run: name, ending: false, closed: false, baseline })
+  return save(session, { ...state, requestId, phase: 'begun', run: name, ending: false, ended: false, closed: false, baseline })
 }
 function save(session, state) {
   writeState(session, state)
@@ -327,53 +342,15 @@ function recordTrees(state, home) {
   if (JSON.stringify(trees) !== JSON.stringify(run.trees ?? {}) || changed.length !== (run.changed ?? []).length) writeJson(file, { ...run, trees, changed })
 }
 
-// The gate command leaves a file when the hook could not read the command's text, such as a path held in a
-// shell variable. The file sits beside the session's state and carries the session's id, so only that
-// session's hook takes it. A host that gives the shell no session id leaves a file with no owner.
 const sessionKey = (session) => String(session).replace(/[^\w-]/g, '_')
-const pendingFile = (session) => path.join(stateDir(), `pending-${sessionKey(session)}.json`)
-const loosePending = () => (fs.existsSync(stateDir()) ? fs.readdirSync(stateDir()).filter((name) => /^pending-any-.*\.json$/.test(name)).map((name) => path.join(stateDir(), name)) : [])
-
-// A file with no owner is taken only by the session of the same project whose shell call was the last to
-// start before it was written. A begin with no run name could be anyone's, so it is never taken.
-function looseFor(state, home) {
-  if (!state.shellAt) return null
-  const others = fs.readdirSync(stateDir()).filter((name) => name.endsWith('.json') && !name.startsWith('pending-')).map((name) => readJson(path.join(stateDir(), name))).filter((other) => other?.home === state.home && other.shellAt > state.shellAt)
-  for (const file of loosePending()) {
-    const command = readJson(file)
-    if (!command || Date.now() - Date.parse(command.at) > PENDING_KEPT_MS) fs.rmSync(file, { force: true })
-    else if (command.top === slash(home) && command.at >= state.shellAt && !others.some((other) => other.shellAt <= command.at) && !(command.verb === 'begin' && !command.run)) return file
-  }
-  return null
-}
-
-
-function registration(home, name, stage) {
-  const run = readJson(runFile(home, name))
-  const receipt = run?.hookReceipt
-  if (!run?.open || receipt?.stage !== stage) return null
-  const requested = (fs.existsSync(stateDir()) ? fs.readdirSync(stateDir()) : [])
-    .filter((file) => file.startsWith('pending-'))
-    .map((file) => readJson(path.join(stateDir(), file)))
-    .some((pending) => pending?.run === name && pending.top === slash(home)
-      && (pending.stage === stage || pending.verb === 'resume')
-      && Date.now() - Date.parse(pending.at) <= PENDING_KEPT_MS)
-  return requested ? null : receipt
-}
 
 function takePending(session, state, home, input) {
-  const own = pendingFile(session)
-  const file = fs.existsSync(own) ? own : looseFor(state, home)
-  if (!file) return state
-  const command = readJson(file)
-  fs.rmSync(file, { force: true })
-  if (!command || command.at < state.openedAt || judge(command, home, state.run, command.cwd ?? home)) return state
-  // The hook already carried this command out when it could read the shell line.
-  if (sameCommand(state.applied && parseCommand(state.applied), command) && state.appliedAt > Date.parse(command.at) - 60000) return state
+  const command = takeRequest(session, state)
+  if (!command || judge(command, home, state.run, command.cwd ?? home)) return state
   // The shell already told the agent this command was noted, so it is judged as the shell judged it, with no transcript.
   // What only the transcript shows is asked by the stop, which can say so.
   if (refusal(command, state, home, { ...input, transcript_path: undefined })) return state
-  return apply(session, state, command, home, command.cwd ?? home, input)
+  return apply(session, state, command, home, command.cwd ?? home, input).state ?? state
 }
 
 // A run that changed code needs a reviewer that did not write it. A host with no readable transcript is not judged.
@@ -521,12 +498,12 @@ const NO_DECISION =
 // Only the end command closes the run for the reminder.
 const inBegunRun = (session) => {
   const state = readState(session)
-  return state?.phase === 'begun' && Boolean(state.run) && !state.closed
+  return state?.phase === 'begun' && Boolean(state.run) && !state.closed && !superseded(state)
 }
 
 function waitForNewRun(session, state, cwd) {
   const tops = ownTrees(state)
-  const fresh = { phase: 'open', openedAt: new Date().toISOString(), home: state.home, trees: { list: worktrees(cwd) }, stamps: Object.fromEntries(tops.map((top) => [top, treeStamp(top)])), touched: tops }
+  const fresh = { phase: 'open', owner: session, host: state.host, binding: randomUUID(), openedAt: new Date().toISOString(), home: state.home, trees: { list: worktrees(cwd) }, stamps: Object.fromEntries(tops.map((top) => [top, treeStamp(top)])), touched: tops }
   writeState(session, fresh)
   return fresh
 }
@@ -560,11 +537,14 @@ function decide(session, input, decision) {
   return context('User decision recorded. Read run.json again. Rerun the affected checks and rebuild evidence with decisionRevision ' + revision + '.')
 }
 
-export function handle(input) {
-  const session = input.session_id
+export function handle(input, host = input.turn_id ? 'codex' : 'claude') {
+  const session = identity(host, input.session_id)
+  input = { ...input, session_id: session }
   if (!session) return allow()
   markAlive(session)
-  const cwd = input.cwd ?? process.cwd()
+  const base = input.cwd ?? process.cwd()
+  const workdir = input.tool_input?.workdir ?? input.tool_input?.cwd
+  const cwd = typeof workdir === 'string' && workdir ? path.resolve(base, workdir) : base
   if (input.hook_event_name === 'UserPromptSubmit') {
     if (typeof input.prompt !== 'string' || input.agent_id || input.agent_type || input.tool_input || input.tool_name || (input.role && input.role !== 'user')) return allow()
     const prompt = input.prompt.trim()
@@ -577,14 +557,12 @@ export function handle(input) {
     }
     const list = worktrees(cwd)
     const home = list[0]
-    const here = treeOf(cwd, list)
-    for (const name of fs.existsSync(stateDir()) ? fs.readdirSync(stateDir()).filter((item) => item.startsWith('pending-')) : []) {
-      const file = path.join(stateDir(), name)
-      if (Date.now() - (Date.parse(readJson(file)?.at ?? '') || 0) > PENDING_KEPT_MS) fs.rmSync(file, { force: true })
-    }
-    // The folder the session stands in is the run's from the start. The agent's own shell works there.
+    const candidate = treeOf(cwd, list)
+    const opening = initialLease(candidate)
+    const binding = randomUUID()
+    const here = candidate && !occupied(candidate, { owner: session, binding }) ? candidate : null
     writeState(session, {
-      phase: 'open',
+      phase: 'open', owner: session, host, binding, opening,
       initialGoal: prompt.replace(CODEX_MENTION, '').replace(COMMAND, '').trim(),
       openedAt: new Date().toISOString(),
       home,
@@ -595,10 +573,15 @@ export function handle(input) {
     const open = openRuns(home).map((run) => `${run.id} (${run.journey}, stage ${run.stage})`)
     const resume = open.length ? ` Runs still open in this project: ${open.join(', ')}. To go on with one, run: node "${script}" resume --run <short-name>.` : ''
     const review = runsSinceReview() >= REVIEW_AFTER ? ` ${runsSinceReview()} runs have ended since the package was last reviewed. End your reply with one line that says a review is due. Start nothing for it yourself.` : ''
-    return context(`[agent-os-beta] A run is open. Edits are refused until it has begun. ${HOW_TO_BEGIN} The run keeps its evidence in ${path.join(evidenceAt(home), '<short-name>')}, in the main checkout, also when the work is in another worktree.${resume}${review}`)
+    const parallel = candidate && !here ? ' Another session uses this checkout. Create a separate Git worktree before editing.' : ''
+    const fallback = ' If the shell has no host ID, set AGENT_OS_BETA_HOST=' + host + ' and AGENT_OS_BETA_SESSION=' + (host === 'claude' ? session : session.slice(host.length + 1)) + ' for gate commands in this chat only.'
+    return context(`[agent-os-beta] A run is open.${parallel}${fallback} Edits are refused until it has begun. ${HOW_TO_BEGIN} The run keeps its evidence in ${path.join(evidenceAt(home), '<short-name>')}, in the main checkout, also when the work is in another worktree.${resume}${review}`)
   }
-  const found = readState(session)
-  if (!found) return allow()
+  const saved = readState(session)
+  if (!saved) return allow()
+  const found = discardForeignStamp(saved.home ? saved : { ...saved, home: mainTop(cwd) })
+  if (found !== saved) writeState(session, found)
+  if (superseded(found)) return input.hook_event_name === 'PreToolUse' ? deny('Another session resumed this run. Start a new run before editing.') : allow()
   const home = found.home ?? mainTop(cwd)
   const stored = found.run && readJson(runFile(home, found.run))?.closedBy === 'user' ? waitForNewRun(session, found, cwd) : found
   const taken = takePending(session, stored, home, input)
@@ -625,24 +608,29 @@ export function handle(input) {
     const text = commandText(input.tool_input)
     const command = parseCommand(text)
     if (command) {
+      if (/[;&|<>\r\n]/.test(text)) {
+        const list = worktrees(cwd)
+        const conflict = shellAccess(text, treeOf(cwd, list), treesNamed(text, list), taken)
+        if (conflict) return deny(conflict)
+      }
       const problem = judge(command, home, taken.run, cwd) ?? refusal(command, taken, home, input)
       if (problem) return deny(problem)
       const started = Date.now()
-      const shellAt = new Date(started).toISOString()
-      apply(session, { ...taken, applied: text, appliedAt: started, shellAt }, command, home, cwd, input)
-      return allow()
+      const result = apply(session, { ...taken, applied: text, appliedAt: started }, command, home, cwd, input)
+      return result.problem ? deny(result.problem) : allow()
     }
-    const state = withTrees(taken, cwd, text)
+    const state = withTrees(taken.applied ? { ...taken, applied: null } : taken, cwd, text)
     const here = treeOf(cwd, state.trees.list)
     // A shell command cannot be judged before it runs. The next call sees what the last one changed.
-    const first = here ? state.stamps?.[slash(here)] : null
+    const first = here && !occupied(here, state) ? state.stamps?.[slash(here)] : null
     if (state.phase === 'open' && !state.early && first != null && treeStamp(here) !== first) {
       writeState(session, { ...state, early: true })
       return deny(`A file changed before this run began. Undo that change, begin the run, then make the change again. ${HOW_TO_BEGIN}`)
     }
-    const named = touch(state, [here, ...treesNamed(text, state.trees.list)])
-    // A host that gives the shell no session id leaves a gate command with no owner. The time of this call tells whose it is.
-    keep(input.turn_id ? { ...named, shellAt: new Date().toISOString() } : named)
+    const named = treesNamed(text, state.trees.list)
+    const problem = shellAccess(text, here, named, state)
+    if (problem) return deny(problem)
+    keep(touch(state, [here, ...named].filter(top => top && !occupied(top, state))))
     return allow()
   }
   if (!EDIT_TOOLS.has(input.tool_name)) return allow()
@@ -657,6 +645,11 @@ export function handle(input) {
   if (stray) return deny(`This file is in the evidence folder of the worktree ${stray}. The run keeps its evidence in ${state.run ? folderOf(home, state.run) : path.join(evidenceAt(home), '<run>')}, in the main checkout. Write it there.`)
   if (places.length && places.every((spot) => spot.where === 'evidence')) return allow()
   if (state.phase !== 'begun') return deny(`This run has not begun, so no file may change yet. ${HOW_TO_BEGIN}`)
+  const tops = places.length ? places.filter(p => p.where !== 'evidence').map(p => p.top) : [treeOf(cwd, state.trees.list)]
+  for (const top of new Set(tops)) {
+    const problem = claimTree(top, state)
+    if (problem) return deny(problem)
+  }
   if (places.length && places.every((spot) => spot.where !== 'code')) return allow()
   if (state.baseline && baselineMark(state.baseline.path) !== state.baseline.mark) {
     return deny(`The baseline ${state.baseline.path} changed after the stage began, so it was still being written or was captured again. Wait until it is complete, then run the begin command for this stage again.`)
@@ -804,22 +797,17 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const [mode, ...args] = process.argv.slice(2)
   const cwd = process.cwd()
   if (['begin', 'resume', 'end', 'last-unit'].includes(mode)) {
-    const text = `gate.mjs ${mode} ${args.join(' ')}`
     const command = commandFromArgs(mode, args)
-    // The host gives the shell the session's id. With it the command is judged on the session's own state,
-    // from whichever folder it was run in, and only that session's hook takes it.
-    const session = process.env.AGENT_OS_BETA_SESSION ?? process.env.CLAUDE_CODE_SESSION_ID ?? null
+    const session = shellIdentity()
     const state = session ? readState(session) : null
-    const home = state?.home ?? mainTop(cwd)
-    // The hook already carried the command out when it could read the shell line.
-    const done = sameCommand(state?.applied && parseCommand(state.applied), command) && Date.now() - state.appliedAt < 60000
-    const problem = done ? null : state ? (judge(command, home, state.run, cwd) ?? refusal(command, state, home, {})) : mode === 'begin' || mode === 'resume' ? judge(command, home, command.run ?? 'unknown', cwd) : null
+    const home = state?.home
+    const done = alreadyApplied(state, command)
+    const problem = sessionError(session, state) ?? (done ? null : judge(command, home, state.run, cwd) ??
+      refusal(command, state, home, state.host === 'claude' ? {} : { turn_id: true }) ?? enqueue(session, state, command, cwd))
     if (problem) {
       console.error(`[agent-os-beta] ${problem}`)
       process.exitCode = 1
     } else {
-      const file = session ? pendingFile(session) : path.join(stateDir(), `pending-any-${process.pid}-${Date.now()}.json`)
-      if (!done) writeJson(file, { ...command, text, cwd, top: slash(home), at: new Date().toISOString() })
       const name = command.run ?? state?.run
       const where = mode === 'begin' && name ? ` The run's folder is ${folderOf(home, name)}.` : ''
       const answers = mode === 'end' && name && !readJson(runFile(home, name))?.acceptance && fs.existsSync(path.join(folderOf(home, name), 'evidence.json')) ? ` The run's answers to its principles are in ${path.join(folderOf(home, name), 'evidence.json')}. Put them in the reply too.` : ''
@@ -829,7 +817,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     }
   } else if (mode === 'close') {
     const name = argValue(args, 'run')
-    const self = process.env.AGENT_OS_BETA_SESSION || process.env.CLAUDE_CODE_SESSION_ID || null
+    const self = shellIdentity()
     const problem = typeof name === 'string' ? closeRun(mainTop(cwd), name, { force: argValue(args, 'force') === true, self }) : 'close needs --run <short-name>.'
     if (problem) {
       console.error(`[agent-os-beta] ${problem}`)
@@ -846,8 +834,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       console.error('receipt needs --run <short-name> and --stage <playbook>.')
       process.exitCode = 2
     } else {
-      const home = mainTop(cwd)
-      const receipt = registration(home, name, stage)
+      const session = shellIdentity()
+      const state = session && readState(session)
+      const home = state?.home
+      const receipt = registration(session, state, name, stage)
       if (!receipt) {
         console.error(`[agent-os-beta] No hook acknowledgement for run "${name}", stage "${stage}". Inspect the loaded and trusted hooks before treating the run as registered.`)
         process.exitCode = 1
@@ -864,7 +854,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     try {
       const input = JSON.parse(raw || '{}')
       if (process.env.AGENT_OS_BETA_DEBUG) fs.appendFileSync(process.env.AGENT_OS_BETA_DEBUG, `${JSON.stringify(input)}\n`)
-      output = handle(input)
+      const codex = args.includes('--agent-os-beta') || input.turn_id || process.env.CODEX_THREAD_ID === input.session_id
+      output = handle(input, codex ? 'codex' : 'claude')
     } catch (error) {
       // A broken hook must not block the user's work.
       output = { systemMessage: `agent-os-beta gate failed and was skipped: ${error.message}` }

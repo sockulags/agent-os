@@ -33,6 +33,8 @@ This file replaces the Agent OS global policy block while the user tests the bet
 
 ## Work in a repository
 
+- Before parallel writes, give each independent task its own Git branch and worktree outside the primary checkout, across Codex, Claude Code and Gemini Antigravity. Check existing worktrees first. Reuse only a worktree dedicated to this task. If another session uses the checkout or ownership is uncertain, create a sibling worktree before editing. Set the working directory for every command and edit to that worktree. Keep shared evidence in the main checkout under a unique run name. Read-only inspection needs no worktree.
+
 - Use the git identity the repository or the session has. Add no line that credits an AI.
 - Every repository keeps its own policy file: where plans live, the commands that verify the code, the conventions, and the traps. `skills/work/tools/record-lesson.md` adds to it when the user corrects a mistake that would come back.
 
