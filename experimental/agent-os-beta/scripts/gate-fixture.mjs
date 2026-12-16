@@ -35,13 +35,17 @@ function cleanupReceipt(folder) {
   return { none: 'No duplicated code', check: 'node --test', result: 'exit 0', text: 'cleanup.txt' }
 }
 
-function repository() {
+function repository({ commitDate } = {}) {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-repo-'))
   const run = (...args) => execFileSync('git', ['-C', folder, '-c', 'user.name=t', '-c', 'user.email=t@example.test', ...args], { stdio: 'ignore' })
   fs.writeFileSync(path.join(folder, 'a.txt'), 'one\n')
   run('init', '-q')
   run('add', '-A')
-  run('commit', '-q', '-m', 'first')
+  if (commitDate) {
+    execFileSync('git', ['-C', folder, '-c', 'user.name=t', '-c', 'user.email=t@example.test', 'commit', '-q', '-m', 'first'], {
+      env: { ...process.env, GIT_COMMITTER_DATE: commitDate, GIT_AUTHOR_DATE: commitDate }, stdio: 'ignore',
+    })
+  } else run('commit', '-q', '-m', 'first')
   return { folder, run }
 }
 
