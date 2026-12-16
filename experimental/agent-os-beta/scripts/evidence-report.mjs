@@ -450,7 +450,7 @@ ${renderSides(claim)}
 </section>`
 }
 
-const relativeUrl = (folder, file) => encodeURI(path.relative(folder, file).split(path.sep).join('/'))
+const relativeUrl = (folder, file) => path.relative(folder, file).split(path.sep).map(encodeURIComponent).join('/')
 const VIDEO_TYPES = { '.webm': 'video/webm', '.mp4': 'video/mp4', '.ogv': 'video/ogg', '.mov': 'video/quicktime' }
 
 function renderVideo(folder, video) {
