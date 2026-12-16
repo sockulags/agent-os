@@ -126,7 +126,8 @@ test('a live run cannot be taken over by reusing its name in another worktree', 
 })
 
 for (const pause of [false, true]) test('two early prompts keep changes separate when the writer ' + (pause ? 'pauses' : 'stays active'), () => {
-  const { folder, run } = repository()
+  // A commit in the opening second would count as work on the newly created tree.
+  const { folder, run } = repository({ commitDate: new Date(Date.now() - 3600_000).toISOString() })
   const a = client(folder, 'early')
   const b = client(folder, 'late', true)
   a.open('normalise')

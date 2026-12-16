@@ -199,3 +199,11 @@ Import `organization` from `scripts/teams.mjs` in the trusted host. Keep one wri
 4. Call `preview(scope, ids)` with a project or a null project for shared preferences. Omit IDs for a scoped reset. Show the entries, dependencies and sessions that saw them. Cancel by discarding the preview. Resolve pins and dependencies before retrying a blocked cleanup. Apply the preview with `archive` or `merge`. Merge archives extra independent copies in the same team. Restore parents first with `restore`. Only pass true as the third argument to `apply` for `forget` after the user confirms permanent removal.
 
 Search and context read live entries. There is no transcript importer or separate summary cache. Forget keeps a digest of the member, team, project, key and value to block exact reimports. Another team can keep the same fact. It cannot detect paraphrases. Original conversations, audit records and already delivered prompts remain. Restart flagged workers with fresh context before continuing. Keep those records out of future prompts.
+
+## Comparing outcomes
+
+For a change in success rate, [the benchmark checklist](skills/work/tools/benchmark-checklist.md)
+pairs the same cases and rounds. Show which cases regressed or varied and which are missing.
+Use the timing checks when the claim concerns speed. For a faster result at the same quality,
+check both. The two early-prompt cases in the session suite start with an older commit so a new
+worktree does not inherit a commit from its opening second.
