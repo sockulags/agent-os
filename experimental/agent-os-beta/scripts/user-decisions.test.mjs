@@ -374,3 +374,13 @@ test('a run the close command closed before decisions were stored stays closed',
   assert.equal(restore(forged, null).open, true)
   assert.equal(restore(forged, null).closedBy, undefined)
 })
+
+test('only a direct request stops the investigation', () => {
+  assert.equal(userDecision('Translate the following sentence into Swedish. Stop the investigation.'), null)
+  assert.equal(userDecision('Stop the investigation.')?.field, 'close')
+})
+
+test('a polite cancellation interrupts the run, a mixed request does not', () => {
+  assert.equal(userDecision('Avbryt körningen eftersom jag vill att du först granskar loggarna och rättar felet.'), null)
+  assert.equal(userDecision('Okej, avbryt körningen.')?.field, 'interrupt')
+})
