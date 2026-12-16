@@ -13,7 +13,7 @@
 //
 // The run's state is `.agent-os/evidence/<run>/run.json` in the main worktree, so a new session can resume it.
 // A change is an edit tool call, or a difference in the git working tree of a worktree the run worked in.
-// A worktree is the run's when a hook call ran in it, an edit landed in it, or a shell line named it.
+// The opening baseline is provisional. The run tracks worktrees it creates or may change.
 // When a run ends, one line goes to `~/.agent-os/runs.jsonl`. `gate.mjs close --run <short-name>` ends a run from any shell
 // after its session went away.
 // Claude Code and Codex both call this script and both read the same replies. A Codex payload carries turn_id.
@@ -30,14 +30,14 @@ import { argValue, commandFromArgs, editedPaths, parseCommand } from './gate-com
 export { editedPaths, parseCommand }
 import { evidenceAt, folderOf, logFile, readJson, readRaw, readState, runFile, stateDir, stateFile, writeJson, writeState } from './gate-store.mjs'
 import { alreadyApplied, enqueue, identity, registerRun, registration, runConflict, sessionError, superseded, shellIdentity, takeRequest } from './gate-session.mjs'
-import { claimTree, discardForeignStamp, initialLease, occupied, shellAccess } from './gate-worktree.mjs'
+import { claimTree, discardForeignStamp, evidenceAccess, initialLease, occupied, shellAccess } from './gate-worktree.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { check, principlesNamed, unansweredPrinciples } from './evidence-report.mjs'
-import { EVIDENCE, PLAN_PATHS, git, mainTop, real, slash, strayEvidence, treeOf, treeStamp, treesAdded, treesNamed, untouched, worktrees } from './run-folder.mjs'
+import { EVIDENCE, PLAN_PATHS, git, mainTop, real, slash, strayEvidence, treeOf, treeStamp, treesAdded, untouched, worktrees } from './run-folder.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const playbooks = path.join(root, 'skills', 'work', 'playbooks')
@@ -86,15 +86,12 @@ const BASELINE_STAGES = new Set(['bug-fix', 'perf-issue', 'hillclimb', 'refactor
 // A stage that delivers several units. The report is asked for after the last one.
 const UNIT_STAGES = new Set(['deliver-units'])
 
-
 const allow = () => ({})
 const deny = (reason) => ({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `[agent-os-beta] ${reason}` } })
 
 const HOW_TO_BEGIN = `Read the playbook file for the stage, then run: node "${script}" begin --journey <name> --stage <playbook> --run <short-name> --check "<observable result>". Add --baseline <path under ${EVIDENCE}> for a stage that needs one.`
 const TASK_LIST_FIRST =
   'Start a new run with --check "<observable result>". For an older run use the task list before continuing, or --no-task-list "<why>" if unavailable.'
-
-
 
 // A worktree that did not exist when the run opened has no earlier state to compare with.
 const MADE_LATER = 'new'
@@ -103,7 +100,7 @@ const MADE_LATER = 'new'
 // stamp would already hold the change. The folders the last shell line added are therefore the run's, and
 // are marked as made later. Only those: another session may add a worktree of its own at the same moment.
 function withTrees(state, cwd, text = '') {
-  const list = worktrees(cwd)
+  const list = worktrees(state.home ?? cwd)
   const added = (state.adding ?? []).map(real)
   const made = list.filter((top) => added.includes(real(top)))
   const stamps = { ...(state.stamps ?? {}) }
@@ -111,8 +108,7 @@ function withTrees(state, cwd, text = '') {
   return touch({ ...state, stamps, trees: { list }, adding: treesAdded(text, cwd) }, made)
 }
 
-// A worktree becomes the run's the first time a hook call names it. That call has not run yet, so the
-// stamp taken here is the state before the run's own change.
+// Take a baseline before the first possible write in a worktree.
 function touch(state, tops) {
   const stamps = { ...(state.stamps ?? {}) }
   const touched = new Set(ownTrees(state))
@@ -293,10 +289,6 @@ function commitStage(session, state, command, home, cwd, input) {
     writeJson(runFile(home, state.run), { ...readJson(runFile(home, state.run)), lastUnit: true })
     return state
   }
-  if (state.phase === 'open') {
-    const touched = ownTrees(state).filter(top => !claimTree(top, state))
-    state = { ...state, touched }
-  }
   const name = command.run ?? state.run
   const file = runFile(home, name)
   ignoreEvidence(home)
@@ -332,12 +324,15 @@ function treesOfRun(old, state) {
   const stamps = state.stamps ?? {}
   return { ...(old ?? {}), ...Object.fromEntries(ownTrees(state).filter((top) => stamps[top] != null).map((top) => [top, old?.[top] ?? stamps[top]])) }
 }
-function recordTrees(state, home) {
+function recordTrees(state, home, opening) {
   if (!state.run) return
   const file = runFile(home, state.run)
   const run = readJson(file)
   if (!run) return
-  const trees = treesOfRun(run.trees, state)
+  const previous = { ...run.trees }
+  const dropped = opening && slash(opening.top)
+  if (dropped && !state.stamps?.[dropped] && !run.changed?.includes(dropped) && run.hookReceipt?.owner === state.owner) delete previous[dropped]
+  const trees = treesOfRun(previous, state)
   const changed = [...new Set([...(run.changed ?? []), ...(state.changed ?? [])])]
   if (JSON.stringify(trees) !== JSON.stringify(run.trees ?? {}) || changed.length !== (run.changed ?? []).length) writeJson(file, { ...run, trees, changed })
 }
@@ -580,7 +575,10 @@ export function handle(input, host = input.turn_id ? 'codex' : 'claude') {
   const saved = readState(session)
   if (!saved) return allow()
   const found = discardForeignStamp(saved.home ? saved : { ...saved, home: mainTop(cwd) })
-  if (found !== saved) writeState(session, found)
+  if (found !== saved) {
+    writeState(session, found)
+    if (saved.opening && !superseded(found)) recordTrees(found, found.home, saved.opening)
+  }
   if (superseded(found)) return input.hook_event_name === 'PreToolUse' ? deny('Another session resumed this run. Start a new run before editing.') : allow()
   const home = found.home ?? mainTop(cwd)
   const stored = found.run && readJson(runFile(home, found.run))?.closedBy === 'user' ? waitForNewRun(session, found, cwd) : found
@@ -608,15 +606,16 @@ export function handle(input, host = input.turn_id ? 'codex' : 'claude') {
     const text = commandText(input.tool_input)
     const command = parseCommand(text)
     if (command) {
+      let stage = taken
       if (/[;&|<>\r\n]/.test(text)) {
-        const list = worktrees(cwd)
-        const conflict = shellAccess(text, treeOf(cwd, list), treesNamed(text, list), taken)
-        if (conflict) return deny(conflict)
+        stage = withTrees(taken, cwd, text)
+        const { tops, problem } = shellAccess(text, cwd, stage)
+        if (problem) return deny(problem)
+        stage = touch(stage, tops)
       }
-      const problem = judge(command, home, taken.run, cwd) ?? refusal(command, taken, home, input)
+      const problem = judge(command, home, taken.run, cwd) ?? refusal(command, stage, home, input)
       if (problem) return deny(problem)
-      const started = Date.now()
-      const result = apply(session, { ...taken, applied: text, appliedAt: started }, command, home, cwd, input)
+      const result = apply(session, { ...stage, applied: text, appliedAt: Date.now() }, command, home, cwd, input)
       return result.problem ? deny(result.problem) : allow()
     }
     const state = withTrees(taken.applied ? { ...taken, applied: null } : taken, cwd, text)
@@ -627,19 +626,20 @@ export function handle(input, host = input.turn_id ? 'codex' : 'claude') {
       writeState(session, { ...state, early: true })
       return deny(`A file changed before this run began. Undo that change, begin the run, then make the change again. ${HOW_TO_BEGIN}`)
     }
-    const named = treesNamed(text, state.trees.list)
-    const problem = shellAccess(text, here, named, state)
+    const { tops, problem } = shellAccess(text, cwd, state)
     if (problem) return deny(problem)
-    keep(touch(state, [here, ...named].filter(top => top && !occupied(top, state))))
+    keep(touch(state, tops))
     return allow()
   }
   if (!EDIT_TOOLS.has(input.tool_name)) return allow()
   const state = withTrees(taken, cwd)
   const targets = editedPaths(input.tool_input)
-  if (targets.some(file => {
+  for (const file of targets) {
     const target = real(path.resolve(cwd, file))
-    return target.startsWith(real(stateDir()) + path.sep) || /[/\\]evidence[/\\][^/\\]+[/\\]run\.json$/i.test(target)
-  })) return deny('The host owns run metadata. Only a direct user instruction can change a decision.')
+    if (target.startsWith(real(stateDir()) + path.sep) || /[/\\]evidence[/\\][^/\\]+[/\\]run\.json$/i.test(target)) return deny('The host owns run metadata. Only a direct user instruction can change a decision.')
+    const problem = evidenceAccess(target, state)?.problem
+    if (problem) return deny(problem)
+  }
   const places = targets.map((file) => place(file, cwd, state.trees.list))
   const stray = places.find((spot) => spot.stray)?.stray
   if (stray) return deny(`This file is in the evidence folder of the worktree ${stray}. The run keeps its evidence in ${state.run ? folderOf(home, state.run) : path.join(evidenceAt(home), '<run>')}, in the main checkout. Write it there.`)
@@ -654,7 +654,7 @@ export function handle(input, host = input.turn_id ? 'codex' : 'claude') {
   if (state.baseline && baselineMark(state.baseline.path) !== state.baseline.mark) {
     return deny(`The baseline ${state.baseline.path} changed after the stage began, so it was still being written or was captured again. Wait until it is complete, then run the begin command for this stage again.`)
   }
-  keep(touch({ ...state, edited: true, lastEditAt: Date.now() }, places.map((spot) => spot.top)))
+  keep(touch({ ...state, edited: true, lastEditAt: Date.now() }, tops))
   return allow()
 }
 

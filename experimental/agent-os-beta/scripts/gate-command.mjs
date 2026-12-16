@@ -39,7 +39,7 @@ const closesWord = (text, at) => /^(?:[\s;&|()<>]|$)/.test(text.slice(at + 1, at
 // The commands a line runs, each as the words its program receives and the text it was written as. An escaped
 // separator or quote outside quotes gives null, and so do $'...', &>, >|, a function body, a { } block over several
 // lines and a cmd caret escape: the reader does not model them, and the CLI registers a real command itself.
-function commandsOf(text) {
+function commandsOf(text, inspectOutputs = false) {
   if (text === null) return []
   const commands = []
   let words = []
@@ -48,16 +48,20 @@ function commandsOf(text) {
   let quote = null
   let start = 0
   let target = false
+  let outputs = []
   let blocks = 0
   const endWord = () => {
-    if (inWord && target) target = false
-    else if (inWord) words.push(word)
+    if (inWord && target) {
+      if (target === '>' || (target === '>&' && !/^(?:\d+-?|-)$/.test(word))) outputs.push(word)
+      target = false
+    } else if (inWord) words.push(word)
     word = ''
     inWord = false
   }
   const endCommand = (at) => {
     endWord()
-    if (words.length) commands.push({ words, raw: text.slice(start, at).trim() })
+    if (words.length || outputs.length) commands.push({ words, outputs, andThen: text.slice(at, at + 2) === '&&', raw: text.slice(start, at).trim() })
+    outputs = []
     words = []
     target = false
     start = at + 1
@@ -73,6 +77,8 @@ function commandsOf(text) {
       if ((char === '\\' || char === '`') && text[at + 1] === '"' && !closesWord(text, at + 1)) word += text[++at]
       else if (char === '"') quote = null
       else word += char
+    } else if (inspectOutputs && char === '&' && text[at + 1] === '>') {
+      endWord() // Bash &> and &>> send both streams to the following file.
     } else if (((char === '\\' || char === '`') && /[;&|()<>"'#]/.test(text[at + 1] ?? '')) || /^(?:\$'|&>|\(\s*\))/.test(text.slice(at, at + 3))) {
       return []
     } else if (char === '"' || char === "'") {
@@ -91,9 +97,10 @@ function commandsOf(text) {
       }
       endWord()
       while (/[<>]/.test(text[at + 1] ?? '')) at++
-      if (text[at + 1] === '&') at++
+      const descriptor = text[at + 1] === '&'
+      if (descriptor || (inspectOutputs && char === '>' && text[at + 1] === '|')) at++
       if (/[(|]/.test(text[at + 1] ?? '')) return []
-      target = true
+      target = descriptor && char === '>' ? '>&' : char
     } else if (char === '\n' && blocks > 0) {
       return []
     } else if (char === '\n' || /[;&|()]/.test(char)) endCommand(at)
@@ -119,6 +126,14 @@ function firstProgram(words) {
     while (words[at]?.startsWith('-')) at += TAKES_VALUE.has(words[at]) ? 2 : 1
   }
   return at
+}
+
+export function shellCommands(text) {
+  return commandsOf(withoutHeredocs(text), true).map(({ words, outputs, andThen }) => {
+    const at = firstProgram(words)
+    const program = programOf(words[at]).replace(/\.exe$/, '')
+    return { program, args: words.slice(at + 1), outputs, andThen }
+  })
 }
 
 function readGate(words) {
