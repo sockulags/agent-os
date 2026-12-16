@@ -196,3 +196,88 @@ test('a repeated shell invocation cannot reuse an earlier hook acknowledgement',
   a.shell('git status')
   assert.notEqual(JSON.parse(a.cli(...receipt('repeat')).stdout).requestId, first.requestId)
 })
+
+test('a shared root permits setup and evidence while its code has a writer', () => {
+  const { folder: raw, run } = repository()
+  const folder = fs.realpathSync.native(raw)
+  const owner = client(folder, 'writer', true)
+  const other = client(folder, 'shard')
+  owner.open('embed')
+  owner.shell('node gate.mjs ' + args('embed').join(' '))
+  assert.deepEqual(owner.edit('a.txt'), {})
+  other.open('shard')
+  const linked = folder + '-shard'
+  const setup = [
+    'cd "' + path.dirname(folder) + '" && git -C ' + path.basename(folder) + ' worktree list | head -40; ls',
+    'git fetch -q origin && git branch -r | grep topic; gh pr list --state open',
+    'git -C "' + folder + '" worktree add -b shard "' + linked + '" HEAD 2>&1 | tail -2',
+  ]
+  for (const command of setup) assert.deepEqual(other.shell(command), {}, command)
+  run('worktree', 'add', '-q', '-b', 'shard', linked)
+  assert.deepEqual(other.shell('export AGENT_OS_BETA_HOST=claude; node gate.mjs ' + args('shard').join(' ')), {})
+  const work = client(linked, 'shard')
+  const evidence = path.join(folder, '.agent-os', 'evidence', 'shard')
+  assert.deepEqual(work.shell('mkdir -p "' + evidence + '/baseline" && ls "' + evidence + '"'), {})
+  assert.deepEqual(work.shell('export CI=true; mkdir -p "' + evidence + '"; pnpm test > "' + evidence + '/baseline/test.log" 2>&1'), {})
+  const target = path.relative(linked, folder) + '/a.txt'
+  for (const op of ['&>', '&>>', '>|', '>&']) {
+    assert.ok(denied(work.shell('echo wrong ' + op + ' "' + target + '"')), op)
+    assert.deepEqual(work.shell('echo result ' + op + ' "' + evidence + '/test.log"'), {}, op)
+  }
+  assert.deepEqual(work.shell('node evidence-report.mjs "' + evidence + '" --check'), {})
+  assert.deepEqual(work.edit('a.txt'), {})
+  assert.deepEqual(owner.edit('a.txt'), {})
+  assert.ok(denied(owner.shell('git worktree remove --force "' + linked + '"')))
+  assert.ok(denied(work.edit(path.join(folder, 'a.txt'))))
+  assert.ok(denied(work.shell('mkdir -p "' + evidence + '" && echo wrong > "' + folder + '/a.txt"')))
+  assert.ok(denied(work.shell('echo wrong > "' + evidence + '/../../../a.txt"')))
+  assert.ok(denied(other.shell('git worktree list | head; echo wrong > a.txt')))
+  for (const command of [
+    'cd "' + folder + '"; echo wrong > a.txt',
+    'Set-Location -LiteralPath "' + folder + '"; Set-Content a.txt wrong',
+    'git diff --output "' + folder + '/a.txt"',
+    'rm "' + path.relative(linked, folder) + '/a.txt"',
+    'node evidence-report.mjs embed',
+    'Copy-Item -Destination "' + folder + '/a.txt" -Path ./a.txt',
+    'git -c core.quotepath=false -C "' + folder + '" add a.txt',
+  ]) assert.ok(denied(work.shell(command)), command)
+  assert.equal(Object.keys(runJson(folder, 'shard').trees).some(t => path.resolve(t) === folder), false)
+  assert.equal(work.stop().decision, 'block')
+})
+
+for (const linked of [false, true]) test('a reader does not reserve or inherit changes in the ' + (linked ? 'linked worktree' : 'root'), () => {
+  const { folder: raw, run } = repository()
+  const main = fs.realpathSync.native(raw)
+  const folder = linked ? main + '-read' : main
+  if (linked) run('worktree', 'add', '-q', '-b', 'read', folder)
+  const reading = client(folder, 'read', true)
+  reading.open('inspect')
+  reading.shell('node gate.mjs ' + args('inspect').join(' '))
+  assert.deepEqual(reading.shell('git worktree list | head; cat a.txt'), {})
+  const writing = client(folder, 'write')
+  writing.open('write')
+  const foreign = path.relative(folder, path.join(main, '.agent-os/evidence/inspect/summary.md'))
+  assert.ok(denied(writing.shell('rm ' + foreign)))
+  assert.ok(denied(writing.edit(foreign)))
+  assert.ok(denied(writing.shell('node evidence-report.mjs inspect')))
+  writing.shell('node gate.mjs ' + args('write').join(' '))
+  assert.deepEqual(writing.edit('a.txt'), {})
+  fs.writeFileSync(path.join(folder, 'a.txt'), 'another task')
+  assert.deepEqual(reading.stop(), {})
+  const report = runJson(main, 'inspect')
+  assert.deepEqual(report.changed ?? [], [])
+  assert.deepEqual(report.trees, {})
+  assert.ok(denied(reading.edit('a.txt')))
+})
+
+test('a write in the same shell call as begin still needs a report for its target worktree', () => {
+  const { folder, run } = repository()
+  const linked = folder + '-combo'
+  run('worktree', 'add', '-q', '-b', 'combo', linked)
+  const other = client(folder, 'combo')
+  other.open('combo')
+  assert.deepEqual(other.shell('cd "' + linked + '" && node gate.mjs ' + args('combo').join(' ') + ' && echo changed > a.txt'), {})
+  fs.writeFileSync(path.join(linked, 'a.txt'), 'changed')
+  assert.equal(other.stop().decision, 'block')
+  assert.deepEqual(runJson(folder, 'combo').changed.map(t => fs.realpathSync.native(t)), [fs.realpathSync.native(linked)])
+})
