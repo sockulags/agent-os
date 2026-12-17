@@ -6,7 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 
-import { cwd, script, denied, reason, prompt, tool, tasks, gate, begin, stop, FEATURE, build, check, runJson, logLines, cleanupReceipt, repository, handle, parseCommand, editedPaths, scanTranscript, runsSinceReview, unreviewed, untidied, closeRun } from './gate-fixture.mjs'
+import { cwd, script, denied, reason, prompt, tool, tasks, gate, begin, stop, FEATURE, build, check, runJson, logLines, cleanupReceipt, reviewReceipt, repository, handle, parseCommand, editedPaths, scanTranscript, runsSinceReview, unreviewed, untidied, closeRun } from './gate-fixture.mjs'
 
 test('a session that never used the command is never touched', () => {
   prompt('plain', 'fix the typo in the readme')
@@ -823,7 +823,7 @@ test('local edits allow explicit self review but still require a current report 
   const save = () => fs.writeFileSync(path.join(dir, 'evidence.json'), JSON.stringify(evidence))
   save()
   assert.throws(() => build(dir), /review.mode/)
-  evidence.review = { mode: 'self', result: 'Checked adjacent lines for unintended edits.' }
+  evidence.review = reviewReceipt(dir, 'Checked adjacent lines for unintended edits.')
   save()
   build(dir)
   const report = fs.readFileSync(path.join(dir, 'summary.md'), 'utf8')
@@ -845,7 +845,7 @@ test('multi-unit work cannot report self review as independent review', () => {
   const save = (mode) => fs.writeFileSync(path.join(dir, 'evidence.json'), JSON.stringify({
     title: 'Units', summary: 'Both units', video: { none: 'No UI' },
     claims: [{ claim: 'both checks pass', verdict: 'INCONCLUSIVE', missing: 'no runner' }],
-    review: { mode, result: 'Compared the combined diff against both requirements.' },
+    review: reviewReceipt(dir, 'Compared the combined diff against both requirements.', mode),
     deslop: cleanupReceipt(dir),
   }))
   save('self')

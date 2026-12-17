@@ -6,7 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 
-import { cwd, denied, reason, prompt, tool, gate, begin, stop, FEATURE, build, check, runJson, logLines, cleanupReceipt, repository, handle, closeRun } from './gate-fixture.mjs'
+import { cwd, denied, reason, prompt, tool, gate, begin, stop, FEATURE, build, check, runJson, logLines, cleanupReceipt, reviewReceipt, repository, handle, closeRun } from './gate-fixture.mjs'
 import { decisionPath, nearDecision, restore, userDecision } from './user-decisions.mjs'
 
 test('incomplete evidence remains blocked until the user ends a lag investigation', () => {
@@ -19,7 +19,7 @@ test('incomplete evidence remains blocked until the user ends a lag investigatio
   fs.writeFileSync(file, JSON.stringify({
     title: 'Lag', summary: 'No trace', video: { none: 'No capture' },
     claims: [{ claim: 'Freeze measured', verdict: 'INCONCLUSIVE', missing: 'No trace' }],
-    deslop: cleanupReceipt(dir), review: { mode: 'self', result: 'No trace available' },
+    deslop: cleanupReceipt(dir), review: reviewReceipt(dir, 'No trace available'),
   }))
   build(dir)
   gate(run, 'end', folder)
@@ -52,7 +52,7 @@ test('only user decisions revise the active run and invalidate the report', () =
   const evidence = {
     title: 'Lag', summary: 'Measured', video: { none: 'Text only' },
     claims: [{ claim: 'Measured', verdict: 'VERIFIED', check: 'Read logs', treatment: { text: 'cleanup.txt' } }],
-    deslop: cleanupReceipt(dir), review: { mode: 'self', result: 'Read output' },
+    deslop: cleanupReceipt(dir), review: reviewReceipt(dir, 'Read output'),
   }
   const save = () => fs.writeFileSync(path.join(dir, 'evidence.json'), JSON.stringify(evidence))
   save()
@@ -84,6 +84,7 @@ test('only user decisions revise the active run and invalidate the report', () =
   assert.equal(current.decisionHistory[0].previous.acceptance, 'old check')
   assert.equal(current.decisionHistory[0].reason, 'scrolling works')
   evidence.decisionRevision = 3
+  evidence.review = reviewReceipt(dir, 'Read revised output')
   save()
   assert.throws(() => check(dir), /decisionRevision|changed after/)
   fs.utimesSync(path.join(dir, 'cleanup.txt'), 1, 1)
@@ -289,7 +290,7 @@ test('a blocked run that stays open says so', () => {
   fs.writeFileSync(path.join(dir, 'evidence.json'), JSON.stringify({
     title: 'Lag', summary: 'No trace', video: { none: 'No capture' },
     claims: [{ claim: 'Freeze measured', verdict: 'INCONCLUSIVE', missing: 'No trace' }],
-    deslop: cleanupReceipt(dir), review: { mode: 'self', result: 'No trace available' },
+    deslop: cleanupReceipt(dir), review: reviewReceipt(dir, 'No trace available'),
   }))
   build(dir)
   gate(run, 'end', folder)
