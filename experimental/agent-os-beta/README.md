@@ -151,6 +151,72 @@ node experimental/agent-os-beta/scripts/evidence-report.mjs <run> --check
 
 The script checks the required artifacts, review record and video field. Use screenshots for static layout and record interactions when sequence matters. Explain omitted recordings in `video.none`. A current report can contain a negative or inconclusive verdict. Only call work ready when required checks and review pass. `--check` detects changes to the code or evidence file.
 
+## Manage local evidence
+
+Opening a beta task schedules a background Node process at most once per 24 hours per main checkout. It runs only in projects you use. It needs no model, daemon or network. A manual cleanup runs immediately and starts the interval again. A dry run changes nothing.
+
+Run these commands from any worktree. Replace `<plugin>` with the installed beta folder. The checkout CLI at `node <agent-os>/cli/index.mjs` accepts the same arguments. The published npm package does not include the beta.
+
+```sh
+node <plugin>/scripts/cleanup.mjs storage
+node <plugin>/scripts/cleanup.mjs cleanup --dry-run
+node <plugin>/scripts/cleanup.mjs pin fix-personnummer
+node <plugin>/scripts/cleanup.mjs unpin fix-personnummer
+node <plugin>/scripts/cleanup.mjs cleanup
+```
+
+The preview shows each run, its size and the intended action. Review it before manual cleanup. Pin before the deadline. Unpinning makes the original age count again. Cleanup is permanent.
+
+| Run | Default action after the last end or close |
+|---|---|
+| Open, paused, held by a session, pinned, publishing or awaiting a PR | Keep |
+| No change | Delete after 7 days |
+| Verified | Compact after 14 days |
+| Closed with a blocked, interrupted or unverified outcome | Compact after 30 days |
+| Closed history other than read-only runs | Delete after 90 days |
+
+Compaction removes known evidence files and keeps `run.json`, `retention.json`, `summary.md` and any `decisions.tsv`. An archived report records a past result. Start a new run to verify again. The gate refuses to resume a compacted run. Deletion also removes the matching local decision copy. Closed session files become eligible after 24 hours. An ended session still listening for corrections keeps its file until the run is compacted or deleted. Darwin and the review reminder still use the separate global log at `~/.agent-os/runs.jsonl`. This policy leaves that log and team memory alone.
+
+The gate creates `retention.json` for new runs. Storage lists older runs without this record and keeps them. Unknown files, links, damaged metadata and active references to an older baseline can also protect evidence. Keep personal files outside the evidence directory. Cleanup requires the gate's ignore rule and refuses a tracked evidence tree. The project lock serializes changes. A run being registered is skipped.
+
+### Record delivery
+
+The publication playbook marks the run pending before push and records the PR number when available. The merge playbook releases it after confirming the merge. Cleanup uses these local records. It never polls GitHub. For a PR opened outside this workflow, record it yourself or pin the run. A missing merge notification leaves the evidence protected.
+
+```sh
+node <plugin>/scripts/cleanup.mjs delivery fix-personnummer pending
+node <plugin>/scripts/cleanup.mjs delivery fix-personnummer open 142
+node <plugin>/scripts/cleanup.mjs delivery fix-personnummer merged 142
+```
+
+Use `closed 142` after confirming the PR closed without a merge. Use `local` to cancel a pending publication only after checking no PR was opened. Pin a run shared by several simultaneous PRs until all are closed.
+
+### Change the defaults
+
+Each key in `~/.agent-os/config.json` is optional. Set `enabled` to `false` to keep previews and prevent both automatic and manual deletion. Durations must be positive whole numbers. Keep history at least as long as verified and failed evidence. Invalid settings stop cleanup. Use `storage` to see the error.
+
+```json
+{
+  "retention": {
+    "enabled": true,
+    "fullDays": 14,
+    "failedDays": 30,
+    "readOnlyDays": 7,
+    "historyDays": 90,
+    "cleanupIntervalHours": 24
+  }
+}
+```
+
+### Test retention
+
+From the repository root, run the beta tests. With [Darwin](https://github.com/sockulags/darwin) in a sibling checkout, compare disabled and enabled cleanup in temporary Git projects. The driver starts the real gate, ages fixture metadata and runs the cleanup CLI. Each protected case must preserve every file byte for byte.
+
+```sh
+node --test experimental/agent-os-beta/scripts/*.test.mjs
+node ../darwin/darwin.mjs run experimental/agent-os-beta/evals/retention/plan.json --rounds 3
+```
+
 ## Layout
 
 ```

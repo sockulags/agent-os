@@ -35,7 +35,8 @@ Use the host session ID. When the shell lacks it, use only the host and session 
 2. Use one evidence folder under `.agent-os/evidence/<run>/` in the main checkout, including work in linked worktrees. Before `bug-fix`, `perf-issue`, `hillclimb`, `refactoring` or `visual-parity`, finish the relevant capture in `baseline/`. Capture every view that must remain identical before the first edit.
 3. Run `node <plugin>/scripts/gate.mjs begin --journey <name> --stage <stage> --run <short-name> --check "saved setting survives restart"`. Replace the example with a short observable result in your own words. Use plain text without shell syntax or secrets. Add `--baseline <path>` for the five stages above.
 4. Check `node <plugin>/scripts/gate.mjs receipt --run <short-name> --stage <stage>` before editing. A request alone does not confirm registration. If missing, check hook loading and trust. Report an unverified hook explicitly.
-5. Begin later stages with the same run name and omit `--check`. Follow the handover only while the requested result still needs it. In `deliver-units` keep the run log current until `last-unit`. For a pause, begin `pause-safely` and leave the run open. Resume with `node <plugin>/scripts/gate.mjs resume --run <short-name>` and `playbooks/session-pickup.md`. Recheck the stored goal against the request and current files.
+5. If the user asks to keep this evidence, run `node <plugin>/scripts/cleanup.mjs pin <run>`. Confirm the pin. Use `unpin` only when the user asks to release it.
+6. Begin later stages with the same run name and omit `--check`. Follow the handover only while the requested result still needs it. In `deliver-units` keep the run log current until `last-unit`. For a pause, begin `pause-safely` and leave the run open. Resume with `node <plugin>/scripts/gate.mjs resume --run <short-name>` and `playbooks/session-pickup.md`. Recheck the stored goal against the request and current files.
 
 ## Choose the work the goal needs
 

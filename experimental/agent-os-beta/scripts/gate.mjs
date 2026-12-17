@@ -1,28 +1,18 @@
 #!/usr/bin/env node
-// Hook for the beta. It holds a run to the steps that test runs skipped, and it records what a run did.
+// UserPromptSubmit opens a beta session, lists open runs and schedules evidence cleanup.
+// PreToolUse holds edits until registration and reserves the worktree on the first write.
+// Stop checks current evidence and review for changed work, or the unit log during delivery.
+// Background work can continue. Two refusals in a row return control to the user.
 //
-// UserPromptSubmit: a prompt that starts with the beta's command opens a run for the session. The reply
-//                   context lists the runs that are still open in the project and says when a review is due.
-// PreToolUse:       an edit is refused until the run has begun. A run begins, and each later stage opens, with
-//                   `node <plugin>/scripts/gate.mjs begin --journey <name> --stage <playbook> --run <short-name>`.
-//                   Include --check with the observable result on the first begin. Older runs use the task list.
-// Stop:             a changed run needs a current report and a review result. While
-//                   `deliver-units` still has units left, the run log must be newer than the last commit instead.
-//                   A subagent or a command still working in the background lets the turn end.
-//                   After two refusals the turn may end, with a message to the user.
+// A run lives under .agent-os/evidence/<run> in the main checkout so another session can resume it.
+// A change is an edit tool call or a difference in any worktree this run worked in.
+// A closed run has one line in ~/.agent-os/runs.jsonl. Use gate.mjs close --run <name>
+// after a session goes away. A passing stop does not release the session for another run.
 //
-// The run's state is `.agent-os/evidence/<run>/run.json` in the main worktree, so a new session can resume it.
-// A change is an edit tool call, or a difference in the git working tree of a worktree the run worked in.
-// The opening baseline is provisional. The run tracks worktrees it creates or may change.
-// When a run ends, one line goes to `~/.agent-os/runs.jsonl`. `gate.mjs close --run <short-name>` ends a run from any shell
-// after its session went away.
-// Claude Code and Codex both call this script and both read the same replies. A Codex payload carries turn_id.
-//
-// A gate command the hook could not read waits in a file beside the session's state, named by the session's id,
-// so no other session takes it.
-//
-// A session with no open run is never touched. A prompt that names the command inside its text is told that the
-// beta did not start.
+// Gate commands the hook could not read wait for the next event in the same session.
+// A session that never used the beta command is left alone.
+import { startRetention } from './retention.mjs'
+import { scheduleCleanup } from './cleanup.mjs'
 import { commandText, readJson2, roleOf, scanTranscript, SUBAGENT_TOOLS } from './transcript.mjs'
 export { scanTranscript }
 import { decisionPath, nearDecision, snapshot, userDecision } from './user-decisions.mjs'
@@ -186,6 +176,7 @@ export function judge(command, home, run = null, cwd = home) {
   if (command.verb === 'resume') {
     if (!command.run) return 'resume needs --run <short-name>.'
     const existing = readJson(runFile(home, command.run))
+    if (existing?.compactedAt) return 'This run was compacted. Start a new run.'
     if (existing?.closedBy === 'user') return 'The user closed this run without verification. Start a new run for further work.'
     return existing ? null : `run "${command.run}" does not exist in this project.`
   }
@@ -210,6 +201,7 @@ export function judge(command, home, run = null, cwd = home) {
   if (fs.existsSync(decisionPath(stateDir(), metadata)) && (!standing || standing.id !== name || !Array.isArray(standing.stages))) {
     return 'The run metadata is missing or damaged. Restore it or choose another run name.'
   }
+  if (standing?.compactedAt) return 'This run was compacted. Start a new run.'
   if (standing?.closedBy === 'user') return 'The user closed this run without verification. Start a new run for further work.'
   if (standing && command.check && command.check !== standing.acceptance) return 'Keep the original check for this run. Omit --check on later stages or start a new run for another goal.'
   if (standing && UNIT_STAGES.has(standing.stage) && command.stage !== standing.stage && !fs.existsSync(path.join(folderOf(home, name), 'run-log.md'))) {
@@ -294,7 +286,8 @@ function commitStage(session, state, command, home, cwd, input) {
   ignoreEvidence(home)
   // `playbooks` and `tools` exist only in a run opened under the rule that their principles are answered, and
   // `principlesOpened` only in one opened under the rule that an answered principle was read. An older run never gets them.
-  const old = readJson(file) ?? { id: name, goal: state.initialGoal, startedAt: now, stages: [], opened: [], subagents: [], stopRefusals: 0, playbooks: [], tools: [], principlesOpened: [] }
+  const previous = readJson(file)
+  const old = previous ?? { id: name, goal: state.initialGoal, startedAt: now, stages: [], opened: [], subagents: [], stopRefusals: 0, playbooks: [], tools: [], principlesOpened: [] }
   if (command.check && !old.acceptance && command.verb === 'begin') old.acceptance = command.check
   const stages = command.verb === 'resume' || old.stages.at(-1) === command.stage ? old.stages : [...old.stages, command.stage]
   // A pause or a pickup interrupts a run. It never replaces the journey and the stage the run stands at.
@@ -311,6 +304,7 @@ function commitStage(session, state, command, home, cwd, input) {
   const hookReceipt = { host: state.host, owner: session, requestId, stage: command.stage ?? run.stage, event: input.hook_event_name, at: now }
   writeJson(decisionPath(stateDir(), file), snapshot(kept))
   writeJson(file, { ...kept, open: true, hookReceipt, trees: treesOfRun(kept.trees, { ...state, run: name }) })
+  if (!previous && command.verb === 'begin') startRetention(home, old)
   return save(session, { ...state, requestId, phase: 'begun', run: name, ending: false, ended: false, closed: false, baseline })
 }
 function save(session, state) {
@@ -466,7 +460,7 @@ export function closeRun(home, name, { force = false, self = null } = {}) {
   const joined = joinRun(home, run, null, null)
   // `endedAt` keeps the time a stop last ended the run, and is the close time for a run no stop ended. `closedAt` is when this command closed it.
   const now = new Date().toISOString()
-  const closed = { ...run, ...joined, open: false, endedAt: run.endedAt ?? now, closedAt: now, closedBy: 'close' }
+  const closed = { ...run, ...joined, outcome: needsReport ? 'VERIFIED' : 'NO CHANGE', open: false, endedAt: run.endedAt ?? now, closedAt: now, closedBy: 'close' }
   writeJson(decisionPath(stateDir(), file), snapshot(closed))
   writeJson(file, closed)
   writeLine({ ...runLine(home, closed, joined), closedAt: now, closedBy: 'close' })
@@ -532,7 +526,7 @@ function decide(session, input, decision) {
   return context('User decision recorded. Read run.json again. Rerun the affected checks and rebuild evidence with decisionRevision ' + revision + '.')
 }
 
-export function handle(input, host = input.turn_id ? 'codex' : 'claude') {
+export function handle(input, host = input.turn_id ? 'codex' : 'claude', onStart) {
   const session = identity(host, input.session_id)
   input = { ...input, session_id: session }
   if (!session) return allow()
@@ -565,6 +559,7 @@ export function handle(input, host = input.turn_id ? 'codex' : 'claude') {
       stamps: here ? { [slash(here)]: treeStamp(here) } : {},
       touched: here ? [slash(here)] : [],
     })
+    onStart?.(home)
     const open = openRuns(home).map((run) => `${run.id} (${run.journey}, stage ${run.stage})`)
     const resume = open.length ? ` Runs still open in this project: ${open.join(', ')}. To go on with one, run: node "${script}" resume --run <short-name>.` : ''
     const review = runsSinceReview() >= REVIEW_AFTER ? ` ${runsSinceReview()} runs have ended since the package was last reviewed. End your reply with one line that says a review is due. Start nothing for it yourself.` : ''
@@ -855,7 +850,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       const input = JSON.parse(raw || '{}')
       if (process.env.AGENT_OS_BETA_DEBUG) fs.appendFileSync(process.env.AGENT_OS_BETA_DEBUG, `${JSON.stringify(input)}\n`)
       const codex = args.includes('--agent-os-beta') || input.turn_id || process.env.CODEX_THREAD_ID === input.session_id
-      output = handle(input, codex ? 'codex' : 'claude')
+      output = handle(input, codex ? 'codex' : 'claude', scheduleCleanup)
     } catch (error) {
       // A broken hook must not block the user's work.
       output = { systemMessage: `agent-os-beta gate failed and was skipped: ${error.message}` }
