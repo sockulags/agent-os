@@ -1,0 +1,20 @@
+{
+  "name": "agent-os-work-minimal",
+  "description": "Try Work Minimal locally with explicit commands for delivery, read-only review and project verification setup.",
+  "version": "0.0.0",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Agent OS Work Minimal",
+    "shortDescription": "Local development version of Work Minimal",
+    "developerName": "Lucas Skog",
+    "category": "Engineering",
+    "websiteURL": "https://sockulags.github.io/agent-os/"
+  },
+  "homepage": "https://sockulags.github.io/agent-os/",
+  "repository": "https://github.com/sockulags/agent-os",
+  "keywords": [
+    "workflow",
+    "verification",
+    "review"
+  ]
+}

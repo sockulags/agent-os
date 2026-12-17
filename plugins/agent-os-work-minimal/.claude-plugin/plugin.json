@@ -1,0 +1,16 @@
+{
+  "name": "agent-os-work-minimal",
+  "description": "Try Work Minimal locally with explicit commands for delivery, read-only review and project verification setup.",
+  "version": "0.0.0",
+  "author": {
+    "name": "Lucas Skog"
+  },
+  "repository": "https://github.com/sockulags/agent-os",
+  "license": "MIT",
+  "keywords": [
+    "workflow",
+    "verification",
+    "review"
+  ],
+  "homepage": "https://sockulags.github.io/agent-os/"
+}

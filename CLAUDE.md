@@ -41,7 +41,9 @@ users as global policy; do not put repository-only release rules there.
   plugin-manifest examples, and the current changelog heading on the same stable version.
 - Give every released version its own changelog heading. Never let one release's notes remain under
   another version.
-- Skills live in `plugins/agent-os-work/skills/`. Read
+- Released skills live in `plugins/agent-os-work/skills/`. Develop the next workflow in
+  `plugins/agent-os-work-minimal/` with local pages in its `docs/` directory. Keep it out of the
+  installer, npm package, marketplaces and release documentation until explicitly promoted. Read
   `.agents/skills/writing-skills/SKILL.md` before creating or editing a skill, description, or eval
   case; it is maintainer doctrine and is not distributed.
 - A skill edit and its documentation page are one change. Changes under `docs-site/**` must reach a
