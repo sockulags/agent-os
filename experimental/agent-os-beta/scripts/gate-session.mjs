@@ -74,6 +74,7 @@ export function takeRequest(session, state) {
 export function registration(session, state, name, stage) {
   if (sessionError(session, state) || state.run !== name || pending(session, state)) return null
   const run = readJson(runFile(state.home, name))
+  if (run?.compactedAt) return null
   const receipt = run?.hookReceipt
   if (!run?.open || receipt?.stage !== stage || receipt.owner !== session || receipt.host !== state.host ||
       !state.requestId || receipt.requestId !== state.requestId) return null
@@ -100,6 +101,7 @@ export function alreadyApplied(state, command) {
 }
 
 export function runConflict(command, state, run) {
+  if (run?.compactedAt) return 'This run was compacted. Start a new run.'
   const receipt = run?.hookReceipt
   if (!receipt?.owner) return null
   const continuing = state.requestId === receipt.requestId || state.phase === 'open' && state.initialGoal && state.initialGoal === run.goal
@@ -115,6 +117,15 @@ export function runConflict(command, state, run) {
 
 // The decision and first write must see the same owner even when two hosts start at once.
 export function registerRun(home, name, command, state, apply) {
+  return withRunLock(home, name, () => {
+    const run = readJson(runFile(home, name))
+    if (command.verb === 'resume' && !run) return { problem: 'Run no longer exists.' }
+    const problem = runConflict(command, state, run)
+    return problem ? { problem } : { state: apply() }
+  })
+}
+
+export function withRunLock(home, name, apply) {
   const file = runFile(home, name)
   const lock = decisionPath(stateDir(), file) + '.register'
   fs.mkdirSync(path.dirname(lock), { recursive: true })
@@ -125,8 +136,7 @@ export function registerRun(home, name, command, state, apply) {
     throw error
   }
   try {
-    const problem = runConflict(command, state, readJson(file))
-    return problem ? { problem } : { state: apply() }
+    return apply()
   } finally {
     fs.rmdirSync(lock)
   }
@@ -134,6 +144,7 @@ export function registerRun(home, name, command, state, apply) {
 
 export function superseded(state) {
   if (!state?.run || !state.requestId) return false
-  const receipt = readJson(runFile(state.home, state.run))?.hookReceipt
-  return receipt?.owner && receipt.owner !== state.owner
+  const run = readJson(runFile(state.home, state.run))
+  const receipt = run?.hookReceipt
+  return run?.compactedAt || (state.ended && !run) || (receipt?.owner && receipt.owner !== state.owner)
 }

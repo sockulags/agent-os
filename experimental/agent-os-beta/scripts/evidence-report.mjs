@@ -4,9 +4,6 @@
 //   node evidence-report.mjs <run>            build summary.md, the report
 //   node evidence-report.mjs <run> --html     build report.html beside it as well, a page with the artifacts and the diff
 //   node evidence-report.mjs <run> --check    exit 1 when the report is older than the code
-//
-// <run> is a run's short name or the path of its evidence folder. A run's folder is in the main checkout.
-//
 // The folder holds evidence.json and the artifacts it names. See skills/work/tools/evidence-report.md.
 // Check the evidence structure and review record. Only a reader can judge whether an artifact supports the claim.
 import { createHash } from 'node:crypto'
@@ -188,12 +185,14 @@ export function readVideoFacts(file) {
 
 // run.json is written by the gate. A missing or unreadable file means the report has no run section.
 export function readRun(folder) {
+  let run
   try {
-    const run = JSON.parse(fs.readFileSync(path.join(folder, 'run.json'), 'utf8'))
-    return run && typeof run === 'object' && !Array.isArray(run) ? run : null
+    run = JSON.parse(fs.readFileSync(path.join(folder, 'run.json'), 'utf8'))
   } catch {
     return null
   }
+  if (run?.compactedAt) throw new EvidenceError('Evidence was compacted. Start a new run.')
+  return run && typeof run === 'object' && !Array.isArray(run) ? run : null
 }
 
 const strings = (value) => (Array.isArray(value) ? value.filter((item) => typeof item === 'string' && item.trim()) : [])
@@ -676,6 +675,7 @@ summary{cursor:pointer}
 
 // `work` is the entry's folder, whose playbooks and principles the run must answer.
 export function build(folder, { html = false, work = WORK } = {}) {
+  const run = readRun(folder)
   const source = path.join(folder, 'evidence.json')
   if (!fs.existsSync(source)) throw new EvidenceError(`${source} does not exist.`)
   let evidence
@@ -686,7 +686,6 @@ export function build(folder, { html = false, work = WORK } = {}) {
   }
   const claims = validate(folder, evidence)
   const video = readVideo(folder, evidence.video)
-  const run = readRun(folder)
   const decisions = decisionLines(folder, run, evidence)
   const deslop = deslopReceipt(folder, evidence.deslop, run)
   const receipts = [...reviewLines(run, evidence.review), ...receiptLines(run, deslop)]
@@ -781,6 +780,7 @@ ${renderChanges(stamp, evidence.changes, folder)}
 // A report is current when its stamp equals the stamp of the code as it is now and evidence.json has not changed since it was built.
 // The stamp is in summary.md. A folder built before that has it in report.html.
 export function check(folder) {
+  const run = readRun(folder)
   const summary = path.join(folder, 'summary.md')
   const page = path.join(folder, 'report.html')
   const read = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '')
@@ -788,7 +788,6 @@ export function check(folder) {
   const time = (file) => fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0
   const builtAt = Math.max(time(summary), time(page))
   if (time(path.join(folder, 'evidence.json')) > builtAt) throw new EvidenceError('evidence.json changed after the report was built. Rebuild it.')
-  const run = readRun(folder)
   const evidence = readJson(path.join(folder, 'evidence.json'))
   const decisions = decisionLines(folder, run, evidence)
   if (decisions.length && !read(summary).startsWith(['## ' + evidence.title, '', ...decisions, ''].join('\n'))) {

@@ -1085,6 +1085,9 @@ export async function executeInstall(options, {
   }
 }
 
+// The beta plugin is available in this checkout only. Keep the published installer independent.
+const betaStorage = path.join(packageRoot, 'experimental', 'agent-os-beta', 'scripts', 'cleanup.mjs')
+
 export function printHelp(output = process.stdout) {
   output.write(
     'Agent OS installer ' + VERSION + '\n\n' +
@@ -1093,6 +1096,7 @@ export function printHelp(output = process.stdout) {
     '  npx ' + PACKAGE_NAME + ' update\n' +
     '  npx ' + PACKAGE_NAME + '@latest doctor   Report installed versions, drift, and fixes (read-only)\n' +
     '  npx ' + PACKAGE_NAME + ' lint-intents     Check intents/<id>/ intent, spec, and plan files\n\n' +
+    (fs.existsSync(betaStorage) ? '  agent-os storage | cleanup [--dry-run] | pin <run> | unpin <run>  Beta evidence\n\n' : '') +
     'Direct installation is the default and does not require Codex or Claude Code CLI.\n\n' +
     'Agent OS ships two packages: agent-os-core (intent, planning, and evidence disciplines) and\n' +
     'agent-os-dev (delivery, review, and guard hooks for code). Both are installed unless you choose core.\n' +
@@ -1150,6 +1154,10 @@ export function runLintIntents(argv, { output = process.stdout, cwd = process.cw
 }
 
 export async function run(argv = process.argv.slice(2), dependencies = {}) {
+  if (['storage', 'cleanup', 'pin', 'unpin', 'delivery'].includes(argv[0]) && fs.existsSync(betaStorage)) {
+    const { storageCli } = await import('../experimental/agent-os-beta/scripts/cleanup.mjs')
+    return storageCli(argv, dependencies.cwd, dependencies.output)
+  }
   if (argv[0] === 'lint-intents') return runLintIntents(argv.slice(1), dependencies)
   const parsed = parseArgs(argv)
   if (parsed.help || parsed.command === 'help') {

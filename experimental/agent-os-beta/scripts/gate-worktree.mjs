@@ -65,7 +65,7 @@ export function evidenceAccess(file, state) {
   if (relative === '..' || relative.startsWith('../') || path.isAbsolute(relative)) return null
   const [name, entry] = relative.split('/')
   if (name && name !== state.run && (state.run || fs.existsSync(runFile(state.home, name)))) return { problem: 'Write evidence only in the current run folder.' }
-  if (entry?.toLowerCase() === 'run.json') return { problem: 'The host owns run metadata.' }
+  if (['run.json', 'retention.json'].includes(entry?.toLowerCase())) return { problem: 'The host owns run metadata.' }
   return { evidence: true }
 }
 

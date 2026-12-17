@@ -17,7 +17,7 @@ Use the project's verify skill when it exists. This file is for a project withou
 
 Record the evidence video when the change touches the UI. `record-video.md` says how.
 
-Screenshots and videos can hold personal data from test accounts. Keep them inside the evidence folder, which git ignores. Publish none of them, except the GIF that `playbooks/evidence-and-pr.md` step 7 may put in a pull request.
+Screenshots and videos can hold personal data from test accounts. Keep them inside the evidence folder, which git ignores. Publish none of them, except the GIF that `playbooks/evidence-and-pr.md` step 8 may put in a pull request.
 
 When no driver can reach the screen, say which ones you tried. The claim is `INCONCLUSIVE`.
 

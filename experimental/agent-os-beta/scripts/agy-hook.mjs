@@ -3,6 +3,7 @@
 // Translates Antigravity's camelCase protojson hook payloads (PreInvocation, PreToolUse, Stop)
 // to and from scripts/gate.mjs's handle() contract.
 import { pathToFileURL } from 'node:url'
+import { scheduleCleanup } from './cleanup.mjs'
 import { handle } from './gate.mjs'
 
 function mapPreToolUse(toolCall) {
@@ -46,7 +47,7 @@ export function translate(input) {
       cwd,
       transcript_path,
       prompt: typeof input.lastUserInput === 'string' ? input.lastUserInput : '',
-    }, 'gemini')
+    }, 'gemini', scheduleCleanup)
     const text = out?.hookSpecificOutput?.additionalContext
     if (typeof text === 'string' && text.length > 0) {
       return {
