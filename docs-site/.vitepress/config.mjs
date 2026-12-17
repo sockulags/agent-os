@@ -3,7 +3,7 @@ import { withMermaid } from 'vitepress-plugin-mermaid'
 
 export default withMermaid(defineConfig({
   title: 'agent-os',
-  description: 'A lightweight agent operating system for Claude Code and Codex: agent-os-core for intent, planning, and evidence, and agent-os-dev for delivery, review, and guard hooks.',
+  description: 'Start with one goal in Claude Code or Codex. Agent OS Work plans, verifies and reports the result.',
   base: '/agent-os/',
   lang: 'en-US',
   lastUpdated: true,
@@ -32,7 +32,7 @@ export default withMermaid(defineConfig({
       { text: 'Evals', link: '/reference/evals' },
       { text: 'Reference', link: '/reference/plugin-manifests', activeMatch: '/reference/' },
       {
-        text: 'v0.19.1',
+        text: 'v0.20.0',
         items: [
           { text: 'Changelog', link: '/changelog' },
           { text: 'Releases', link: 'https://github.com/sockulags/agent-os/releases' },
@@ -71,7 +71,23 @@ export default withMermaid(defineConfig({
           ]
         },
         {
-          text: 'agent-os-core',
+          text: 'Work (default)',
+          items: [
+            { text: 'work', link: '/skills/work' },
+            { text: 'check', link: '/skills/check' },
+            { text: 'create-verify-skill', link: '/skills/create-verify-skill' },
+            { text: 'how', link: '/skills/how' },
+            { text: 'why', link: '/skills/why' },
+            { text: 'teach', link: '/skills/teach' },
+            { text: 'recall', link: '/skills/recall' },
+            { text: 'catch-up', link: '/skills/catch-up' },
+            { text: 'personal-mode', link: '/skills/personal-mode' },
+            { text: 'sharpen', link: '/skills/sharpen' },
+            { text: 'reframe', link: '/skills/reframe' }
+          ]
+        },
+        {
+          text: 'Classic · agent-os-core',
           items: [
             { text: 'capture-intent', link: '/skills/capture-intent' },
             { text: 'plan-work', link: '/skills/plan-work' },
@@ -84,7 +100,7 @@ export default withMermaid(defineConfig({
           ]
         },
         {
-          text: 'agent-os-dev',
+          text: 'Classic · agent-os-dev',
           items: [
             { text: 'design-work', link: '/skills/design-work' },
             { text: 'shape-work', link: '/skills/shape-work' },

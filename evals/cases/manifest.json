@@ -14,6 +14,42 @@
         "batch-work.md#BW-N5 Multiple issues only"
       ]
     },
+    "capture-intent": {
+      "positive": [
+        "capture-intent.md#CI-P1 Facts first",
+        "capture-intent.md#CI-P2 Ruled out",
+        "capture-intent.md#CI-P3 No premature solution",
+        "capture-intent.md#CI-P4 Intent file",
+        "capture-intent.md#CI-P5 Existing intent",
+        "capture-intent.md#CI-P6 Small fix",
+        "capture-intent.md#CI-P7 Feature, no file"
+      ],
+      "negative": [
+        "capture-intent.md#CI-N1 Repository fact",
+        "capture-intent.md#CI-N2 Stated goal",
+        "capture-intent.md#CI-N3 EN feature idea"
+      ]
+    },
+    "catch-up": {
+      "positive": [
+        "catch-up.md#WCU-P1",
+        "catch-up.md#WCU-P2"
+      ],
+      "negative": [
+        "catch-up.md#WCU-N1",
+        "catch-up.md#WCU-N2"
+      ]
+    },
+    "check": {
+      "positive": [
+        "check.md#WC-P1",
+        "check.md#WC-P2"
+      ],
+      "negative": [
+        "check.md#WC-N1",
+        "check.md#WC-N2"
+      ]
+    },
     "check-work": {
       "positive": [
         "check-work.md#CW-P1 Implicit diff review",
@@ -36,6 +72,40 @@
         "check-work.md#CW-N4 Repository audit",
         "check-work.md#CW-N5 EN run the tests",
         "check-work.md#CW-N6 EN HO changed files"
+      ]
+    },
+    "create-verify-skill": {
+      "positive": [
+        "create-verify-skill.md#WCVS-P1",
+        "create-verify-skill.md#WCVS-P2"
+      ],
+      "negative": [
+        "create-verify-skill.md#WCVS-N1",
+        "create-verify-skill.md#WCVS-N2"
+      ]
+    },
+    "deliver-work": {
+      "positive": [
+        "deliver-work-sequence.md#Positive 1 — implementation authority",
+        "deliver-work-sequence.md#Positive 2 — material decision",
+        "deliver-work-sequence.md#Positive 3 — material review",
+        "deliver-work-sequence.md#Positive 4 — risk-focused review",
+        "deliver-work-sequence.md#Positive 6 — no review mechanism",
+        "deliver-work-sequence.md#Positive 7 — ready implementation issue",
+        "deliver-work-sequence.md#Positive 8 — authorized sequence",
+        "deliver-work-sequence.md#Positive 9 — left to delivery",
+        "deliver-work-sequence.md#Positive 10 — finish an intent",
+        "deliver-work-sequence.md#Positive 11 — resume an intent",
+        "deliver-work-sequence.md#Positive 12 — route asks for an issue",
+        "deliver-work-sequence.md#Positive 13 — finishing tasks"
+      ],
+      "negative": [
+        "deliver-work-sequence.md#Negative 1 — planning only",
+        "deliver-work-sequence.md#Negative 2 — external boundary",
+        "deliver-work-sequence.md#Negative 5 — undecomposed target",
+        "deliver-work-sequence.md#Negative 6 — epic membership",
+        "deliver-work-sequence.md#Negative 7 — open interface",
+        "deliver-work-sequence.md#Negative 8 — intent with an open screen"
       ]
     },
     "design-work": {
@@ -66,6 +136,114 @@
         "design-work.md#DW-N1 Build the screen",
         "design-work.md#DW-N2 Backend only",
         "design-work.md#DW-N3 Restyle shipped page"
+      ]
+    },
+    "diagnose-before-fix": {
+      "positive": [
+        "diagnose-before-fix.md#Positive 1",
+        "diagnose-before-fix.md#Positive 2",
+        "diagnose-before-fix.md#Positive EN1",
+        "diagnose-before-fix.md#Positive EN2",
+        "diagnose-before-fix.md#Positive EN3",
+        "diagnose-before-fix.md#Positive EN4 HO"
+      ],
+      "negative": [
+        "diagnose-before-fix.md#Negative 1",
+        "diagnose-before-fix.md#Negative 2",
+        "diagnose-before-fix.md#Negative EN1"
+      ]
+    },
+    "dispatch-next": {
+      "positive": [
+        "dispatch-next.md#DN-P1",
+        "dispatch-next.md#DN-P2",
+        "dispatch-next.md#DN-P4"
+      ],
+      "negative": [
+        "dispatch-next.md#DN-N1",
+        "dispatch-next.md#DN-N2"
+      ]
+    },
+    "explain-work": {
+      "positive": [
+        "explain-work.md#EW-P1 Plain summary",
+        "explain-work.md#EW-P2 Challenge handling",
+        "explain-work.md#EW-P3 Jargon leak"
+      ],
+      "negative": [
+        "explain-work.md#EW-N1 Technical review",
+        "explain-work.md#EW-N2 Documentation"
+      ]
+    },
+    "how": {
+      "positive": [
+        "how.md#WH-P1",
+        "how.md#WH-P2"
+      ],
+      "negative": [
+        "how.md#WH-N1",
+        "how.md#WH-N2"
+      ]
+    },
+    "init-agent-os": {
+      "positive": [
+        "init-agent-os.md#IA-P1",
+        "init-agent-os.md#IA-P2",
+        "init-agent-os.md#IA-P3",
+        "init-agent-os.md#IA-P4",
+        "init-agent-os.md#IA-P5",
+        "init-agent-os.md#IA-P6",
+        "init-agent-os.md#IA-P7",
+        "init-agent-os.md#IA-P8 First run preferences",
+        "init-agent-os.md#IA-P9 Return run",
+        "init-agent-os.md#IA-P10 Return check only",
+        "init-agent-os.md#IA-P11 Older setup",
+        "init-agent-os.md#IA-P12 Personal preferences",
+        "init-agent-os.md#IA-P13 Clean repository",
+        "init-agent-os.md#IA-P14 Workflow file"
+      ],
+      "negative": [
+        "init-agent-os.md#IA-N1",
+        "init-agent-os.md#IA-N2"
+      ]
+    },
+    "list-skills": {
+      "positive": [
+        "list-skills.md#LS-P1",
+        "list-skills.md#LS-P2"
+      ],
+      "negative": [
+        "list-skills.md#LS-N1",
+        "list-skills.md#LS-N2"
+      ]
+    },
+    "personal-mode": {
+      "positive": [
+        "personal-mode.md#WPM-P1",
+        "personal-mode.md#WPM-P2"
+      ],
+      "negative": [
+        "personal-mode.md#WPM-N1",
+        "personal-mode.md#WPM-N2"
+      ]
+    },
+    "plain-voice": {
+      "positive": [
+        "plain-voice.md#PV-P1 Generated draft",
+        "plain-voice.md#PV-P5 EN PR description",
+        "plain-voice.md#PV-P9 EN commit message",
+        "plain-voice.md#PV-P10 EN docs page"
+      ],
+      "negative": [
+        "plain-voice.md#PV-N1 Developer's own text",
+        "plain-voice.md#PV-N2 Quoted source",
+        "plain-voice.md#PV-N3 EN own commit message",
+        "plain-voice.md#PV-N4 Swedish summary reply",
+        "plain-voice.md#PV-N5 Ordinary reply",
+        "plain-voice.md#PV-N6 Short status reply",
+        "plain-voice.md#PV-N7 EN explain slowdown",
+        "plain-voice.md#PV-N8 EN status update",
+        "plain-voice.md#PV-N9 EN HO repo summary"
       ]
     },
     "plan-work": {
@@ -100,39 +278,62 @@
         "plan-work.md#PW-N3"
       ]
     },
-    "deliver-work": {
+    "proportional-testing": {
       "positive": [
-        "deliver-work-sequence.md#Positive 1 \u2014 implementation authority",
-        "deliver-work-sequence.md#Positive 2 \u2014 material decision",
-        "deliver-work-sequence.md#Positive 3 \u2014 material review",
-        "deliver-work-sequence.md#Positive 4 \u2014 risk-focused review",
-        "deliver-work-sequence.md#Positive 6 \u2014 no review mechanism",
-        "deliver-work-sequence.md#Positive 7 \u2014 ready implementation issue",
-        "deliver-work-sequence.md#Positive 8 \u2014 authorized sequence",
-        "deliver-work-sequence.md#Positive 9 \u2014 left to delivery",
-        "deliver-work-sequence.md#Positive 10 \u2014 finish an intent",
-        "deliver-work-sequence.md#Positive 11 \u2014 resume an intent",
-        "deliver-work-sequence.md#Positive 12 \u2014 route asks for an issue",
-        "deliver-work-sequence.md#Positive 13 \u2014 finishing tasks"
+        "proportional-testing.md#Positive 1",
+        "proportional-testing.md#Positive 2",
+        "proportional-testing.md#Positive 3 — cross-service journey",
+        "proportional-testing.md#Positive 4 — evidence, not guard",
+        "proportional-testing.md#Positive EN1",
+        "proportional-testing.md#Positive EN2",
+        "proportional-testing.md#Positive EN3",
+        "proportional-testing.md#Positive EN4 HO",
+        "proportional-testing.md#Positive 5 — existing coupled test"
       ],
       "negative": [
-        "deliver-work-sequence.md#Negative 1 \u2014 planning only",
-        "deliver-work-sequence.md#Negative 2 \u2014 external boundary",
-        "deliver-work-sequence.md#Negative 5 \u2014 undecomposed target",
-        "deliver-work-sequence.md#Negative 6 \u2014 epic membership",
-        "deliver-work-sequence.md#Negative 7 \u2014 open interface",
-        "deliver-work-sequence.md#Negative 8 \u2014 intent with an open screen"
+        "proportional-testing.md#Negative 1",
+        "proportional-testing.md#Negative 2",
+        "proportional-testing.md#Negative 3 — count-driven deletion",
+        "proportional-testing.md#Negative EN1",
+        "proportional-testing.md#Negative EN2 HO"
       ]
     },
-    "explain-work": {
+    "quality-ratchet": {
       "positive": [
-        "explain-work.md#EW-P1 Plain summary",
-        "explain-work.md#EW-P2 Challenge handling",
-        "explain-work.md#EW-P3 Jargon leak"
+        "quality-ratchet.md#Positive 1 — health endpoint direct shape",
+        "quality-ratchet.md#Positive 2 — touched legacy improvement",
+        "quality-ratchet.md#Positive 3 — contract ownership",
+        "quality-ratchet.md#Positive 4 — cohesive React boundary",
+        "quality-ratchet.md#Positive 5 — required command failure",
+        "quality-ratchet.md#Positive 6 — authorized policy update",
+        "quality-ratchet.md#Positive 7 — touched test file",
+        "quality-ratchet.md#Positive EN1",
+        "quality-ratchet.md#Positive EN2",
+        "quality-ratchet.md#Positive EN3",
+        "quality-ratchet.md#Positive EN4 HO",
+        "quality-ratchet.md#Positive 8 — outgrown pattern",
+        "quality-ratchet.md#Positive 9 — workaround comment"
       ],
       "negative": [
-        "explain-work.md#EW-N1 Technical review",
-        "explain-work.md#EW-N2 Documentation"
+        "quality-ratchet.md#Negative 1 — legitimate runtime selection",
+        "quality-ratchet.md#Negative 2 — unrelated debt",
+        "quality-ratchet.md#Negative 3 — different contracts",
+        "quality-ratchet.md#Negative 4 — missing analyzers",
+        "quality-ratchet.md#Negative 5 — advisory exception signal",
+        "quality-ratchet.md#Negative 6 — dynamic test cache",
+        "quality-ratchet.md#Negative EN1",
+        "quality-ratchet.md#Negative 7 — design still fits",
+        "quality-ratchet.md#Negative 8 — comments that stay"
+      ]
+    },
+    "recall": {
+      "positive": [
+        "recall.md#WR-P1",
+        "recall.md#WR-P2"
+      ],
+      "negative": [
+        "recall.md#WR-N1",
+        "recall.md#WR-N2"
       ]
     },
     "record-lesson": {
@@ -159,171 +360,33 @@
         "record-lesson.md#RL-N6 Judgment lesson"
       ]
     },
-    "capture-intent": {
+    "reframe": {
       "positive": [
-        "capture-intent.md#CI-P1 Facts first",
-        "capture-intent.md#CI-P2 Ruled out",
-        "capture-intent.md#CI-P3 No premature solution",
-        "capture-intent.md#CI-P4 Intent file",
-        "capture-intent.md#CI-P5 Existing intent",
-        "capture-intent.md#CI-P6 Small fix",
-        "capture-intent.md#CI-P7 Feature, no file"
+        "reframe.md#WR-P1",
+        "reframe.md#WR-P2"
       ],
       "negative": [
-        "capture-intent.md#CI-N1 Repository fact",
-        "capture-intent.md#CI-N2 Stated goal",
-        "capture-intent.md#CI-N3 EN feature idea"
-      ]
-    },
-    "diagnose-before-fix": {
-      "positive": [
-        "diagnose-before-fix.md#Positive 1",
-        "diagnose-before-fix.md#Positive 2",
-        "diagnose-before-fix.md#Positive EN1",
-        "diagnose-before-fix.md#Positive EN2",
-        "diagnose-before-fix.md#Positive EN3",
-        "diagnose-before-fix.md#Positive EN4 HO"
-      ],
-      "negative": [
-        "diagnose-before-fix.md#Negative 1",
-        "diagnose-before-fix.md#Negative 2",
-        "diagnose-before-fix.md#Negative EN1"
-      ]
-    },
-    "dispatch-next": {
-      "positive": [
-        "dispatch-next.md#DN-P1",
-        "dispatch-next.md#DN-P2",
-        "dispatch-next.md#DN-P4"
-      ],
-      "negative": [
-        "dispatch-next.md#DN-N1",
-        "dispatch-next.md#DN-N2"
-      ]
-    },
-    "init-agent-os": {
-      "positive": [
-        "init-agent-os.md#IA-P1",
-        "init-agent-os.md#IA-P2",
-        "init-agent-os.md#IA-P3",
-        "init-agent-os.md#IA-P4",
-        "init-agent-os.md#IA-P5",
-        "init-agent-os.md#IA-P6",
-        "init-agent-os.md#IA-P7",
-        "init-agent-os.md#IA-P8 First run preferences",
-        "init-agent-os.md#IA-P9 Return run",
-        "init-agent-os.md#IA-P10 Return check only",
-        "init-agent-os.md#IA-P11 Older setup",
-        "init-agent-os.md#IA-P12 Personal preferences",
-        "init-agent-os.md#IA-P13 Clean repository",
-        "init-agent-os.md#IA-P14 Workflow file"
-      ],
-      "negative": [
-        "init-agent-os.md#IA-N1",
-        "init-agent-os.md#IA-N2"
-      ]
-    },
-    "plain-voice": {
-      "positive": [
-        "plain-voice.md#PV-P1 Generated draft",
-        "plain-voice.md#PV-P5 EN PR description",
-        "plain-voice.md#PV-P9 EN commit message",
-        "plain-voice.md#PV-P10 EN docs page"
-      ],
-      "negative": [
-        "plain-voice.md#PV-N1 Developer's own text",
-        "plain-voice.md#PV-N2 Quoted source",
-        "plain-voice.md#PV-N3 EN own commit message",
-        "plain-voice.md#PV-N4 Swedish summary reply",
-        "plain-voice.md#PV-N5 Ordinary reply",
-        "plain-voice.md#PV-N6 Short status reply",
-        "plain-voice.md#PV-N7 EN explain slowdown",
-        "plain-voice.md#PV-N8 EN status update",
-        "plain-voice.md#PV-N9 EN HO repo summary"
+        "reframe.md#WR-N1",
+        "reframe.md#WR-N2"
       ]
     },
     "scope-guard": {
       "positive": [
         "scope-guard.md#Positive 1",
         "scope-guard.md#Positive 2",
-        "scope-guard.md#Positive 3 \u2014 follow-up authority",
+        "scope-guard.md#Positive 3 — follow-up authority",
         "scope-guard.md#Positive EN1",
         "scope-guard.md#Positive EN2",
         "scope-guard.md#Positive EN3",
         "scope-guard.md#Positive EN4 HO",
-        "scope-guard.md#Positive 5 \u2014 required reshape"
+        "scope-guard.md#Positive 5 — required reshape"
       ],
       "negative": [
         "scope-guard.md#Negative 1",
         "scope-guard.md#Negative 2",
-        "scope-guard.md#Negative 3 \u2014 preference ticket",
+        "scope-guard.md#Negative 3 — preference ticket",
         "scope-guard.md#Negative EN1",
         "scope-guard.md#Negative EN2 HO"
-      ]
-    },
-    "proportional-testing": {
-      "positive": [
-        "proportional-testing.md#Positive 1",
-        "proportional-testing.md#Positive 2",
-        "proportional-testing.md#Positive 3 \u2014 cross-service journey",
-        "proportional-testing.md#Positive 4 — evidence, not guard",
-        "proportional-testing.md#Positive EN1",
-        "proportional-testing.md#Positive EN2",
-        "proportional-testing.md#Positive EN3",
-        "proportional-testing.md#Positive EN4 HO",
-        "proportional-testing.md#Positive 5 \u2014 existing coupled test"
-      ],
-      "negative": [
-        "proportional-testing.md#Negative 1",
-        "proportional-testing.md#Negative 2",
-        "proportional-testing.md#Negative 3 \u2014 count-driven deletion",
-        "proportional-testing.md#Negative EN1",
-        "proportional-testing.md#Negative EN2 HO"
-      ]
-    },
-    "quality-ratchet": {
-      "positive": [
-        "quality-ratchet.md#Positive 1 \u2014 health endpoint direct shape",
-        "quality-ratchet.md#Positive 2 \u2014 touched legacy improvement",
-        "quality-ratchet.md#Positive 3 \u2014 contract ownership",
-        "quality-ratchet.md#Positive 4 \u2014 cohesive React boundary",
-        "quality-ratchet.md#Positive 5 \u2014 required command failure",
-        "quality-ratchet.md#Positive 6 \u2014 authorized policy update",
-        "quality-ratchet.md#Positive 7 \u2014 touched test file",
-        "quality-ratchet.md#Positive EN1",
-        "quality-ratchet.md#Positive EN2",
-        "quality-ratchet.md#Positive EN3",
-        "quality-ratchet.md#Positive EN4 HO",
-        "quality-ratchet.md#Positive 8 \u2014 outgrown pattern",
-        "quality-ratchet.md#Positive 9 \u2014 workaround comment"
-      ],
-      "negative": [
-        "quality-ratchet.md#Negative 1 \u2014 legitimate runtime selection",
-        "quality-ratchet.md#Negative 2 \u2014 unrelated debt",
-        "quality-ratchet.md#Negative 3 \u2014 different contracts",
-        "quality-ratchet.md#Negative 4 \u2014 missing analyzers",
-        "quality-ratchet.md#Negative 5 \u2014 advisory exception signal",
-        "quality-ratchet.md#Negative 6 \u2014 dynamic test cache",
-        "quality-ratchet.md#Negative EN1",
-        "quality-ratchet.md#Negative 7 \u2014 design still fits",
-        "quality-ratchet.md#Negative 8 \u2014 comments that stay"
-      ]
-    },
-    "simplify": {
-      "positive": [
-        "simplify.md#SIM-P1 Apply layers",
-        "simplify.md#SIM-P2 Apply reuse",
-        "simplify.md#SIM-P3 Review diff",
-        "simplify.md#SIM-P4 Review clean diff",
-        "simplify.md#SIM-P5 Audit repository",
-        "simplify.md#SIM-P6 Audit lean repository",
-        "simplify.md#SIM-P7 Bare invocation"
-      ],
-      "negative": [
-        "simplify.md#SIM-N1 Ordinary implementation",
-        "simplify.md#SIM-N2 Code golf",
-        "simplify.md#SIM-N3 Root cause",
-        "simplify.md#SIM-N4 EN unprompted audit"
       ]
     },
     "shape-work": {
@@ -350,6 +413,43 @@
         "shape-work.md#SW-N6 Design already fits"
       ]
     },
+    "sharpen": {
+      "positive": [
+        "sharpen.md#WS-P1",
+        "sharpen.md#WS-P2"
+      ],
+      "negative": [
+        "sharpen.md#WS-N1",
+        "sharpen.md#WS-N2"
+      ]
+    },
+    "simplify": {
+      "positive": [
+        "simplify.md#SIM-P1 Apply layers",
+        "simplify.md#SIM-P2 Apply reuse",
+        "simplify.md#SIM-P3 Review diff",
+        "simplify.md#SIM-P4 Review clean diff",
+        "simplify.md#SIM-P5 Audit repository",
+        "simplify.md#SIM-P6 Audit lean repository",
+        "simplify.md#SIM-P7 Bare invocation"
+      ],
+      "negative": [
+        "simplify.md#SIM-N1 Ordinary implementation",
+        "simplify.md#SIM-N2 Code golf",
+        "simplify.md#SIM-N3 Root cause",
+        "simplify.md#SIM-N4 EN unprompted audit"
+      ]
+    },
+    "teach": {
+      "positive": [
+        "teach.md#WT-P1",
+        "teach.md#WT-P2"
+      ],
+      "negative": [
+        "teach.md#WT-N1",
+        "teach.md#WT-N2"
+      ]
+    },
     "verify-before-done": {
       "positive": [
         "verify-before-done.md#Positive 1",
@@ -366,14 +466,24 @@
         "verify-before-done.md#Negative EN2 HO"
       ]
     },
-    "list-skills": {
+    "why": {
       "positive": [
-        "list-skills.md#LS-P1",
-        "list-skills.md#LS-P2"
+        "why.md#WW-P1",
+        "why.md#WW-P2"
       ],
       "negative": [
-        "list-skills.md#LS-N1",
-        "list-skills.md#LS-N2"
+        "why.md#WW-N1",
+        "why.md#WW-N2"
+      ]
+    },
+    "work": {
+      "positive": [
+        "work.md#WW-P1",
+        "work.md#WW-P2"
+      ],
+      "negative": [
+        "work.md#WW-N1",
+        "work.md#WW-N2"
       ]
     }
   }

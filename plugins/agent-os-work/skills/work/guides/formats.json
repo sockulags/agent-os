@@ -1,0 +1,92 @@
+{
+  "roles": {
+    "user": {
+      "reader": "A person who uses the service: an end user or a case handler.",
+      "plain": true,
+      "maxStepWords": 25,
+      "maxSentenceWords": 25,
+      "voice": "Use the words the screen shows. Name no file, no code, and no part of how the service is built."
+    },
+    "owner": {
+      "reader": "A person who orders or owns the product and decides what it does.",
+      "plain": true,
+      "maxStepWords": 25,
+      "maxSentenceWords": 25,
+      "voice": "Say what changes for the business and what the reader decides. Name no file, no code, and no part of how the service is built."
+    },
+    "developer": {
+      "reader": "A developer who works in this repository.",
+      "plain": false,
+      "maxStepWords": 30,
+      "voice": "Use the real name of each file, command, and symbol. Give every command whole, so it can be pasted."
+    },
+    "operations": {
+      "reader": "A technician who deploys, runs, and restores the service.",
+      "plain": false,
+      "maxStepWords": 30,
+      "voice": "Name the repository, the folder, and the order of each change. Say what is checked before the next step."
+    },
+    "integrator": {
+      "reader": "A technician at another organisation who connects their system to this one.",
+      "plain": false,
+      "maxStepWords": 30,
+      "voice": "Name nothing the reader cannot reach: no internal repository, no internal host, and no person by name. Give every example whole, so it can be pasted."
+    }
+  },
+  "types": {
+    "how-to": {
+      "purpose": "The reader carries out one task.",
+      "roles": ["user", "developer", "operations"],
+      "sections": [
+        { "id": "result", "en": "What you achieve", "sv": "Det här uppnår du", "rule": "One or two sentences on what is true when the reader is done." },
+        { "id": "before", "optional": true, "en": "Before you start", "sv": "Innan du börjar", "rule": "What the reader must have. Leave the section out when nothing is needed." },
+        { "id": "steps", "steps": true, "en": "Steps", "sv": "Gör så här", "rule": "A numbered list. One action per step. Every step was run." },
+        { "id": "check", "en": "Check that it worked", "sv": "Så ser du att det gick", "rule": "What the reader sees when the task succeeded." },
+        { "id": "trouble", "optional": true, "en": "If it goes wrong", "sv": "Om det går fel", "rule": "Only faults that have been seen or that the product answers with a message of its own, each with its fix. Leave the section out when there is none." }
+      ]
+    },
+    "explain": {
+      "purpose": "The reader understands one thing well enough to decide or to change it.",
+      "roles": ["owner", "developer"],
+      "sections": [
+        { "id": "what", "en": "What it is", "sv": "Vad det är", "rule": "Two or three sentences." },
+        { "id": "effect", "en": "What it means for you", "sv": "Vad det innebär för dig", "rule": "What the reader can do, must do, or will notice." },
+        { "id": "decide", "optional": true, "en": "What you need to decide", "sv": "Det här behöver du bestämma", "rule": "Each open choice with its options and what each one leads to. Leave the section out when nothing is open." },
+        { "id": "limits", "en": "Limits", "sv": "Gränser", "rule": "What it does not do, and what must not be done with it." }
+      ]
+    },
+    "troubleshoot": {
+      "purpose": "The reader gets one thing to work again.",
+      "roles": ["user", "developer", "operations"],
+      "sections": [
+        { "id": "symptom", "en": "What you see", "sv": "Det här ser du", "rule": "The fault as the reader meets it, with the exact message when there is one." },
+        { "id": "cause", "en": "Likely cause", "sv": "Trolig orsak", "rule": "The cause that has been found for this fault. State no guess." },
+        { "id": "fix", "steps": true, "en": "Fix", "sv": "Åtgärd", "rule": "A numbered list. Every step was run or comes from a fix that was carried out." },
+        { "id": "check", "en": "Check that it works again", "sv": "Så ser du att det fungerar igen", "rule": "What the reader sees when the fault is gone." },
+        { "id": "escalate", "en": "When to hand over", "sv": "När du ska lämna över", "rule": "When the reader stops, who takes over, and what to send along." }
+      ]
+    },
+    "connect": {
+      "purpose": "The reader connects another system to this one.",
+      "roles": ["integrator", "operations"],
+      "sections": [
+        { "id": "result", "en": "What you connect and what you get", "sv": "Vad du ansluter och vad du får", "rule": "One or two sentences." },
+        { "id": "need", "en": "What you need", "sv": "Det här behöver du", "rule": "Access, permissions, and versions, and who orders what is missing." },
+        { "id": "values", "table": true, "en": "Values to replace", "sv": "Värden att byta ut", "rule": "A table: each placeholder, what it means, and where the reader finds their value." },
+        { "id": "steps", "steps": true, "en": "Steps", "sv": "Gör så här", "rule": "A numbered list with the whole example. Every step was run or comes from a change that was carried out." },
+        { "id": "check", "en": "Check that it works", "sv": "Så ser du att det fungerar", "rule": "A test the reader runs, with the answer to expect." },
+        { "id": "limits", "en": "Limits", "sv": "Gränser", "rule": "What the connection does not do, and what must never be done, such as a secret in a repository. Facts to look up go in a reference guide." },
+        { "id": "trouble", "optional": true, "table": true, "en": "If it does not work", "sv": "Om det inte fungerar", "rule": "A table: what the reader sees, the cause, and the fix. Only faults that have been seen or that the product answers with a message of its own." }
+      ]
+    },
+    "reference": {
+      "purpose": "The reader looks one fact up.",
+      "roles": ["developer", "operations", "integrator"],
+      "sections": [
+        { "id": "scope", "en": "What this covers", "sv": "Det här gäller", "rule": "One or two sentences on what is listed and what it is used for." },
+        { "id": "facts", "table": true, "en": "Reference", "sv": "Uppgifter", "rule": "One or more tables in the order of the thing described. Describe only. Each row was read from the product or seen when it ran." },
+        { "id": "limits", "optional": true, "en": "Limits", "sv": "Gränser", "rule": "What is not listed here and where it is. Leave the section out when nothing is." }
+      ]
+    }
+  }
+}

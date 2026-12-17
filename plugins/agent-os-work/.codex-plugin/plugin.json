@@ -1,0 +1,21 @@
+{
+  "name": "agent-os-work",
+  "description": "Agent OS Work for Claude Code and Codex. Start with one goal and get a verified result, an independent review when needed and evidence you can inspect.",
+  "version": "0.20.0",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Agent OS Work",
+    "shortDescription": "One command, a playbook, and evidence",
+    "developerName": "Lucas Skog",
+    "category": "Engineering",
+    "websiteURL": "https://sockulags.github.io/agent-os/"
+  },
+  "homepage": "https://sockulags.github.io/agent-os/",
+  "repository": "https://github.com/sockulags/agent-os",
+  "keywords": [
+    "workflow",
+    "playbooks",
+    "verification",
+    "review"
+  ]
+}

@@ -5,8 +5,17 @@ description: The known failure modes — stale Codex cache, silent policy drift,
 
 # Troubleshooting
 
-Three failure modes account for nearly every "agent-os is not working" moment. All three have
-deterministic checks.
+## Work does not start
+
+Run `npx @sockulags/agent-os@latest doctor --offline` with version 0.20.0 or newer.
+Check that Work is installed once, restart the host and trust all three hooks in Codex via
+`/hooks`. Begin a new message with `$work` in Codex, `/work` in direct Claude Code or
+`/agent-os-work:work` in the Claude plugin. A mention later in a sentence does not open a run.
+If an older direct installation still shows Core or Dev, [switch explicitly](/guide/getting-started#update-or-switch).
+
+## Classic troubleshooting
+
+The sections below apply to Core and Dev.
 
 ## Skills are missing or outdated
 

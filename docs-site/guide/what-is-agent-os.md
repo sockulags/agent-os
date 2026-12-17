@@ -5,45 +5,25 @@ description: The authority, workflow, discipline, and evidence model behind agen
 
 # What is agent-os?
 
-agent-os is a small set of reusable agent workflows built on the
-[open Agent Skills specification](https://agentskills.io/specification). It currently gives Claude
-Code and Codex the same working contracts from one shared source.
+Agent OS gives Claude Code and Codex a way to handle a request from the first question
+to evidence you can inspect. **Work** is the default. Start with `/work` in Claude Code or
+`$work` in Codex. Describe what you want to be different. You can include a reason and a test.
 
-It answers three questions:
+The agent reads the project before asking questions. It chooses the steps that fit the request,
+handles reversible choices and asks you to resolve decisions that affect the outcome.
+A request for advice stays read-only. A request to build continues through verification.
 
-1. What outcome and boundaries govern this work?
-2. What may the agent change under the developer's request?
-3. What evidence decides whether the result is done?
+The hooks follow a run from its opening prompt through its evidence report. Changes to the
+acceptance check make earlier evidence stale. An independent reviewer checks consequential work.
+The report tells you what was checked, what happened and what remains uncertain.
 
-<figure class="agent-os-diagram">
-  <a href="/diagrams/agent-os-architecture.svg" target="_blank" rel="noopener" aria-label="Open the Agent OS architecture diagram at full size">
-    <img class="diagram-light" src="/diagrams/agent-os-architecture.svg" alt="">
-    <img class="diagram-dark" src="/diagrams/agent-os-architecture-dark.svg" alt="">
-  </a>
-  <figcaption>One managed operating layer supplies policy and skills to both hosts, then checks work against durable repository and evaluation evidence. Select the diagram to open it at full size.</figcaption>
-</figure>
+[Get started](/guide/getting-started) or [choose a command](/guide/where-to-start).
 
-## Open standard, tested hosts
+## Classic
 
-The portable core follows the Agent Skills directory model: a `SKILL.md` file with a name,
-description, and instructions, plus optional scripts, references, and assets. Skills-compatible
-agents can read that core format.
-
-Agent OS currently promises tested behavior on two hosts:
-
-- Claude Code uses `disable-model-invocation: true` to keep manual workflows opt-in.
-- Codex uses `agents/openai.yaml` with `policy.allow_implicit_invocation: false` for the same rule.
-- The npm installer and plugin manifests package those host-specific controls around the shared
-  skill source.
-
-Other skills-compatible agents may be able to load the core instructions, but they are not yet an
-Agent OS support claim. Wider support requires a real installation and behavior test on that host,
-not only compatible-looking files. See the current
-[OpenAI skill metadata](https://developers.openai.com/codex/skills) and
-[Claude Code skill controls](https://docs.claude.com/en/docs/claude-code/skills) for the host
-extensions Agent OS uses.
-
-## Two packages
+The earlier workflow remains available with `--package all`. Choose it when you want to select
+each planning and delivery step yourself or rely on passive development guards.
+The rest of this page describes that workflow.
 
 **agent-os-core** holds the skills that help any agent work: capturing what is needed as a versioned
 intent, planning decisions and ground truth as a spec, explaining or shortening work in plain

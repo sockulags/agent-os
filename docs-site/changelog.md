@@ -8,6 +8,16 @@ description: What changed in each agent-os release, in plain terms.
 One entry per release: what changed, and what it means for how you work. Full commit-level history
 lives on [GitHub](https://github.com/sockulags/agent-os/commits/main).
 
+## 0.20.0 — Work becomes the default
+
+- Start new installations with `/work` in Claude Code or `$work` in Codex. Give the goal and
+  the agent chooses the steps. Ten standalone commands cover review, learning and setup.
+- Work checks evidence against the current request and records independent review for consequential
+  changes. Use `check` for an existing diff. Manage retained run evidence with `storage`, `cleanup` and `pin`.
+- Direct updates keep the installed workflow. [Switch to Work](/guide/getting-started#update-or-switch)
+  with `--package work`. The Classic pair remains available via `--package all`, Core via `--package core`.
+- Native plugin installs and updates default to `agent-os-work`. Select Classic explicitly to retain it.
+
 ## 0.19.1 — 2026-11-26
 
 Fixes for updating a plugin installation and for verifying a release. No skill changed.

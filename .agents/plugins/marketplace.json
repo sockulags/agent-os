@@ -5,6 +5,18 @@
   },
   "plugins": [
     {
+      "name": "agent-os-work",
+      "source": {
+        "source": "local",
+        "path": "./plugins/agent-os-work"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Engineering"
+    },
+    {
       "name": "agent-os-core",
       "source": {
         "source": "local",

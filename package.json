@@ -1,7 +1,7 @@
 {
   "name": "@sockulags/agent-os",
-  "version": "0.19.1",
-  "description": "A lightweight agent operating system for Claude Code and Codex: agent-os-core for intent, planning, and evidence, and agent-os-dev for delivery, review, and guard hooks.",
+  "version": "0.20.0",
+  "description": "Agent OS Work for Claude Code and Codex. Start with one goal and get a verified result, an independent review when needed and evidence you can inspect.",
   "type": "module",
   "bin": {
     "agent-os": "./cli/index.mjs"
@@ -15,10 +15,11 @@
     "node": ">=18.18"
   },
   "scripts": {
-    "test": "node --test cli/index.test.mjs plugins/agent-os-dev/skills/quality-ratchet/scripts/quality-delta.test.mjs plugins/agent-os-dev/skills/quality-ratchet/scripts/project-controls.test.mjs plugins/agent-os-dev/skills/quality-ratchet/scripts/analyzers.test.mjs plugins/agent-os-dev/skills/quality-ratchet/scripts/guards.test.mjs plugins/agent-os-dev/skills/quality-ratchet/scripts/intent-files.test.mjs plugins/agent-os-dev/skills/simplify/scripts/audit-evidence.test.mjs plugins/agent-os-dev/skills/design-work/scripts/render-sketch.test.mjs",
+    "test": "node --test cli/index.test.mjs cli/work.test.mjs plugins/agent-os-dev/skills/quality-ratchet/scripts/quality-delta.test.mjs plugins/agent-os-dev/skills/quality-ratchet/scripts/project-controls.test.mjs plugins/agent-os-dev/skills/quality-ratchet/scripts/analyzers.test.mjs plugins/agent-os-dev/skills/quality-ratchet/scripts/guards.test.mjs plugins/agent-os-dev/skills/quality-ratchet/scripts/intent-files.test.mjs plugins/agent-os-dev/skills/simplify/scripts/audit-evidence.test.mjs plugins/agent-os-dev/skills/design-work/scripts/render-sketch.test.mjs && npm run test:work",
     "test:evals": "node scripts/test-eval-agent-behavior.mjs",
     "validate": "node scripts/validate-agent-os.mjs",
-    "verify:release": "node scripts/verify-release.mjs"
+    "verify:release": "node scripts/verify-release.mjs",
+    "test:work": "node plugins/agent-os-work/scripts/lint-contract.mjs && node --test plugins/agent-os-work/scripts/*.test.mjs"
   },
   "keywords": [
     "agent",

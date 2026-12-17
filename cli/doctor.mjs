@@ -12,11 +12,12 @@ import { composePolicy, planPolicyUpdate, policyBlockVersion } from '../plugins/
 const INSTALL_MANIFEST = '.agent-os-install.json'
 const HOOK_MARKER = '--agent-os-hook=quality-ratchet'
 const GUARDS_MARKER = '--agent-os-hook=guards'
+const WORK = 'agent-os-work'
 const CORE = 'agent-os-core'
 const DEV = 'agent-os-dev'
 // Before the core/dev split, one plugin named agent-os carried every skill.
 const LEGACY_PLUGIN = 'agent-os'
-const PLUGINS = [CORE, DEV, LEGACY_PLUGIN]
+const PLUGINS = [WORK, CORE, DEV, LEGACY_PLUGIN]
 
 export function compareVersions(left, right) {
   const parts = (value) => String(value).split(/[.+-]/).slice(0, 3).map((part) => Number.parseInt(part, 10) || 0)
@@ -78,7 +79,7 @@ function checkDirectInstall(target, { version, packageName, packagedSkills, pack
   const manifest = read.value
   const packages = isObject(manifest) ? manifestPackages(manifest) : [CORE, DEV]
   const update = `npx ${packageName}@latest update --platform ${target.platform} --scope ${target.scope}` +
-    (packages.includes(DEV) ? '' : ' --package core')
+    (packages.includes(WORK) ? ' --package work' : packages.includes(DEV) ? '' : ' --package core')
   if (read.state === 'invalid' || !isObject(manifest) || manifest.package !== packageName || !Array.isArray(manifest.skills)) {
     report('drift', label, `${manifestPath} is not a readable Agent OS install manifest, so update refuses to use it. ` +
       `Move it aside, then run: ${update}`)
@@ -94,6 +95,21 @@ function checkDirectInstall(target, { version, packageName, packagedSkills, pack
   const missing = expected.filter((name) => !fsImpl.existsSync(path.join(target.root, name, 'SKILL.md')))
   if (missing.length) report('drift', label, `skills missing: ${missing.join(', ')}. Run: ${update}`)
 
+  if (packages.includes(WORK)) {
+    const runner = path.join(target.root, 'work', 'scripts', 'gate.mjs')
+    const config = readJson(target.hookPath, fsImpl)
+    const missing = ['UserPromptSubmit', 'PreToolUse', 'Stop'].filter((event) => {
+      const groups = config.value?.hooks?.[event]
+      const hooks = Array.isArray(groups) ? groups.flatMap((group) => group?.hooks ?? []) : []
+      const managed = hooks.filter((hook) => hook?.type === 'command' && typeof hook.command === 'string' && hook.command.includes('--agent-os-hook=work'))
+      return managed.length !== 1 || !managed[0].command.includes(runner)
+    })
+    if (!fsImpl.existsSync(runner)) report('drift', label, `Work runner missing. Run: ${update}`)
+    if (config.state === 'invalid') report('warn', label, `cannot read ${target.hookPath}: ${config.error}`)
+    if (missing.length) report('drift', label, `Check Work hooks for ${missing.join(', ')} in ${target.hookPath}. Run: ${update}`)
+    else if (target.platform === 'codex') report('info', label, 'Trust changed Work hooks in /hooks.')
+    return { packages }
+  }
   if (!packages.includes(DEV)) return { packages }
   const hooks = readText(target.hookPath, fsImpl)
   if (hooks.state === 'invalid') report('warn', label, `cannot read ${target.hookPath}: ${hooks.error}`)
@@ -190,21 +206,22 @@ function checkCodexPlugin(homeDir, { version, fsImpl, report }) {
 
 // The CLI's update reinstalls skills, so a plugin-only user syncs the policy through the skill.
 // An unreadable plugin record may hide a plugin install, so it never leads to install advice.
-function policyFix(platform, { packageName, direct, plugin, unknown, dev }) {
+function policyFix(platform, { packageName, direct, plugin, unknown, dev, work }) {
+  if (work) return `npx ${packageName}@latest update --platform ${platform}${direct ? '' : ' --method plugin'} --package work --policy`
   if (direct) return `npx ${packageName}@latest update --platform ${platform} --policy` + (dev ? '' : ' --package core')
   if (plugin && !dev) return `npx ${packageName}@latest install --platform ${platform} --method plugin --package core --policy`
   if (plugin || unknown) return platform === 'claude' ? 'run /agent-os-dev:init-agent-os global in Claude Code' : 'run $init-agent-os global in Codex'
   return `npx ${packageName}@latest install --platform ${platform}`
 }
 
-function checkPolicy(homeDir, { version, packageName, policy, installed, fsImpl, report }) {
+function checkPolicy(homeDir, { version, packageName, policy, workPolicy, installed, fsImpl, report }) {
   for (const [platform, segments] of [['claude', ['.claude', 'CLAUDE.md']], ['codex', ['.codex', 'AGENTS.md']]]) {
     if (!fsImpl.existsSync(path.join(homeDir, segments[0]))) continue
     const target = path.join(homeDir, ...segments)
     const label = `${platform} global policy (${target})`
     const fix = policyFix(platform, { packageName, ...installed[platform] })
     // A host without agent-os-dev gets the core policy; with no record of either, expect the full one.
-    const expected = composePolicy(policy, { dev: installed[platform].dev || !installed[platform].core })
+    const expected = installed[platform].work ? workPolicy : composePolicy(policy, { dev: installed[platform].dev || !installed[platform].core })
     const read = readText(target, fsImpl)
     if (read.state === 'invalid') {
       report('warn', label, `cannot read the file: ${read.error}`)
@@ -284,7 +301,7 @@ export function latestPublishedVersion(packageName, { spawn = spawnSync } = {}) 
 }
 
 export function collectDoctorReport({
-  version, packageName, packagedSkills, packageSkills, policy, homeDir = os.homedir(), cwd = process.cwd(),
+  version, packageName, packagedSkills, packageSkills, policy, workPolicy, homeDir = os.homedir(), cwd = process.cwd(),
   fsImpl = fs, latest = null
 }) {
   const entries = []
@@ -297,9 +314,10 @@ export function collectDoctorReport({
     report('info', 'installer', `this CLI is ${version}, newer than the published ${latest}`)
   } else report('ok', 'installer', `version ${version} is the latest published version`)
 
-  const host = () => ({ direct: false, plugin: false, core: false, dev: false })
+  const host = () => ({ direct: false, plugin: false, work: false, core: false, dev: false })
   const installed = { claude: host(), codex: host() }
   const mark = (platform, packages) => {
+    if (packages.includes(WORK)) installed[platform].work = true
     if (packages.includes(CORE) || packages.includes(LEGACY_PLUGIN)) installed[platform].core = true
     if (packages.includes(DEV) || packages.includes(LEGACY_PLUGIN)) installed[platform].dev = true
   }
@@ -318,9 +336,14 @@ export function collectDoctorReport({
   installed.codex.plugin = codexPlugins.length > 0
   mark('codex', codexPlugins)
 
+  for (const [platform, state] of Object.entries(installed)) {
+    if (state.work && (state.core || state.dev)) {
+      report('warn', platform, 'Work and Classic are both present. Keep one workflow to avoid overlapping instructions and hooks.')
+    }
+  }
   if (installed.claude.direct && installed.claude.plugin) {
     const uninstall = claudePlugin.keys.map((key) => `claude plugin uninstall ${key}`).join(' and ')
-    report('warn', 'claude', 'both the plugin and a direct install are present, so every skill appears twice (/agent-os-core:<skill> or /agent-os-dev:<skill>, and /<skill>). ' +
+    report('warn', 'claude', 'both the plugin and a direct install are present, so every skill appears twice (/agent-os-work:<skill>, /agent-os-core:<skill> or /agent-os-dev:<skill>, and /<skill>). ' +
       `Keep one: ${uninstall}, or delete the directories listed in the direct install manifest.`)
   }
   if (installed.codex.direct && installed.codex.plugin) {
@@ -337,8 +360,8 @@ export function collectDoctorReport({
     report('warn', 'install', `no Agent OS installation found. Run: npx ${packageName}@latest install`)
   }
 
-  checkPolicy(homeDir, { version, packageName, policy, installed, fsImpl, report })
-  checkRepository(cwd, { fsImpl, report })
+  checkPolicy(homeDir, { version, packageName, policy, workPolicy, installed, fsImpl, report })
+  if (!Object.values(installed).some((host) => host.work) || Object.values(installed).some((host) => host.dev)) checkRepository(cwd, { fsImpl, report })
   return { entries, drift: entries.some((entry) => entry.level === 'drift') }
 }
 
