@@ -5,6 +5,27 @@ description: Pick the skill from the situation you are in, not from the skill na
 
 # Where to start
 
+## Work (default)
+
+Start the message with [`/work`](/skills/work) in Claude Code or `$work` in Codex. You can ask
+for a diagnosis, a design, a plan, a review or a finished change. For the native Claude plugin
+use `/agent-os-work:work`.
+
+| If you want to… | Try this in Claude Code |
+|---|---|
+| Give the agent a result to deliver | `/work Make the saved filter survive a reload` |
+| Prepare a project for repeatable checks | [`/create-verify-skill`](/skills/create-verify-skill) |
+| Review an existing branch | [`/check`](/skills/check) |
+| Understand a decision | [`/why`](/skills/why) |
+| Pick up the thread | [`/catch-up`](/skills/catch-up) or [`/recall`](/skills/recall) |
+
+See [all Work commands](/skills/). Use the shortcuts outside a run. Within a run the agent
+chooses the method.
+
+## Classic command selection
+
+The following guide applies to the optional Core and Dev packages.
+
 Find the sentence below that sounds most like your situation and use the skill it names. You do not
 need to know the rest of the system first. The examples use a direct Claude install, `/<skill>`. In
 the Claude plugin the same skill is `/agent-os-core:<skill>` or `/agent-os-dev:<skill>`, and in Codex

@@ -33,20 +33,22 @@ export const MARKETPLACE_SOURCE = 'sockulags/agent-os'
 export const INSTALL_MANIFEST = '.agent-os-install.json'
 export const QUALITY_HOOK_EVENT = 'Stop'
 // Codex records hook trust against each hook's hash and skips new or changed hooks until trusted.
-export const CODEX_HOOK_TRUST_NOTICE = 'Codex skips new or changed hooks until you trust them: open Codex, run /hooks, and trust the Agent OS quality-ratchet and guard hooks.'
+export const CODEX_HOOK_TRUST_NOTICE = 'Codex skips new or changed hooks until you trust them: open Codex, run /hooks, and trust the Agent OS hooks for the selected package.'
 
 const PLATFORM_VALUES = ['claude', 'codex', 'both']
 const METHOD_VALUES = ['direct', 'plugin']
 const SCOPE_VALUES = ['user', 'project', 'local']
-const PACKAGE_VALUES = ['core', 'all']
+const PACKAGE_VALUES = ['work', 'core', 'all']
 
 // Each package is a plugin root in this repository; a direct install copies their skills side by side.
 export const PACKAGES = Object.freeze({
+  work: Object.freeze({ plugin: 'agent-os-work', skills: path.join('plugins', 'agent-os-work', 'skills') }),
   core: Object.freeze({ plugin: 'agent-os-core', skills: path.join('plugins', 'agent-os-core', 'skills') }),
   dev: Object.freeze({ plugin: 'agent-os-dev', skills: path.join('plugins', 'agent-os-dev', 'skills') })
 })
 
-export function selectedPackages(value = 'all') {
+export function selectedPackages(value = 'work') {
+  if (value === 'work') return ['work']
   return value === 'core' ? ['core'] : ['core', 'dev']
 }
 
@@ -92,6 +94,10 @@ export const PLATFORM_CONFIG = Object.freeze({
 
 // init-agent-os ships in agent-os-dev, so a core-only install has no setup step to point at.
 function setupNextStep(platform, method, command, packages) {
+  if (packages.includes('work')) {
+    const invoke = platform === 'codex' ? '$work' : method === 'plugin' ? '/agent-os-work:work' : '/work'
+    return 'Start with ' + invoke + ' followed by your goal. Use create-verify-skill once per project to record how to test it.\n'
+  }
   if (!packages.includes('dev')) return ''
   const invoke = platform === 'codex' ? '$init-agent-os' : method === 'plugin' ? '/agent-os-dev:init-agent-os' : '/init-agent-os'
   return command === 'update'
@@ -135,7 +141,7 @@ function normalizeScope(value) {
 function normalizePackage(value) {
   const normalized = value.toLowerCase()
   if (!PACKAGE_VALUES.includes(normalized)) {
-    throw new CliError('Package must be core or all.')
+    throw new CliError('Package must be work, core or all.')
   }
   return normalized
 }
@@ -262,7 +268,7 @@ export function hookConfigPath(platform, scope, {
 
 export function buildPlan(options, pathOptions = {}) {
   const { command, platform, method = 'direct', scope = 'user', policy = true } = options
-  const packages = selectedPackages(options.package ?? 'all')
+  const packages = selectedPackages(options.package ?? installedPackage(options, pathOptions))
   const steps = []
   for (const name of selectedPlatforms(platform)) {
     const config = PLATFORM_CONFIG[name]
@@ -281,7 +287,9 @@ export function buildPlan(options, pathOptions = {}) {
         kind: 'install-hooks',
         command: 'filesystem',
         args: [hookConfigPath(name, scope, pathOptions)],
-        description: packages.includes('dev')
+        description: packages.includes('work')
+          ? 'Merge the Work UserPromptSubmit, PreToolUse and Stop hooks into the ' + config.label + ' configuration.'
+          : packages.includes('dev')
           ? 'Merge the Agent OS Stop, SessionStart, and PreToolUse hooks into the ' + config.label + ' configuration.'
           : 'Remove any Agent OS hooks from the ' + config.label + ' configuration; agent-os-core has none.'
       })
@@ -486,16 +494,18 @@ export async function resolveOptions(parsed, {
   if (!pkg && parsed.command !== 'update') {
     pkg = interactive && !parsed.yes
       ? await choose('Which Agent OS packages should be installed?', [
-        { value: 'all', label: 'Core and dev (recommended for software work)' },
+        { value: 'work', label: 'Work (default, one command from goal to evidence)' },
+        { value: 'all', label: 'Classic core and dev (plan, shape and deliver)' },
         { value: 'core', label: 'Core only (intent, planning, and evidence disciplines without code delivery)' }
       ], dependencies)
-      : 'all'
+      : 'work'
   }
 
   return { ...parsed, platform, method, scope, policy, package: pkg }
 }
 
-function packagedPolicyPath() {
+function packagedPolicyPath(pkg = 'work') {
+  if (pkg !== 'work') return path.join(packageRoot, 'plugins', 'agent-os-dev', 'policy.md')
   return path.join(packageRoot, 'policy.md')
 }
 
@@ -664,16 +674,24 @@ function directTargets(options, { homeDir, cwd }) {
   }))
 }
 
+const WORK_MARKER = '--agent-os-hook=work'
+const workEvents = ['UserPromptSubmit', 'PreToolUse', 'Stop']
 function prepareHookPlans(options, { homeDir, cwd, fsImpl = fs }) {
-  const dev = selectedPackages(options.package ?? 'all').includes('dev')
+  const packages = selectedPackages(options.package)
+  const dev = packages.includes('dev')
   return directTargets(options, { homeDir, cwd }).map((target) => {
-    const entries = managedHookEntries(target.root).map((entry) => (dev ? entry : { ...entry, remove: true }))
+    const runner = path.join(target.root, 'work', 'scripts', 'gate.mjs')
+    const command = buildManagedHookCommand(runner, process.execPath, WORK_MARKER)
+    const entries = [
+      ...managedHookEntries(target.root).map((entry) => (dev ? entry : { ...entry, remove: true })),
+      ...workEvents.map((event) => ({ event, command, marker: WORK_MARKER, remove: !packages.includes('work') }))
+    ]
     const current = fsImpl.existsSync(target.hookPath)
       ? fsImpl.readFileSync(target.hookPath, 'utf8')
       : ''
     return {
       ...target,
-      command: entries[0].command,
+      command: dev ? entries[0].command : command,
       ...planManagedHooks(current, entries, target.hookPath)
     }
   })
@@ -760,7 +778,13 @@ function replaceManagedSkills(target, sources, skillNames, previousManifest, fsI
       fsImpl.cpSync(sources[name], path.join(stageRoot, name), { recursive: true })
     }
     // The init-agent-os policy script needs the policy source outside a checkout or plugin root.
-    const policySource = packagedPolicyPath()
+    if (packages.includes('work')) {
+      const runtime = path.resolve(sources.work, '..', '..', 'scripts')
+      const installed = path.join(stageRoot, 'work', 'scripts')
+      fsImpl.cpSync(runtime, installed, { recursive: true, filter: (file) => !file.endsWith('.test.mjs') })
+      if (!fsImpl.existsSync(path.join(installed, 'gate.mjs'))) throw new CliError('Work runner is missing.')
+    }
+    const policySource = packagedPolicyPath('all')
     if (skillNames.includes('init-agent-os') && fsImpl.existsSync(policySource)) {
       fsImpl.copyFileSync(policySource, path.join(stageRoot, 'init-agent-os', 'policy.md'))
     }
@@ -784,7 +808,9 @@ function replaceManagedSkills(target, sources, skillNames, previousManifest, fsI
       scope: target.scope,
       skills: skillNames,
       packages: packages.map((key) => PACKAGES[key].plugin),
-      integrations: packages.includes('dev')
+      integrations: packages.includes('work')
+        ? { hooks: { configPath: target.hookPath, events: workEvents, marker: WORK_MARKER } }
+        : packages.includes('dev')
         ? {
             hooks: {
               configPath: target.hookPath,
@@ -823,7 +849,7 @@ function prepareDirectInstall(options, {
   cwd,
   sourceRoot
 }) {
-  const packages = selectedPackages(options.package ?? 'all')
+  const packages = selectedPackages(options.package ?? 'work')
   const skills = listPackagedSkills(packages, fsImpl, sourceRoot)
   const skillNames = skills.map((skill) => skill.name)
   const sources = Object.fromEntries(skills.map((skill) => [skill.name, skill.dir]))
@@ -948,22 +974,7 @@ function executePlugin(options, { output, execute, exists }) {
       output.write('Agent OS marketplace is already registered.\n')
     }
 
-    const packages = selectedPackages(options.package ?? 'all')
-    if (name === 'claude') {
-      // The single agent-os plugin from before the split, and agent-os-dev for a core-only choice.
-      const stale = [
-        ...(options.command === 'update' ? ['agent-os'] : []),
-        ...(packages.includes('dev') ? [] : [PACKAGES.dev.plugin])
-      ]
-      for (const plugin of stale) {
-        const args = ['plugin', 'uninstall', plugin + '@' + config.marketplace, '--scope', options.scope]
-        if (execute(config.command, args, { capture: true }).status === 0) output.write('Removed ' + plugin + '.\n')
-      }
-    } else if (options.command === 'update' || !packages.includes('dev')) {
-      output.write('If the single agent-os plugin from before the split' +
-        (packages.includes('dev') ? '' : ', or agent-os-dev,') + ' is still installed, remove it in /plugins.\n')
-    }
-
+    const packages = selectedPackages(options.package)
     if (options.command === 'update') {
       let sourceType = null
       if (name === 'codex' && registered) {
@@ -989,9 +1000,20 @@ function executePlugin(options, { output, execute, exists }) {
       }
     }
 
-    for (const pluginArgs of config.pluginArgs(options.scope, selectedPackages(options.package ?? 'all'), options.command)) {
+    for (const pluginArgs of config.pluginArgs(options.scope, packages, options.command)) {
       output.write(PLUGIN_VERB_LABEL[pluginArgs[1]] + pluginArgs[2] + '...\n')
       assertSuccess(execute(config.command, pluginArgs), config.command, pluginArgs)
+    }
+    // Keep an existing plugin usable until its replacement has installed successfully.
+    const stale = Object.keys(PACKAGES).filter((key) => !packages.includes(key)).map((key) => PACKAGES[key].plugin)
+    if (options.command === 'update') stale.push('agent-os')
+    if (name === 'claude') {
+      for (const plugin of stale) {
+        const args = ['plugin', 'uninstall', plugin + '@' + config.marketplace, '--scope', options.scope]
+        if (execute(config.command, args, { capture: true }).status === 0) output.write('Removed ' + plugin + '.\n')
+      }
+    } else {
+      output.write('In /plugins remove any earlier alternative installation (' + stale.join(', ') + ') if present.\n')
     }
     output.write('Done. ' + config.nextStep + '\n')
     output.write(setupNextStep(name, 'plugin', options.command, packages))
@@ -1016,16 +1038,18 @@ function applyPolicyPlans(plans, { output, fsImpl }) {
   }
 }
 
-// The package choice of an earlier direct install: core when any selected target recorded only core.
-export function installedPackage(options, { homeDir, cwd, fsImpl = fs }) {
-  if (options.method === 'plugin') return 'all'
+// A direct update preserves the selected workflow. A new installation always starts with Work.
+export function installedPackage(options, { homeDir = os.homedir(), cwd = process.cwd(), fsImpl = fs } = {}) {
+  if (options.command !== 'update' || options.method === 'plugin') return 'work'
+  const choices = new Set()
   for (const target of directTargets(options, { homeDir, cwd })) {
     const manifest = readInstallManifest(target.root, fsImpl)
-    if (Array.isArray(manifest?.packages) && manifest.packages.length && !manifest.packages.includes(PACKAGES.dev.plugin)) {
-      return 'core'
-    }
+    if (!manifest) continue
+    const names = manifest.packages
+    choices.add(names?.includes(PACKAGES.work.plugin) ? 'work' : names?.length && !names.includes(PACKAGES.dev.plugin) ? 'core' : 'all')
   }
-  return 'all'
+  if (choices.size > 1) throw new CliError('The selected hosts use different packages. Update them separately or choose --package work, all or core.')
+  return [...choices][0] ?? 'work'
 }
 
 export async function executeInstall(options, {
@@ -1037,15 +1061,15 @@ export async function executeInstall(options, {
   homeDir = os.homedir(),
   cwd = process.cwd(),
   sourceRoot = packageRoot,
-  policyFile = packagedPolicyPath()
+  policyFile
 } = {}) {
   if (!options.package) {
     options = { ...options, package: installedPackage(options, { homeDir, cwd, fsImpl }) }
   }
   const policyPlans = options.policy
     ? preparePolicyPlans({
-        fsImpl, homeDir, policyFile, platform: options.platform,
-        dev: selectedPackages(options.package ?? 'all').includes('dev')
+        fsImpl, homeDir, policyFile: policyFile ?? packagedPolicyPath(options.package), platform: options.platform,
+        dev: selectedPackages(options.package ?? 'work').includes('dev')
       })
     : null
   const directPlan = options.method === 'plugin'
@@ -1085,9 +1109,6 @@ export async function executeInstall(options, {
   }
 }
 
-// The beta plugin is available in this checkout only. Keep the published installer independent.
-const betaStorage = path.join(packageRoot, 'experimental', 'agent-os-beta', 'scripts', 'cleanup.mjs')
-
 export function printHelp(output = process.stdout) {
   output.write(
     'Agent OS installer ' + VERSION + '\n\n' +
@@ -1096,17 +1117,15 @@ export function printHelp(output = process.stdout) {
     '  npx ' + PACKAGE_NAME + ' update\n' +
     '  npx ' + PACKAGE_NAME + '@latest doctor   Report installed versions, drift, and fixes (read-only)\n' +
     '  npx ' + PACKAGE_NAME + ' lint-intents     Check intents/<id>/ intent, spec, and plan files\n\n' +
-    (fs.existsSync(betaStorage) ? '  agent-os storage | cleanup [--dry-run] | pin <run> | unpin <run>  Beta evidence\n\n' : '') +
-    'Direct installation is the default and does not require Codex or Claude Code CLI.\n\n' +
-    'Agent OS ships two packages: agent-os-core (intent, planning, and evidence disciplines) and\n' +
-    'agent-os-dev (delivery, review, and guard hooks for code). Both are installed unless you choose core.\n' +
-    'With agent-os-dev, direct installation merges its Stop, SessionStart, and PreToolUse hooks without\n' +
-    'replacing unrelated hooks.\n\n' +
+    '  agent-os storage | cleanup [--dry-run] | pin <run> | unpin <run>  Work evidence\n\n' +
+    'Direct installation is the default and does not require Codex or Claude Code CLI.\n' +
+    'Work runs on /work or $work. Direct updates keep the installed package.\n' +
+    'Use update --package work to switch an existing classic install.\n\n' +
     'Options:\n' +
     '  -p, --platform <name>  claude, codex, or both\n' +
     '  -m, --method <name>    direct (default) or plugin\n' +
     '  -s, --scope <name>     user or project; plugin mode also supports local\n' +
-    '  --package <name>       all (default: core and dev) or core\n' +
+    '  --package <name>       work (default), all (classic core and dev), or core\n' +
     '  --policy               Sync the global policy file of each selected platform\n' +
     '  --no-policy            Leave global policy files unchanged\n' +
     '  -y, --yes              Accept defaults; useful in scripts\n' +
@@ -1154,8 +1173,8 @@ export function runLintIntents(argv, { output = process.stdout, cwd = process.cw
 }
 
 export async function run(argv = process.argv.slice(2), dependencies = {}) {
-  if (['storage', 'cleanup', 'pin', 'unpin', 'delivery'].includes(argv[0]) && fs.existsSync(betaStorage)) {
-    const { storageCli } = await import('../experimental/agent-os-beta/scripts/cleanup.mjs')
+  if (['storage', 'cleanup', 'pin', 'unpin', 'delivery'].includes(argv[0])) {
+    const { storageCli } = await import('../plugins/agent-os-work/scripts/cleanup.mjs')
     return storageCli(argv, dependencies.cwd, dependencies.output)
   }
   if (argv[0] === 'lint-intents') return runLintIntents(argv.slice(1), dependencies)
@@ -1176,10 +1195,11 @@ export async function run(argv = process.argv.slice(2), dependencies = {}) {
     const result = collectDoctorReport({
       version: VERSION,
       packageName: PACKAGE_NAME,
-      packagedSkills: listPackagedSkills(['core', 'dev'], fsImpl).map((skill) => skill.name),
+      packagedSkills: listPackagedSkills(Object.keys(PACKAGES), fsImpl).map((skill) => skill.name),
       packageSkills: Object.fromEntries(Object.keys(PACKAGES).map((key) =>
         [PACKAGES[key].plugin, listPackagedSkills([key], fsImpl).map((skill) => skill.name)])),
-      policy: fsImpl.readFileSync(packagedPolicyPath(), 'utf8'),
+      workPolicy: fsImpl.readFileSync(packagedPolicyPath(), 'utf8'),
+      policy: fsImpl.readFileSync(packagedPolicyPath('all'), 'utf8'),
       homeDir: dependencies.homeDir,
       cwd: dependencies.cwd,
       fsImpl,

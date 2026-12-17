@@ -1,0 +1,24 @@
+{
+  "title": "Work evidence retention",
+  "driver": "driver.mjs",
+  "baseline": { "enabled": false },
+  "candidate": { "enabled": true },
+  "cases": [
+    { "name": "Read only at day 8", "input": {"days":8,"outcome":"NO CHANGE"}, "expected":"deleted" },
+    { "name": "Read only at day 6", "input": {"days":6,"outcome":"NO CHANGE"}, "expected":"full" },
+    { "name": "Verified at day 15", "input": {"days":15}, "expected":"compact" },
+    { "name": "Failed at day 15", "input": {"days":15,"outcome":"NOT VERIFIED"}, "expected":"full" },
+    { "name": "Interrupted at day 31", "input": {"days":31,"outcome":"INTERRUPTED"}, "expected":"compact" },
+    { "name": "Closed at day 91", "input": {"days":91}, "expected":"deleted" },
+    { "name": "Open after 1 year", "input": {"days":365,"open":true}, "expected":"full" },
+    { "name": "Paused after 1 year", "input": {"days":365,"paused":true}, "expected":"full" },
+    { "name": "Pinned after 1 year", "input": {"days":365,"pin":true}, "expected":"full" },
+    { "name": "Waiting for review", "input": {"days":365,"delivery":"open"}, "expected":"full" },
+    { "name": "Merged long ago", "input": {"days":120,"delivery":"merged"}, "expected":"deleted" },
+    { "name": "Missing closure date", "input": {"days":null}, "expected":"full" },
+    { "name": "Legacy evidence", "input": {"days":365,"legacy":true}, "expected":"full" },
+    { "name": "Unrelated files", "input": {"days":365,"foreign":true}, "expected":"full" },
+    { "name": "Unknown outcome", "input": {"days":365,"outcome":"UNSURE"}, "expected":"full" },
+    { "name": "Same name in a live session", "input": {"days":365,"live":true}, "expected":"full" }
+  ]
+}

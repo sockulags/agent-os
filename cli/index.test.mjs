@@ -172,7 +172,7 @@ test('installs both hosts and policy without either host CLI', async () => {
   const homeDir = path.join(root, 'home')
   const cwd = path.join(root, 'project')
   await executeInstall({
-    command: 'install',
+    package: 'all', command: 'install',
     platform: 'both',
     method: 'direct',
     scope: 'user',
@@ -232,7 +232,7 @@ test('direct project install configures both hosts without replacing unrelated h
   fs.writeFileSync(claudeConfig, JSON.stringify(unrelated, null, 2) + '\n')
   fs.writeFileSync(codexConfig, JSON.stringify(unrelated, null, 2) + '\n')
   await executeInstall({
-    command: 'install', platform: 'both', method: 'direct', scope: 'project', policy: false
+    package: 'all', command: 'install', platform: 'both', method: 'direct', scope: 'project', policy: false
   }, { output: silentOutput(), homeDir: root, cwd: project })
 
   for (const [file, skillsRoot] of [
@@ -380,7 +380,7 @@ test('post-commit backup cleanup failure never rolls back installed skills or ho
   const root = temporaryRoot()
   const homeDir = path.join(root, 'home')
   const options = {
-    command: 'install', platform: 'both', method: 'direct', scope: 'user', policy: false
+    package: 'all', command: 'install', platform: 'both', method: 'direct', scope: 'user', policy: false
   }
   await executeInstall(options, { output: silentOutput(), homeDir, cwd: root })
 
@@ -441,7 +441,7 @@ test('post-commit backup cleanup failure never rolls back installed skills or ho
 test('upgrades a schema 1 direct manifest while retaining managed integration state', async () => {
   const root = temporaryRoot()
   const homeDir = path.join(root, 'home')
-  const options = { command: 'install', platform: 'codex', method: 'direct', scope: 'user', policy: false }
+  const options = { package: 'all', command: 'install', platform: 'codex', method: 'direct', scope: 'user', policy: false }
   await executeInstall(options, { output: silentOutput(), homeDir, cwd: root })
   const skillsRoot = path.join(homeDir, '.codex', 'skills')
   const manifestPath = path.join(skillsRoot, INSTALL_MANIFEST)
@@ -484,7 +484,7 @@ test('updates only managed skills and preserves unrelated skills', async () => {
   const root = temporaryRoot()
   const homeDir = path.join(root, 'home')
   const options = {
-    command: 'install',
+    package: 'all', command: 'install',
     platform: 'codex',
     method: 'direct',
     scope: 'user',
@@ -513,7 +513,7 @@ test('refuses to overwrite a same-name skill without an Agent OS manifest', asyn
 
   await assert.rejects(
     executeInstall({
-      command: 'install',
+      package: 'all', command: 'install',
       platform: 'codex',
       method: 'direct',
       scope: 'user',
@@ -548,7 +548,7 @@ test('policy sync follows the selected platform and the installed policy script 
   const root = temporaryRoot()
   const homeDir = path.join(root, 'home')
   await executeInstall({
-    command: 'install',
+    package: 'all', command: 'install',
     platform: 'codex',
     method: 'direct',
     scope: 'user',
@@ -616,7 +616,7 @@ test('plugin mode still requires only the selected host CLI', async () => {
 test('plugin update skips Git refresh for a registered local Codex marketplace', async () => {
   const calls = []
   await executeInstall({
-    command: 'update',
+    package: 'all', command: 'update',
     platform: 'codex',
     method: 'plugin',
     scope: 'user',
@@ -675,7 +675,7 @@ test('core-only install copies core skills, adds no hooks, and installs the poli
 test('switching from all packages to core removes dev skills and every managed hook', async () => {
   const root = temporaryRoot()
   const homeDir = path.join(root, 'home')
-  const options = { command: 'install', platform: 'codex', method: 'direct', scope: 'user', policy: false }
+  const options = { package: 'all', command: 'install', platform: 'codex', method: 'direct', scope: 'user', policy: false }
   await executeInstall(options, { output: silentOutput(), homeDir, cwd: root })
   const hookFile = path.join(homeDir, '.codex', 'hooks.json')
   const all = JSON.parse(fs.readFileSync(hookFile, 'utf8'))
@@ -695,7 +695,8 @@ test('a direct install names the setup command, and a core-only install does not
     }, { output: { write(chunk) { text += chunk } }, homeDir: path.join(root, 'home'), cwd: root })
     return text
   }
-  assert.match(await install({}), /Next: run \/init-agent-os global once for your personal preferences, then \/init-agent-os in each repository/)
+  assert.match(await install({}), /Start with \/work/)
+  assert.match(await install({ package: 'all' }), /Next: run \/init-agent-os global once for your personal preferences, then \/init-agent-os in each repository/)
   assert.doesNotMatch(await install({ package: 'core' }), /init-agent-os/)
 })
 
@@ -726,7 +727,7 @@ test('doctor reports a current install as clean and names drift with the fixing 
   const cwd = path.join(root, 'project')
   fs.mkdirSync(cwd, { recursive: true })
   await executeInstall({
-    command: 'install', platform: 'codex', method: 'direct', scope: 'user', policy: true
+    package: 'all', command: 'install', platform: 'codex', method: 'direct', scope: 'user', policy: true
   }, { output: silentOutput(), homeDir, cwd })
 
   const doctor = async (args = ['doctor', '--offline'], extra = {}) => {
@@ -989,10 +990,10 @@ test('update without --package keeps an earlier core-only choice', async () => {
   assert.equal(fs.existsSync(path.join(homeDir, '.codex', 'hooks.json')), false)
 })
 
-test('Claude plugin update removes the single legacy plugin before installing core and dev', async () => {
+test('Claude plugin update removes the single legacy plugin after installing core and dev', async () => {
   const calls = []
   await executeInstall({
-    command: 'update', platform: 'claude', method: 'plugin', scope: 'user', policy: false
+    package: 'all', command: 'update', platform: 'claude', method: 'plugin', scope: 'user', policy: false
   }, {
     output: silentOutput(),
     exists: () => true,
@@ -1006,14 +1007,14 @@ test('Claude plugin update removes the single legacy plugin before installing co
   })
   const uninstall = calls.indexOf('plugin uninstall agent-os@agent-os-marketplace --scope user')
   assert.ok(uninstall >= 0, calls.join('\n'))
-  assert.ok(uninstall < calls.indexOf('plugin install agent-os-core@agent-os-marketplace --scope user'))
+  assert.ok(uninstall > calls.indexOf('plugin install agent-os-core@agent-os-marketplace --scope user'))
   assert.ok(calls.includes('plugin install agent-os-dev@agent-os-marketplace --scope user'))
 })
 
 test('Claude plugin update runs plugin update after install, because install leaves an installed plugin at its old version', async () => {
   const run = async (command) => {
     const calls = []
-    await executeInstall({ command, platform: 'claude', method: 'plugin', scope: 'user', policy: false }, {
+    await executeInstall({ package: 'all', command, platform: 'claude', method: 'plugin', scope: 'user', policy: false }, {
       output: silentOutput(),
       exists: () => true,
       execute: (program, args) => {

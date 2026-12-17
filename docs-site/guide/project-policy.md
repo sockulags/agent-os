@@ -5,6 +5,14 @@ description: Record repository-specific commands, boundaries, conventions, and d
 
 # Project policy
 
+Work reads the repository’s existing instructions. Keep the commands that reliably exercise
+the product in [`.agent-os/verify/verify.md`](/skills/create-verify-skill). Check rules that point
+to retired or Classic commands before switching.
+
+## Classic project setup
+
+The steps below use the Classic Dev package.
+
 Project policy holds repository-specific facts that should not be hardcoded into reusable skills.
 It lives in the repo's existing `CLAUDE.md`, `AGENTS.md`, or a small `policy.md` that those files
 point to, because a host loads only its own file.

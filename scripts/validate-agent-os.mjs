@@ -157,6 +157,7 @@ export function validate(root = path.resolve(scriptDir, '..')) {
   const docsSkillsRoot = path.join(root, 'docs-site/skills')
   // Each package is a self-contained plugin root; a skill lives in exactly one of them.
   const packageRoots = {
+    'agent-os-work': path.join(root, 'plugins/agent-os-work'),
     'agent-os-core': path.join(root, 'plugins/agent-os-core'),
     'agent-os-dev': path.join(root, 'plugins/agent-os-dev')
   }
@@ -400,7 +401,7 @@ export function validate(root = path.resolve(scriptDir, '..')) {
       fail('MANIFEST_VERSION', `${relative}: plugin version must be stable numeric X.Y.Z without leading zeros.`)
     }
     if (claudeManifest && claude.version !== claudeManifest.version) {
-      fail('MANIFEST_PACKAGE_VERSION', 'agent-os-core and agent-os-dev must share one version.')
+      fail('MANIFEST_PACKAGE_VERSION', 'agent-os-work, agent-os-core and agent-os-dev must share one version.')
     }
     if (codex.skills !== './skills/') fail('MANIFEST_SKILLS_PATH', `${relative}: Codex skills path must be ./skills/.`)
     if (codex.homepage !== codex.interface?.websiteURL) {
@@ -500,19 +501,23 @@ export function validate(root = path.resolve(scriptDir, '..')) {
   const listed = (plugins, source) => JSON.stringify((plugins ?? []).map((plugin) => [plugin?.name, source(plugin)]))
   const expectedPlugins = JSON.stringify(Object.keys(packageRoots).map((name) => [name, `./plugins/${name}`]))
   if (listed(claudeMarketplace?.plugins, (plugin) => plugin?.source) !== expectedPlugins) {
-    fail('MARKETPLACE_CLAUDE', 'Claude marketplace must expose agent-os-core and agent-os-dev from ./plugins/<name>.')
+    fail('MARKETPLACE_CLAUDE', 'Claude marketplace must expose agent-os-work, agent-os-core and agent-os-dev from ./plugins/<name>.')
   }
   if (listed(codexMarketplace?.plugins, (plugin) => plugin?.source?.source === 'local' ? plugin.source.path : null) !== expectedPlugins) {
-    fail('MARKETPLACE_CODEX', 'Codex marketplace must expose local agent-os-core and agent-os-dev from ./plugins/<name>.')
+    fail('MARKETPLACE_CODEX', 'Codex marketplace must expose local agent-os-work, agent-os-core and agent-os-dev from ./plugins/<name>.')
   }
 
-  const policyText = read(path.join(root, 'policy.md')).replace(/\r\n/g, '\n')
+  const workPolicy = read(path.join(root, 'policy.md')).replace(/\r\n/g, '\n')
+  if (workPolicy !== read(path.join(root, 'plugins/agent-os-work/policy.md')).replace(/\r\n/g, '\n')) {
+    fail('WORK_POLICY_PARITY', 'The Work plugin policy must match policy.md.')
+  }
+  const policyText = read(path.join(root, 'plugins/agent-os-dev/policy.md')).replace(/\r\n/g, '\n')
   if (!/^## Development workflows$/m.test(policyText)) {
-    fail('POLICY_DEV_SECTION', 'policy.md must keep its development rules under "## Development workflows".')
+    fail('POLICY_DEV_SECTION', 'The classic policy must keep its development rules under "## Development workflows".')
   }
   const policyCopy = path.join(root, 'plugins/agent-os-dev/skills/init-agent-os/policy.md')
   if (!fs.existsSync(policyCopy) || read(policyCopy).replace(/\r\n/g, '\n') !== policyText) {
-    fail('POLICY_COPY_PARITY', 'plugins/agent-os-dev/skills/init-agent-os/policy.md must equal policy.md.')
+    fail('POLICY_COPY_PARITY', 'plugins/agent-os-dev/skills/init-agent-os/policy.md must match the classic policy.')
   }
 
   const evalManifestFile = path.join(root, 'evals/cases/manifest.json')

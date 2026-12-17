@@ -37,6 +37,39 @@ function run(command, args, options = {}) {
   return (result.stdout || '').trim()
 }
 
+function verifyWork(environment) {
+  for (const host of ['.claude', '.codex']) {
+    const skills = path.join(home, host, 'skills')
+    const manifest = JSON.parse(fs.readFileSync(path.join(skills, '.agent-os-install.json'), 'utf8'))
+    const runner = path.join(skills, 'work', 'scripts', 'gate.mjs')
+    const config = path.join(home, host, host === '.claude' ? 'settings.json' : 'hooks.json')
+    const { hooks } = JSON.parse(fs.readFileSync(config, 'utf8'))
+    if (manifest.version !== packageJson.version || manifest.packages?.join() !== 'agent-os-work' ||
+        !fs.existsSync(path.join(skills, 'unrelated', 'SKILL.md')) || fs.existsSync(path.join(skills, 'plan-work'))) {
+      throw new Error(host + ' failed to install only Work alongside existing skills.')
+    }
+    for (const event of ['UserPromptSubmit', 'PreToolUse', 'Stop']) {
+      const entries = hooks[event].flatMap(group => group.hooks).filter(entry => entry.command.includes('--agent-os-hook=work'))
+      if (entries.length !== 1 || !entries[0].command.includes(runner)) throw new Error(host + ' missing ' + event)
+    }
+    const prompt = text => JSON.parse(run(process.execPath, [runner, 'hook', '--agent-os-hook=work'], {
+      env: environment, cwd: runRoot,
+      input: JSON.stringify({
+        hook_event_name: 'UserPromptSubmit', cwd: runRoot, session_id: host.slice(1) + '-' + text.length,
+        ...(host === '.codex' ? { turn_id: 'pack' } : {}), prompt: text
+      })
+    }) || '{}')
+    if (Object.keys(prompt('ordinary question')).length ||
+        !prompt(host === '.codex' ? '$work explain the app' : '/work explain the app')
+          .hookSpecificOutput?.additionalContext?.includes('A run is open')) {
+      throw new Error(host + ' packed Work activation failed.')
+    }
+    run(process.execPath, [path.join(skills, 'work', 'scripts', 'check-guide.mjs'), '--list'], {
+      cwd: runRoot, env: environment
+    })
+  }
+}
+
 function verifyInstall() {
   for (const platformRoot of ['.claude', '.codex']) {
     const skillsRoot = path.join(home, platformRoot, 'skills')
@@ -217,9 +250,21 @@ try {
   const spacedPluginRoot = path.join(temporaryRoot, 'packed plugin & root^')
   fs.cpSync(devPluginRoot, spacedPluginRoot, { recursive: true })
 
+  const workEnvironment = {
+    ...isolatedEnvironment,
+    AGENT_OS_BETA_STATE: path.join(temporaryRoot, 'state'),
+    AGENT_OS_BETA_LOG: path.join(temporaryRoot, 'runs.jsonl')
+  }
+  for (const command of ['install', 'update']) {
+    run(process.execPath, [packedCli, command, '--platform', 'both', '--yes'], {
+      cwd: runRoot, env: workEnvironment
+    })
+    verifyWork(workEnvironment)
+  }
+
   for (const command of ['install', 'update']) {
     run(process.execPath, [
-      packedCli, command, '--platform', 'both', '--scope', 'user', '--no-policy', '--yes'
+      packedCli, command, '--package', 'all', '--platform', 'both', '--scope', 'user', '--no-policy', '--yes'
     ], {
       cwd: runRoot,
       env: isolatedEnvironment,
