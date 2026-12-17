@@ -10,7 +10,7 @@
 //   - Text outside the block is never touched or normalized.
 //
 // Policy source, first match wins: --source <file>, the copy next to this skill (committed in the
-// agent-os-dev plugin and refreshed by the installer), then policy.md at the checkout root.
+// agent-os-dev plugin and refreshed by the installer), then the Classic policy at the plugin root.
 // Everything from the "## Development workflows" heading on is installed only with agent-os-dev.
 
 import fs from 'node:fs'
@@ -91,7 +91,7 @@ export function resolvePolicySource(source, scriptDir = path.dirname(fileURLToPa
     ? [path.resolve(source)]
     : [
         path.join(scriptDir, '..', 'policy.md'),
-        path.join(scriptDir, '..', '..', '..', '..', '..', 'policy.md')
+        path.join(scriptDir, '..', '..', '..', 'policy.md')
       ]
   const found = candidates.find((candidate) => fsImpl.existsSync(candidate))
   if (!found) throw new PolicyBlockError('Agent OS policy source not found; looked in: ' + candidates.join(', '))

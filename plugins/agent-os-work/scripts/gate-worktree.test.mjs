@@ -59,9 +59,11 @@ test('Codex applies a leading beta skill link and acknowledges the shell stage r
   const mention = '[$agent-os-beta:work](C:\\example\\.codex\\plugins\\cache\\agent-os-beta-local\\agent-os-beta\\0.0.1\\skills\\work\\SKILL.md)'
   const input = { session_id, turn_id, cwd }
   const prep = { ...input, hook_event_name: 'UserPromptSubmit' }
+  assert.deepEqual(handle({ ...prep, prompt: '/work-other Do something unrelated' }), {})
+  assert.deepEqual(handle({ ...prep, prompt: '$work-item unrelated' }), {})
   assert.deepEqual(handle({ ...prep, prompt: 'Can you explain ' + mention }), {})
   assert.deepEqual(handle({ ...prep, prompt: '[$agent-os-beta:work](C:/example/skills/other/SKILL.md) Explain' }), {})
-  assert.match(handle({ ...prep, prompt: mention + ' Change a file' }).hookSpecificOutput.additionalContext, /A run is open/)
+  assert.match(handle({ ...prep, prompt: mention.replaceAll('agent-os-beta', 'agent-os-work') + ' Change a file' }).hookSpecificOutput.additionalContext, /A run is open/)
 
   const run = 'codex-link'
   const args = ['begin', '--journey', 'something-new', '--stage', 'feature', '--run', run]

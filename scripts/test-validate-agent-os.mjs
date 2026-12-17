@@ -172,7 +172,11 @@ try {
       (text) => text.replace('return that interface question to `plan-work`', 'sketch the interface yourself'))
   }, 'DESIGN_STEP_CONTRACT')
 
-  expectFailure('the dev plugin policy copy drifts from policy.md', (target) => {
+  expectFailure('the Work policy copy drifts from the default policy', (target) => {
+    fs.appendFileSync(path.join(target, 'plugins/agent-os-work/policy.md'), '\n- Extra rule.\n')
+  }, 'WORK_POLICY_PARITY')
+
+  expectFailure('the dev plugin policy copy drifts from the Classic policy', (target) => {
     fs.appendFileSync(path.join(target, 'plugins/agent-os-dev/skills/init-agent-os/policy.md'), '\n- Extra rule.\n')
   }, 'POLICY_COPY_PARITY')
 

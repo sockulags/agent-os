@@ -32,7 +32,7 @@ import { EVIDENCE, PLAN_PATHS, git, mainTop, real, slash, strayEvidence, treeOf,
 import { runtimeRoot as root, workDir } from './runtime.mjs'
 const playbooks = path.join(workDir, 'playbooks')
 const script = path.join(root, 'scripts', 'gate.mjs')
-const COMMAND = /^[/$](agent-os-(?:work|beta):)?work\b/
+const COMMAND = /^[/$](agent-os-(?:work|beta):)?work(?=\s|$)/
 const CODEX_MENTION = /^\[\$(?:agent-os-(?:work|beta):)?work\]\((?:<([^>\r\n]+)>|([^()\r\n]+))\)(?=\s|$)/
 function startsRun(prompt) {
   const text = prompt.trim()
@@ -474,7 +474,7 @@ function openRuns(home) {
 }
 
 // The command the host did not load: it stands inside the text, not first.
-const NAMED_INSIDE = /(?:^|\n)[ \t]*\/agent-os-(?:work|beta):work\b/
+const NAMED_INSIDE = /(?:^|\n)[ \t]*\/agent-os-(?:work|beta):work(?=\s|$)/
 const NOT_STARTED =
   '[agent-os-work] The work command did not start a run. It must come first in the prompt. Tell the user and handle the request outside a run.'
 const context = (text) => ({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: text } })

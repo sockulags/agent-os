@@ -336,9 +336,14 @@ export function collectDoctorReport({
   installed.codex.plugin = codexPlugins.length > 0
   mark('codex', codexPlugins)
 
+  for (const [platform, state] of Object.entries(installed)) {
+    if (state.work && (state.core || state.dev)) {
+      report('warn', platform, 'Work and Classic are both present. Keep one workflow to avoid overlapping instructions and hooks.')
+    }
+  }
   if (installed.claude.direct && installed.claude.plugin) {
     const uninstall = claudePlugin.keys.map((key) => `claude plugin uninstall ${key}`).join(' and ')
-    report('warn', 'claude', 'both the plugin and a direct install are present, so every skill appears twice (/agent-os-core:<skill> or /agent-os-dev:<skill>, and /<skill>). ' +
+    report('warn', 'claude', 'both the plugin and a direct install are present, so every skill appears twice (/agent-os-work:<skill>, /agent-os-core:<skill> or /agent-os-dev:<skill>, and /<skill>). ' +
       `Keep one: ${uninstall}, or delete the directories listed in the direct install manifest.`)
   }
   if (installed.codex.direct && installed.codex.plugin) {
