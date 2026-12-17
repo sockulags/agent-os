@@ -51,7 +51,7 @@ Use existing project checks first. Read `~/.agent-os/personal-mode.md` when pres
 | A number you measured | `tools/benchmark-checklist.md`, per the principle `explain-the-number` |
 | A user can observe the change | Run the project verification instructions. Use `tools/verify-claim.md` when none exist. Use `tools/create-verify-skill.md` or `tools/maintain-verify-skill.md` only when project setup is in scope. |
 | A change the user calls risky, or a design someone contests | `tools/blast-radius.md`, then `tools/interrogate.md` |
-| Before the report | Check the final diff with `tools/deslop.md` and `tools/no-comments.md`. Apply the review rule below. |
+| Before the report | Clean up with `tools/deslop.md` and `tools/no-comments.md`. Combine the comment check with the review below. |
 | A change touches something a guide describes | `playbooks/guide.md`, to correct that guide in the same change |
 | Text a person will read | `tools/plain-voice.md`. For a document, `tools/technical-writing.md` |
 | Work that is long, or that runs with the user away | `tools/decision-log.md`. When the user returns, `tools/catch-up.md` |
@@ -73,7 +73,7 @@ Review a small reversible edit yourself only when its impact is local and a dire
 
 Compare the result with the original check. On failure, isolate the cause, change approach and repeat the affected checks. Preserve unrelated work. Stop on success, a real blocker or a limit the user set. Do not relax the check.
 
-For code changes use `playbooks/evidence-and-pr.md` once on the final state. A report can document failure. Only call the change ready when every required claim is verified and required review has passed. Without code changes run `node <plugin>/scripts/gate.mjs end`. Older runs without a stored check retain their task list and principle requirements in `tools/evidence-report.md`.
+For code changes use `playbooks/evidence-and-pr.md` once on the final state. A report can document failure. Capture the candidate before review. Only call the change ready when every required claim is verified and the final decision for that candidate is `APPROVED`. A missing required review blocks delivery. Without code changes run `node <plugin>/scripts/gate.mjs end`. Older runs without a stored check retain their task list and principle requirements in `tools/evidence-report.md`.
 
 Lead with the result. Give the decisive observation for each claim, material choices and anything unresolved. Use `writing-contract.md`. Mention a due review when the hook requests it.
 

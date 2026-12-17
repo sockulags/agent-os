@@ -1,17 +1,14 @@
 # Check
 
-Produces a review of one change by a reviewer who did not write it, with findings first and one status at the end.
+Produces a review of one change by a reviewer who did not write it. Report findings first. Change nothing unless the user asked for fixes.
 
-Report the findings. Fix nothing unless the user asked for fixes.
+1. Identify the base commit, the candidate and the changed files, including uncommitted changes. Read the original request, linked issue or plan, explicit exclusions, acceptance examples and any `REVIEW.md`. Use the project's priorities. If the target or a deciding requirement is missing, look for it before asking the user.
+2. Freeze the diff. For a code delivery, include the candidate ID in the brief as described in `tools/evidence-report.md`. Start one read-only reviewer in a fresh context. Put `worker.md` and `workers/reviewer.md` first in the brief. Give the requirement, boundaries, previous behavior, exact change, deciding check and available evidence. Leave out the author's reasoning. Include any comment check from `tools/no-comments.md` in the same brief.
+3. Match the returned answer to the reviewer and candidate. Keep the original status and scope. A missing reviewer, missing answer or different candidate means `BLOCKED`. Never present your own reading as independent.
+4. Check each finding against the request, code, tests and project rules. For a required fix give priority, location, trigger, evidence, consequence and the smallest correction. Separate optional follow-ups. Explain rejected findings that affected the decision. A preference cannot restart review. A broken requirement cannot be dismissed as outside scope.
+5. When authorized to fix, correct supported problems in scope and rerun affected checks. Give a fresh reviewer the accepted findings, changes since review and plausible regressions. Widen review only when more behavior changed. Keep any newly proven material defect. Resolve disagreements from evidence. Ask the user only for a material choice you cannot settle.
+6. Apply the status rules in `workers/reviewer.md` to your own decision. If it differs, preserve the reviewer's answer and give your reason. Resolve missing evidence before declaring approval.
 
-1. Identify the exact diff, including uncommitted changes when present. Record the base commit and which files changed. Read the goal, boundaries and acceptance check. Read `REVIEW.md` when present.
-2. Start one independent reviewer with `worker.md` and `workers/reviewer.md` first in the brief. Give the goal, scope, exact diff, deciding check and available evidence. Ask for reproducible findings. The reviewer returns directly to you.
-3. When no subagent can start or it returns nothing, the status is `BLOCKED`. Never present your own reading as an independent review.
-4. Read each finding against the code yourself. Keep a finding the code supports. Drop style, taste, and risks that need a later change to matter.
-5. Write each kept finding with a priority, the file and line, the evidence, the effect on a user or a caller, and the change it requires.
-6. When the user asked for fixes, fix only the kept findings inside the change. Rerun the check. Start a fresh subagent to review what you changed.
-7. End with exactly one status: `APPROVED`, `CHANGES_REQUESTED`, or `BLOCKED`.
+Use `interrogate.md` for a requested attempt to break the change. `APPROVED` never replaces human approval required by the project.
 
-`interrogate.md` is the tool when the question is whether the change can be broken by running it. This tool reads the change against its goal. `APPROVED` here never replaces an approval the project requires from a person.
-
-Returns: the findings, or the line "No findings", then the commit that was reviewed, what was fixed when fixes were asked for, and the status.
+Returns: required corrections and optional follow-ups, or "No findings", then the candidate, reviewer, scope, any fixes, material gaps and exactly one final status.

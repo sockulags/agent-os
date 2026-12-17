@@ -26,7 +26,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { check, principlesNamed, unansweredPrinciples } from './evidence-report.mjs'
+import { inspectReport, principlesNamed, unansweredPrinciples } from './evidence-report.mjs'
 import { EVIDENCE, PLAN_PATHS, git, mainTop, real, slash, strayEvidence, treeOf, treeStamp, treesAdded, untouched, worktrees } from './run-folder.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -381,12 +381,12 @@ function finish(session, state, home, input) {
   const claims = readJson(path.join(folderOf(home, state.run), 'evidence.json'))?.claims
   const outcome = run.closedBy === 'user' ? run.outcome
     : !Array.isArray(claims) || !claims.length ? (changed(state) || run.changed?.length || changedTrees({ stamps: run.trees }).length ? 'NOT VERIFIED' : 'NO CHANGE')
-      : claims.every((claim) => claim?.verdict === 'VERIFIED') && reportIsCurrent(state, home) ? 'VERIFIED' : 'BLOCKED'
+      : verifiedReport(state, home) ? 'VERIFIED' : 'BLOCKED'
   // A revised run closes unverified only by the user's own decision.
   if ((outcome === 'BLOCKED' && run.acceptance) || (run.decisionRevision && run.closedBy !== 'user' && outcome !== 'VERIFIED')) {
     writeJson(file, { ...run, ...joined, outcome, open: true })
     writeState(session, { ...state, ending: false, ended: false, closed: false })
-    return { systemMessage: `[agent-os-beta] The run ${state.run} stays open: its outcome is ${outcome}, and only a current report whose claims are all VERIFIED ends it. Fix the cause and rebuild the report, or the user can close it without verification.` }
+    return { systemMessage: `[agent-os-beta] The run ${state.run} stays open: its outcome is ${outcome}, and it needs verified claims and an approved review for the current code. Fix the cause and rebuild the report, or the user can close it without verification.` }
   }
   const closed = { ...run, ...joined, outcome, open: false, endedAt: new Date().toISOString() }
   writeJson(file, closed)
@@ -456,7 +456,7 @@ export function closeRun(home, name, { force = false, self = null } = {}) {
   if (self && held.includes(sessionKey(self))) return 'this session holds the run. End it with the end command.'
   if (held.length && !force) return `the session ${held.join(' and ')} still holds this run and wrote its state within the last ${HELD_MS / 60000} minutes. Close the run there, or add --force when that session is gone.`
   const needsReport = run.acceptance || run.decisionRevision || run.changed?.length || changedTrees({ stamps: run.trees }).length
-  if (needsReport && !verifiedReport({ run: name }, home)) return 'This run needs a current verified evidence report. Only the user can close it without verification.'
+  if (needsReport && !verifiedReport({ run: name }, home)) return 'This run needs a current verified evidence report with any required review approved. Only the user can close it without verification.'
   const joined = joinRun(home, run, null, null)
   // `endedAt` keeps the time a stop last ended the run, and is the close time for a run no stop ended. `closedAt` is when this command closed it.
   const now = new Date().toISOString()
@@ -659,12 +659,9 @@ function howToReport(home, run) {
   return `Follow playbooks/evidence-and-pr.md. The run's folder is ${folder}, in the main checkout. Then run: node "${reportScript}" "${folder}". Give a claim the verdict INCONCLUSIVE when no check could run.`
 }
 const changed = (state) => Boolean(state.edited) || changedTrees(state).length > 0
-function verifiedReport(state, home) {
-  const claims = readJson(path.join(folderOf(home, state.run), 'evidence.json'))?.claims
-  return reportIsCurrent(state, home) && Array.isArray(claims) && claims.length > 0 && claims.every((claim) => claim?.verdict === 'VERIFIED')
-}
+const verifiedReport = (state, home) => reportIsCurrent(state, home, true)
 
-function reportIsCurrent(state, home) {
+function reportIsCurrent(state, home, requireReady = false) {
   const folder = evidenceAt(home)
   const names = state.run ? [state.run] : fs.existsSync(folder) ? fs.readdirSync(folder) : []
   return names.some((name) => {
@@ -672,8 +669,8 @@ function reportIsCurrent(state, home) {
       const file = runFile(home, name)
       const stored = readRaw(decisionPath(stateDir(), file))
       if (stored && JSON.stringify(snapshot(readRaw(file))) !== JSON.stringify(stored)) return false
-      check(path.join(folder, name))
-      return true
+      const report = inspectReport(path.join(folder, name))
+      return !requireReady || report.ready
     } catch {
       return false
     }
@@ -719,10 +716,11 @@ function handleStop(input, before, home) {
     return finish(session, state, home, input) ?? allow()
   }
   // A turn may end while a subagent or a background command still works. The rule is asked again when the next turn ends.
-  const seen = scanTranscript(input.transcript_path, state.openedAt)
+  const review = run?.acceptance && readJson(path.join(folderOf(home, state.run), 'evidence.json'))?.review
+  const seen = scanTranscript(input.transcript_path, state.openedAt, review?.candidate)
   if (run) recordOpened(home, state.run, seen)
   if (seen.working) return allow()
-  const missing = stopMissing(input, state, run, home, seen)
+  const missing = stopMissing(input, state, run, home, seen, review)
   if (!missing) {
     // The count is of refusals in a row. A stop that passes starts it again.
     const calm = state.stopBlocks ? save(session, { ...state, stopBlocks: 0 }) : state
@@ -767,7 +765,7 @@ function recordOpened(home, name, seen) {
 
 // What the stop rule still asks of a run that changed files, as a stable code and the text for the agent. null when nothing is missing.
 // The codes are counted per run in run.json and in the run's line in the log.
-function stopMissing(input, state, run, home, seen) {
+function stopMissing(input, state, run, home, seen, review) {
   if (run && UNIT_STAGES.has(run.stage) && !run.lastUnit) {
     // The log is the record a new session recovers from, so it is asked for when a unit has landed, not at each edit.
     const log = path.join(folderOf(home, state.run), 'run-log.md')
@@ -781,9 +779,9 @@ function stopMissing(input, state, run, home, seen) {
   const unopened = run ? unopenedPrinciples(input, home, state.run, seen) : null
   if (unopened) return { code: 'principles-unopened', text: `This run changed files, and its ${unopened} Then rebuild the report.` }
   if (!reportIsCurrent(state, home)) return { code: 'no-report', text: `This run changed files and has no evidence report built from the code as it is now. ${howToReport(home, state.run)}${strayNote(state, home)}` }
-  // A Codex transcript names a subagent start another way, so the rule holds in Claude Code only.
-  const selfReviewed = run?.acceptance && readJson(path.join(folderOf(home, state.run), 'evidence.json'))?.review?.mode === 'self'
-  if (!input.turn_id && unreviewed(seen) && !selfReviewed) return { code: 'no-reviewer', text: 'This run changed files and no reviewer subagent was started. Start one whose brief opens with worker.md and workers/reviewer.md, per tools/check.md. Act on what it finds, then rebuild the report.' }
+  const needsReviewer = !input.turn_id && review?.mode !== 'self' && review?.status !== 'BLOCKED'
+  if (needsReviewer && unreviewed(seen)) return { code: 'no-reviewer', text: 'This run changed files and no reviewer subagent was started. Start one whose brief opens with worker.md and workers/reviewer.md, per tools/check.md. Act on what it finds, then rebuild the report.' }
+  if (needsReviewer && review?.decision === 'APPROVED' && seen.scope !== 'unknown' && !seen.reviewReturned) return { code: 'no-review-answer', text: 'No completed reviewer call for this candidate. Include the candidate ID in the brief, wait for the answer or report BLOCKED.' }
   if (!input.turn_id && untidied(seen).length) return { code: 'not-tidied', text: `This run changed files and never opened ${untidied(seen).join(' and ')}. Read each one, run it on the change, then rebuild the report.` }
   return null
 }
