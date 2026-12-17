@@ -1,0 +1,11 @@
+variant,task,blind_id,seconds,reviewer,primary_functional,documentation,submitted_tests,selenium,mutants_detected,extra_probe,astra_shell_calls,worker_shell_calls,instruction_files,shell_command_tokens,shell_response_tokens,worker_shell_tokens,total_shell_tokens,billed_tokens,monetary_cost,patch_sha256
+A,cli,28,102.6,none,18,1,1,,8,pass,8,0,0,2995,7612,0,10607,,,722da6b85fae4dc0b8f1f4b18067e22a3c4ac90bb964207668ae0a28c40b6df7
+A,ui,16,184.7,none,18,1,1,pass,,pass,16,0,0,4074,13749,0,17823,,,e80fbf6622d14037288fee47570f38d73183d56bd3736ecbf1e4710c5a9ba794
+B,cli,57,110.6,gpt-6-luna,18,1,1,,8,pass,10,2,1,2531,13821,3438,16352,,,0e5a6b0124592d05273f874fb68d3468dee2183fa4f404bd8f259833c5dba4fb
+B,ui,43,184.3,gpt-6-luna,18,1,1,pass,,pass,16,1,1,4177,17874,2391,22051,,,72dc693efb3f287a44176d2d5e43d10a5c3960c0b8fe57b761e9b109b2d22a79
+C,cli,89,132.3,gpt-6.2-sol,18,1,1,,8,pass,13,3,1,3286,15621,5380,18907,,,aa11406416d3dd6d5032caea9fc5e8f015ba83fb6de40cee0a7ee6e23857d967
+C,ui,89,175.1,none,18,1,1,pass,,fail,20,0,1,3831,13167,0,16998,,,f3aecc732cf407f50b327746f793bb09ceaeab24479f62b70f412dc02046d094
+D,cli,16,144,gpt-6.1-terra,18,1,1,,8,fail,12,2,1,3732,15224,4502,18956,,,64315a6d94997657d58fd47a7496c74162649520ec669d15ada1642340cd8cd0
+D,ui,57,181.2,none,18,1,1,pass,,fail,19,0,1,4005,15572,0,19577,,,61a48f567feafb508f671ca2d7648db24b5a23dd51fc81eea81b7396e78203f6
+E,cli,43,201.9,gpt-6.2-sol,18,1,1,,8,fail,21,7,31,5650,36425,9956,42075,,,ada4f8a9b503865d686d301a39a0da03593ae2cf56a573dbf489b43fc4e1d722
+E,ui,28,298.6,gpt-6.2-sol,18,1,0,fail,,pass,32,8,33,7532,45455,14108,52987,,,b2c2d0ca49b2bc88516d5e29d12b0b816cc78f494633cac3865f380f7ca3219c
