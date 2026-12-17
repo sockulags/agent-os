@@ -39,7 +39,9 @@ const codexCommandAndPaths = (call, args) => [call.input, args?.file_path, args?
 // Reads from the session's transcript which of the package's files the run opened and which subagents it started.
 // A subagent's own tool calls sit in files beside the session's transcript, in Claude Code. A Codex transcript holds
 // each call as a `response_item`. Its subagent briefs are encrypted, so a Codex subagent's role comes from its agent type.
-export function scanTranscript(file, since) {
+export function scanTranscript(file, since, candidate) {
+  const reviewers = new Set()
+  let reviewReturned = false
   const opened = new Set()
   const subagents = []
   let text = ''
@@ -82,13 +84,16 @@ export function scanTranscript(file, since) {
       // waits on work of its own sends the same kind of message, and is still at work.
       for (const note of JSON.stringify(content ?? '').split('<task-notification>').slice(1)) {
         const id = note.match(/<tool-use-id>([\w-]+)<\/tool-use-id>/)?.[1]
-        if (id && !/is waiting on its own background work/.test(note)) background.delete(id)
+        if (!id || /is waiting on its own background work/.test(note)) continue
+        background.delete(id)
+        if (source === file && reviewers.has(id) && note.includes('<status>completed</status>')) reviewReturned = true
       }
       for (const part of Array.isArray(content) ? content : []) {
         if (part.type === 'tool_result' && source === file) {
           const result = JSON.stringify(part.content ?? '')
           const started = result.includes('Async agent launched') || /Command running in background with ID|was moved to the background/.test(result)
           if (started) background.set(part.tool_use_id, Date.parse(entry.timestamp ?? '') || Date.now())
+          else if (reviewers.has(part.tool_use_id) && !part.is_error && part.content?.length) reviewReturned = true
         }
         if (part.type !== 'tool_use') continue
         // The host can write the same call twice in one transcript.
@@ -96,6 +101,7 @@ export function scanTranscript(file, since) {
         if (part.id) calls.add(part.id)
         if (SUBAGENT_TOOLS.has(part.name)) {
           const role = roleOf(part.input)
+          if (source === file && role === 'reviewer' && part.id && candidate && String(part.input?.prompt).includes(candidate)) reviewers.add(part.id)
           subagents.push({ role, model: models[part.id] ?? part.input?.model ?? 'default', named: Boolean(part.input?.model) })
           continue
         }
@@ -105,7 +111,7 @@ export function scanTranscript(file, since) {
     }
   }
   const working = [...background.values()].filter((startedAt) => Date.now() - startedAt < BACKGROUND_KEPT_MS).length
-  return { opened: [...opened].sort(), subagents, scope: sides.length ? 'coordinator and subagents' : 'coordinator', working }
+  return { opened: [...opened].sort(), subagents, scope: sides.length ? 'coordinator and subagents' : 'coordinator', working, ...(candidate ? { reviewReturned } : {}) }
 }
 export function readJson2(text) {
   try {

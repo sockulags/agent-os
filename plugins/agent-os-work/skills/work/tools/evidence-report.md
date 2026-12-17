@@ -6,7 +6,9 @@ The report is built by `scripts/evidence-report.mjs` in this plugin. The entry s
 
 1. Use one evidence folder per run: `.agent-os/evidence/<run>/` in the main checkout, also when the change lives in another worktree. The folder ignores itself in git. The hook records which worktrees the run changed, so the report is tied to that code and goes stale when it changes. To tie the report to other code, name it with `"code"` in `evidence.json`, as one path or a list of paths. That replaces what the hook recorded.
 2. Read the latest decision before reusing observations. When `run.json` has a `decisionRevision`, rerun the affected checks and copy that revision into `evidence.json`. For a report built without `run.json`, such as one written by hand when no hook ran, put the revision as a positive integer in `decisionRevision` and the current check on one line in `acceptance`. Reuse current observations from `verify-claim.md` for each claim. Save the artifacts in the folder.
-3. Write `evidence.json`. For a run with `acceptance` in `run.json`, record `review.mode` as `self` or `independent` and `review.result` as the concrete risk checked and finding. Include `principles` only for decisions they changed or exceptions. Give the principle name, answer and evidence. Older runs with a playbook list but no acceptance check still require an entry for each principle named by the stages, opened playbooks, tools and roles. Use `none` with a reason when one did not apply. This older rule also applies before `end` without code changes.
+3. For a run with a stored check, run `node <plugin>/scripts/evidence-report.mjs <short-name> --candidate` before review. Set any custom `code` paths first. Include the printed ID verbatim in the reviewer's brief. Copy that same ID into `review.candidate` in `evidence.json`. Never refresh the ID on an old answer.
+
+   Record `mode` as `self` or `independent`. For independent review give the checked `scope` and the returned reviewer's ID or role in `reviewer`. Keep the original `status` and your final `decision` under the rules in `workers/reviewer.md`. Give the risk and finding in `result`. Give a `reason` if you differ. When no answer arrives, use `BLOCKED` for both, omit `reviewer` and say what is missing. Include `principles` only for decisions they changed or exceptions. Give the principle name, answer and evidence. Older runs with a playbook list but no acceptance check still require an entry for each principle named by the stages, opened playbooks, tools and roles. Use `none` with a reason when one did not apply. This older rule also applies before `end` without code changes.
 
 ```json
 {
@@ -40,7 +42,15 @@ The report is built by `scripts/evidence-report.mjs` in this plugin. The entry s
     "result": "12 passed, exit 0",
     "text": "treatment/deslop-check.txt"
   },
-  "review": { "mode": "independent", "result": "The reviewer repeated the retry and found one stored row." },
+  "review": {
+    "mode": "independent",
+    "candidate": "<ID captured before review>",
+    "reviewer": "reviewer-1",
+    "scope": "Retry handling and storage",
+    "status": "APPROVED",
+    "result": "The reviewer repeated the retry and found one stored row.",
+    "decision": "APPROVED"
+  },
   "principles": [
     { "principle": "idempotent-operations", "answer": "Retries reuse the request key to avoid duplicate rows.", "evidence": "treatment/retry.txt" }
   ],
@@ -62,8 +72,8 @@ The report is built by `scripts/evidence-report.mjs` in this plugin. The entry s
 9. If the script refuses, fix the evidence. Do not change a verdict to make it build. The build fails when a subfolder holds files that no claim, the video, the baseline, or the deslop receipt refers to. Delete that subfolder or refer to its files from `evidence.json`. This keeps captures from an earlier fix round out of the report.
 10. Set `lang` under `video` to the language of the captions. The page has a button that reads each caption aloud with a voice the browser has, and holds the video while a line is still being read. The voice depends on the browser and the system, so say in the reply that nobody has listened to it unless someone has.
 11. Read `summary.md` once as the user will. Open each screenshot and check that it shows what its claim says. When there is a video, play it and check that each caption names the claim it shows and that each new or changed element is highlighted.
-12. After any later change to the code, rerun the checks and rebuild. `--check` tells you when the report is older than the code, or when `evidence.json` changed after it was built.
+12. When code or the user decision changes, repeat the affected checks and review before rebuilding. `--check` tells you when the report is older than the code, or when `evidence.json` changed after it was built.
 
 Write for a reader who has five minutes and has not seen the diff. Put what changed for the user in `summary`. Put each thing they must decide in `decisions` or `unverified`.
 
-Returns: the path of `summary.md`, its claims table, and the count of each verdict.
+Returns: the path of `summary.md`, the claims table, the review and the delivery decision.

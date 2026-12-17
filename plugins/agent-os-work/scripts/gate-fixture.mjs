@@ -26,7 +26,7 @@ const gate = (session, rest, at = cwd) => tool(session, 'Bash', { command: `node
 const begin = (session, rest, at = cwd) => (tasks(session), gate(session, `begin ${rest}`, at))
 const stop = (session, at = cwd, more = {}) => handle({ hook_event_name: 'Stop', ...event(session), cwd: at, ...more })
 const FEATURE = (run) => `--journey something-new --stage feature --run ${run}`
-const { build, check } = await import('./evidence-report.mjs')
+const { build, check, candidate } = await import('./evidence-report.mjs')
 const runJson = (at, run) => JSON.parse(fs.readFileSync(path.join(at, '.agent-os', 'evidence', run, 'run.json'), 'utf8'))
 const logLines = () => (fs.existsSync(process.env.AGENT_OS_BETA_LOG) ? fs.readFileSync(process.env.AGENT_OS_BETA_LOG, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [])
 
@@ -50,3 +50,8 @@ function repository({ commitDate } = {}) {
 }
 
 export { cwd, script, denied, reason, prompt, tool, tasks, gate, begin, stop, FEATURE, build, check, runJson, logLines, cleanupReceipt, repository, handle, parseCommand, editedPaths, scanTranscript, runsSinceReview, unreviewed, untidied, closeRun }
+
+export function reviewReceipt(dir, result, mode = 'self') {
+  const who = mode === 'self' ? {} : { reviewer: 'reader', scope: 'combined diff' }
+  return { mode, ...who, status: 'APPROVED', decision: 'APPROVED', candidate: candidate(dir), result }
+}

@@ -3,6 +3,7 @@
 //
 //   node evidence-report.mjs <run>            build summary.md, the report
 //   node evidence-report.mjs <run> --html     build report.html beside it as well, a page with the artifacts and the diff
+//   node evidence-report.mjs <run> --candidate  identify the code before review
 //   node evidence-report.mjs <run> --check    exit 1 when the report is older than the code
 // The folder holds evidence.json and the artifacts it names. See skills/work/tools/evidence-report.md.
 // Check the evidence structure and review record. Only a reader can judge whether an artifact supports the claim.
@@ -10,7 +11,9 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { git, runFolder, strayEvidence, treeStamp, untouched, worktrees } from './run-folder.mjs'
+import { EvidenceError, assessDelivery, candidateId, stampCode } from './review.mjs'
+export { EvidenceError }
+import { git, runFolder, strayEvidence, worktrees } from './run-folder.mjs'
 
 // The entry's folder, which holds the playbooks and the principles.
 import { workDir as WORK } from './runtime.mjs'
@@ -25,7 +28,7 @@ const DIFF_LINE_LIMIT = 400
 const DIFF_FILE_LIMIT = 40
 const STAMP = /<!-- agent-os-evidence: (.*?) -->/
 
-export class EvidenceError extends Error {}
+const digest = (evidence) => createHash('sha256').update(JSON.stringify(evidence)).digest('hex')
 
 const escapeHtml = (value) =>
   String(value ?? '')
@@ -43,44 +46,13 @@ const readJson = (file) => {
   }
 }
 
-// The folders whose code the report is about, each as { folder } or { folder, gone: true }.
-// evidence.json may name them as "code", one path or a list. Otherwise they are the worktrees the gate
-// saw the run change, from run.json: one that differs from how the run first saw it, or one the run
-// changed and then removed. With neither, it is the repository the evidence folder sits in.
-function codeFolders(folder) {
-  const named = readJson(path.join(folder, 'evidence.json'))?.code
-  const listed = (Array.isArray(named) ? named : [named]).filter((item) => typeof item === 'string' && item).map((item) => path.resolve(folder, item)).filter((item) => fs.existsSync(item))
-  if (listed.length) return listed.map((item) => ({ folder: item }))
-  const run = readJson(path.join(folder, 'run.json'))
-  const found = []
-  for (const [top, first] of Object.entries(run?.trees ?? {}).sort(([a], [b]) => a.localeCompare(b))) {
-    if (!fs.existsSync(top)) {
-      if ((run.changed ?? []).includes(top)) found.push({ folder: top, gone: true })
-    } else if (first === 'new' ? !untouched(top, Date.parse(run.startedAt ?? '') || 0) : treeStamp(top) !== first) found.push({ folder: top })
-  }
-  return found.length ? found : [{ folder }]
-}
-
-function stampOne({ folder, gone }) {
-  const name = path.basename(folder)
-  if (gone) return { name, gone: true, top: null, commit: 'removed', branch: '', diffHash: '' }
-  const top = git(folder, ['rev-parse', '--show-toplevel'])?.trim()
-  if (!top) return { name, top: null, commit: 'no git repository', branch: '', diffHash: '' }
-  const commit = git(top, ['rev-parse', 'HEAD'])?.trim() ?? 'no commit'
-  const branch = git(top, ['rev-parse', '--abbrev-ref', 'HEAD'])?.trim() ?? ''
-  const working = git(top, ['diff', 'HEAD']) ?? ''
-  const untracked = git(top, ['ls-files', '--others', '--exclude-standard']) ?? ''
-  const diffHash = createHash('sha256').update(working).update(untracked).digest('hex').slice(0, 12)
-  return { name: path.basename(top), top, commit, branch, diffHash }
-}
-
-// The stamp ties a report to one state of the code: for each folder, the commit plus the uncommitted diff.
-// `text` is what a later check compares. The first folder's fields stay at the top for a report about one.
 export function codeStamp(folder) {
-  const parts = codeFolders(folder).map(stampOne)
-  const one = (part) => (part.gone ? 'removed' : `${part.commit} ${part.diffHash}`)
-  const text = parts.length === 1 ? one(parts[0]) : parts.map((part) => `${part.name} ${one(part)}`).join('; ')
-  return { ...parts[0], parts, text }
+  return stampCode(folder, readRun(folder), readJson(path.join(folder, 'evidence.json'))?.code)
+}
+
+export function candidate(folder) {
+  const run = readRun(folder)
+  return candidateId(run, stampCode(folder, run, readJson(path.join(folder, 'evidence.json'))?.code))
 }
 
 // The stamp as a person reads it. A worktree goes by its branch or its folder's name, never by a local path.
@@ -211,7 +183,6 @@ function deslopReceipt(folder, value, run) {
   return { removed, none, check: value.check, result: value.result, text: value.text, file: artifactPath(folder, value.text, 'deslop') }
 }
 
-// The author can check a local edit. A delivery across units always needs another reader.
 function decisionLines(folder, run, evidence) {
   if (!run && evidence?.decisionRevision !== undefined && fs.existsSync(path.join(folder, 'run.json'))) throw new EvidenceError('Cannot read run.json.')
   if (run?.closedBy === 'user') throw new EvidenceError('The user closed this run without verification.')
@@ -235,18 +206,6 @@ function decisionLines(folder, run, evidence) {
     throw new EvidenceError('Provide acceptance on one line for the revised decision.')
   }
   return [`Decision revision: ${revision}`, ...(acceptance ? [`Acceptance check: ${acceptance.trim()}`] : [])]
-}
-
-function reviewLines(run, review) {
-  if (!run?.acceptance) return []
-  if (!['self', 'independent'].includes(review?.mode) || typeof review.result !== 'string' || !review.result.trim()) {
-    throw new EvidenceError('Record review.mode (self or independent) and review.result with the risk checked and the finding.')
-  }
-  if (review.mode === 'self' && run.stages.some((stage) => ['initiative', 'multi-unit-plan', 'deliver-units'].includes(stage))) {
-    throw new EvidenceError('A change across units needs independent review.')
-  }
-  const acceptance = run.decisionRevision ? [] : [`Acceptance check: ${run.acceptance}`]
-  return [...acceptance, `Review (${review.mode}): ${review.result.trim()}`]
 }
 
 function receiptLines(run, deslop) {
@@ -688,7 +647,6 @@ export function build(folder, { html = false, work = WORK } = {}) {
   const video = readVideo(folder, evidence.video)
   const decisions = decisionLines(folder, run, evidence)
   const deslop = deslopReceipt(folder, evidence.deslop, run)
-  const receipts = [...reviewLines(run, evidence.review), ...receiptLines(run, deslop)]
   const principles = readPrinciples(evidence.principles, work)
   const missing = unansweredOf(run, principles.map((entry) => entry.name), work)
   if (missing.length) throw new EvidenceError(unansweredText(missing))
@@ -708,7 +666,9 @@ export function build(folder, { html = false, work = WORK } = {}) {
   // The folder ignores itself before the stamp is taken, so evidence never counts as a code change.
   const ignore = path.join(folder, '.gitignore')
   if (!fs.existsSync(ignore)) fs.writeFileSync(ignore, '*\n')
-  const stamp = codeStamp(folder)
+  const stamp = stampCode(folder, run, evidence.code)
+  const delivery = assessDelivery(run, stamp, evidence)
+  const receipts = [...delivery.lines, ...receiptLines(run, deslop)]
   const count = (verdict) => claims.filter((claim) => claim.verdict === verdict).length
   const tally = [
     ['ok', 'VERIFIED'],
@@ -767,6 +727,7 @@ ${renderChanges(stamp, evidence.changes, folder)}
     `Evidence built on ${stampLine(stamp)}.`,
     '',
     `<!-- agent-os-evidence: ${stamp.text} -->`,
+    `<!-- agent-os-input: ${digest(evidence)} -->`,
     '',
   ].join('\n')
   fs.writeFileSync(path.join(folder, 'summary.md'), summary)
@@ -774,12 +735,12 @@ ${renderChanges(stamp, evidence.changes, folder)}
   const report = path.join(folder, 'report.html')
   if (html) fs.writeFileSync(report, page())
   else fs.rmSync(report, { force: true })
-  return { report: html ? report : null, summary: path.join(folder, 'summary.md'), stamp, claims: claims.length }
+  return { report: html ? report : null, summary: path.join(folder, 'summary.md'), stamp, claims: claims.length, ready: delivery.ready }
 }
 
 // A report is current when its stamp equals the stamp of the code as it is now and evidence.json has not changed since it was built.
 // The stamp is in summary.md. A folder built before that has it in report.html.
-export function check(folder) {
+export function inspectReport(folder) {
   const run = readRun(folder)
   const summary = path.join(folder, 'summary.md')
   const page = path.join(folder, 'report.html')
@@ -793,14 +754,21 @@ export function check(folder) {
   if (decisions.length && !read(summary).startsWith(['## ' + evidence.title, '', ...decisions, ''].join('\n'))) {
     throw new EvidenceError('The decisionRevision or acceptance changed. Rebuild the report.')
   }
-  reviewLines(run, evidence?.review)
   const deslop = deslopReceipt(folder, evidence?.deslop, run)
   if (Date.parse(run?.hookReceipt?.at) > builtAt) throw new EvidenceError('The hook receipt changed after the report was built. Rebuild it.')
   if (deslop && time(deslop.file) > builtAt) throw new EvidenceError('deslop output changed after the report was built. Rebuild it.')
   const built = read(summary).match(STAMP)?.[1] ?? read(page).match(/<meta name="agent-os-evidence" content="([^"]*)">/)?.[1]
-  const current = codeStamp(folder).text
+  const stamp = stampCode(folder, run, evidence?.code)
+  const current = stamp.text
   if (built !== current) throw new EvidenceError(`report is older than the code. Report: ${built ?? 'no stamp'}. Code: ${current}. Rerun the checks and rebuild.`)
-  return current
+  const input = read(summary).match(/<!-- agent-os-input: ([a-f0-9]+) -->/)?.[1]
+  if (input && (!evidence || input !== digest(evidence))) throw new EvidenceError('evidence.json changed after the report was built. Rebuild it.')
+  const delivery = assessDelivery(run, stamp, evidence)
+  return { current, ready: delivery.ready }
+}
+
+export function check(folder) {
+  return inspectReport(folder).current
 }
 
 // The folder a command line means. A bare name is a run, and a run's folder is in the main checkout.
@@ -823,13 +791,16 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const flags = new Set(args.filter((arg) => arg.startsWith('--')))
   const [folderArg] = args.filter((arg) => !arg.startsWith('--'))
   if (!folderArg) {
-    console.error('usage: node evidence-report.mjs <run or evidence-folder> [--html] [--check]')
+    console.error('usage: node evidence-report.mjs <run or evidence-folder> [--html | --check | --candidate]')
     process.exit(2)
   }
   try {
     const folder = resolveFolder(folderArg)
-    if (flags.has('--check')) {
-      console.log(`report is current: ${check(folder)}`)
+    if (flags.has('--candidate')) {
+      console.log(candidate(folder))
+    } else if (flags.has('--check')) {
+      const { current, ready } = inspectReport(folder)
+      console.log(`report is current: ${current}. Delivery: ${ready ? 'READY' : 'BLOCKED'}`)
     } else {
       const result = build(folder, { html: flags.has('--html') })
       console.log(`${result.claims} claim(s). Report: ${result.summary}`)

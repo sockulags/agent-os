@@ -7,8 +7,8 @@ import { fileURLToPath } from 'node:url'
 const folder = path.dirname(fileURLToPath(import.meta.url))
 const limit = 500
 const legacy = {
-  'evidence-report.mjs': 843,
-  'gate.mjs': 863,
+  'evidence-report.mjs': 814,
+  'gate.mjs': 861,
   'gate.test.mjs': 856,
 }
 
