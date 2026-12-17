@@ -1,93 +1,61 @@
----
-title: Getting started
-description: Install Work in Claude Code or Codex and prepare a project for verification.
----
-
 # Getting started
 
-**Work is the default in 0.20.0.** Start a message with `/work` in Claude Code or `$work` in Codex.
-Describe the outcome. Add why it matters and how you will recognize success if you know.
-The agent reads the project, asks about unresolved decisions and chooses how to plan, deliver,
-review and verify the result.
+Install Agent OS once for your host. Give each project a short, tested recipe for starting the app and checking a real outcome.
 
-```text
-/work Let support export filtered tickets. Opening the CSV in Excel should show only the rows on screen.
-```
+## Install directly
 
-Ask for a plan and the agent stops at a plan. Ask for a change and it follows through to verification.
-For a review of someone else's change, use `/check` or `$check`. The reviewer reports findings first.
-Ordinary messages outside a run leave the Work hooks idle.
+Use Node.js 18.18 or newer. Codex and Claude Code do not need to be installed to copy the files. To install for just one host, replace `both` with `codex` or `claude`.
 
-## Install
-
-Use Node.js 18.18 or newer. Codex and Claude Code do not need to be installed to copy the skills.
-From the root of a checkout of `main`, run the installer directly.
-
-```bash
-node cli/index.mjs install --platform both --yes
-```
-
-For npm, check the published version first. The following commands use Work once `latest` is
-0.20.0 or newer. For a single host, replace `both` with `codex` or `claude`.
-
-```bash
-npm view @sockulags/agent-os version
+```sh
 npx @sockulags/agent-os@latest install --platform both --yes
 npx @sockulags/agent-os@latest doctor
 ```
 
-Start a new session. In Codex, open `/hooks` and trust the Agent OS hooks after installation
-and after they change. Work registers `UserPromptSubmit`, `PreToolUse` and `Stop`. The first
-opens a run when the command leads the prompt. The others guard edits and check the evidence
-before the agent finishes. The host must actually run the hooks for these checks to apply.
+This installs Work for your user account, registers the hooks and syncs the managed [global policy](/guide/global-policy) block. Add `--no-policy` to leave global instructions alone. Use `--scope project` from the repository root for project-local skills and hooks. Add `--dry-run` to preview the operation.
+
+Start a new session. In Codex, open `/hooks` and trust the three Agent OS hooks after installation and whenever they change. Check that your host enables `UserPromptSubmit`, `PreToolUse` and `Stop`.
 
 ## Prepare a project
 
-Run `/create-verify-skill` in Claude Code or `$create-verify-skill` in Codex once for a project.
-The agent exercises the real user flow and writes the tested steps to `.agent-os/verify/verify.md`.
-Review and commit that file for the next person. If the project already has it, check that the
-instructions still work. Video capture uses the separate [agent-video](https://github.com/sockulags/video) tool.
+Run [create-verify-skill](/skills/create-verify-skill) once from the project. Give the agent a user action it can perform with safe data.
+
+```text
+/create-verify-skill Start the store, place a test order and check its status as a buyer.
+```
+
+Inspect `.agent-os/verify/verify.md`. Confirm that a teammate can follow the steps and that no credentials appear. Commit it with the project. Recording video uses the separate [agent-video recorder](https://github.com/sockulags/video).
+
+## Start work
+
+Put the command first. Pick the spelling for your installation.
+
+| Host | Set up verification | Start a task |
+|---|---|---|
+| Direct Claude Code | `/create-verify-skill` | `/work` |
+| Claude plugin | `/agent-os-work:create-verify-skill` | `/agent-os-work:work` |
+| Codex | `$create-verify-skill` | `$work` |
+
+```text
+/work Keep the order status after a reload. As a buyer I should still see “Paid”.
+```
+
+The agent checks the project and asks early about choices it cannot resolve. Follow [the work loop](/guide/the-work-loop) to see how the result gets tested.
 
 ## Update or switch
 
-A direct `update` keeps the installed choice. To switch from Classic to Work, use the same
-host and scope as the existing install. With a checkout, replace `npx @sockulags/agent-os@latest`
-in these commands with `node cli/index.mjs`.
-
-```bash
-npx @sockulags/agent-os@latest update --platform both --package work --dry-run
-npx @sockulags/agent-os@latest update --platform both --package work --yes
+```sh
+npx @sockulags/agent-os@latest update --platform both --yes
 ```
 
-The installer replaces managed skills, hooks and the managed global policy block. It preserves
-unrelated entries and stops on a conflicting personal skill. Use `--no-policy` to leave global
-instructions alone. Check project rules that still reference Classic skills. If the hosts use
-different packages, update them separately or choose the target with `--package`.
-
-- `--package work` installs the standalone Work plugin and its ten companion commands.
-- `--package all` selects the Classic pair, Core and Dev, including quality and guard hooks.
-- `--package core` selects Classic Core only, without hooks.
-
-Use the same update command with the desired package to switch back. Finish any active run first.
-If you used the local beta, [remove the trial installation](https://github.com/sockulags/agent-os/blob/main/plugins/agent-os-work/migration.md)
-before switching. Keep your project verification file and run evidence.
+Use the original scope, host and installation method. If you have Classic, follow [Moving to Work](/guide/migration) first. A normal update preserves that install and asks you to choose the migration explicitly.
 
 ## Native plugins
 
-Choose one installation method per host. For native installations add `--method plugin` and install the
-host CLI first. Native commands default to Work even on update, so pass `--package all` or
-`--package core` explicitly to stay on Classic. Check the host plugin list and remove any remaining
-alternative before starting a new session.
+Install your host CLI first. Use one installation method per host. For a native install run the matching command.
 
-```bash
-npx @sockulags/agent-os@latest install --platform claude --method plugin --package work
-npx @sockulags/agent-os@latest install --platform codex --method plugin --package work
+```sh
+npx @sockulags/agent-os@latest install --platform claude --method plugin
+npx @sockulags/agent-os@latest install --platform codex --method plugin
 ```
 
-Use `/agent-os-work:work` with the Claude plugin and `$work` with Codex. The plugin is
-`agent-os-work@agent-os-marketplace` in Claude Code and `agent-os-work@agent-os` in Codex.
-
-## Next steps
-
-See the [Work commands](/skills/), [where to start](/guide/where-to-start) and
-[team setup](/guide/team-setup).
+Check the host’s plugin list and restart. See [plugin manifests](/reference/plugin-manifests) for marketplace names. If the command is missing, see [troubleshooting](/guide/troubleshooting).

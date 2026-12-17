@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 
 const require = createRequire(import.meta.url)
 const { findCase, gradeCase, loadRun, loadSuite } = require('../evals/behavior/lib/scorecard.cjs')
-const { runs: planWorkRuns } = require('../evals/behavior/lib/plan-work-fixtures.cjs')
+const { runs: planWorkRuns } = require('../evals/behavior/lib/planning-fixtures.cjs')
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const suite = loadSuite(path.join(root, 'evals/behavior/suite.json'))
 const inspectAdapter = fs.readFileSync(path.join(root, 'evals/runners/inspect/agent_os_behavior.py'), 'utf8')
@@ -222,4 +222,4 @@ try {
   fs.rmSync(adapterRoot, { recursive: true, force: true })
 }
 
-console.log(`behavior eval scorecard suite passed (${planWorkIds.length} plan-work contracts plus red boundary checks).`)
+console.log(`behavior eval scorecard suite passed (${planWorkIds.length} planning contracts plus red boundary checks).`)

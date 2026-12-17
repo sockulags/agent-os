@@ -23,7 +23,6 @@ import {
   VERSION
 } from './index.mjs'
 import { compareVersions, latestPublishedVersion } from './doctor.mjs'
-import { resolvePolicyVersion } from '../plugins/agent-os-dev/skills/init-agent-os/scripts/policy-block.mjs'
 
 const temporaryRoots = []
 
@@ -172,7 +171,7 @@ test('installs both hosts and policy without either host CLI', async () => {
   const homeDir = path.join(root, 'home')
   const cwd = path.join(root, 'project')
   await executeInstall({
-    package: 'all', command: 'install',
+    package: 'work', command: 'install',
     platform: 'both',
     method: 'direct',
     scope: 'user',
@@ -187,19 +186,19 @@ test('installs both hosts and policy without either host CLI', async () => {
 
   for (const agent of ['.claude', '.codex']) {
     const skillsRoot = path.join(homeDir, agent, 'skills')
-    assert.equal(fs.existsSync(path.join(skillsRoot, 'shape-work', 'SKILL.md')), true)
+    assert.equal(fs.existsSync(path.join(skillsRoot, 'work', 'SKILL.md')), true)
     const manifest = JSON.parse(fs.readFileSync(path.join(skillsRoot, INSTALL_MANIFEST), 'utf8'))
     assert.equal(manifest.package, PACKAGE_NAME)
     assert.equal(manifest.version, VERSION)
     assert.equal(manifest.schemaVersion, 2)
-    assert.ok(manifest.skills.includes('shape-work'))
-    assert.equal(manifest.integrations.hooks.event, 'Stop')
+    assert.ok(manifest.skills.includes('work'))
+    assert.equal(manifest.integrations.hooks.events.includes('Stop'), true)
     const hookFile = path.join(homeDir, agent, agent === '.claude' ? 'settings.json' : 'hooks.json')
     assert.equal(fs.existsSync(hookFile), true)
     const hookConfig = JSON.parse(fs.readFileSync(hookFile, 'utf8'))
     const command = hookConfig.hooks.Stop.find((group) =>
-      JSON.stringify(group).includes('--agent-os-hook=quality-ratchet')).hooks[0].command
-    assert.equal(command.includes(path.join(skillsRoot, 'quality-ratchet', 'scripts', 'quality-delta.mjs')), true)
+      JSON.stringify(group).includes('--agent-os-hook=work')).hooks[0].command
+    assert.equal(command.includes(path.join(skillsRoot, 'work', 'scripts', 'gate.mjs')), true)
     assert.equal(command.includes(packageRootForTest()), false)
   }
   assert.match(fs.readFileSync(path.join(homeDir, '.claude', 'CLAUDE.md'), 'utf8'), /BEGIN AGENT OS/)
@@ -232,7 +231,7 @@ test('direct project install configures both hosts without replacing unrelated h
   fs.writeFileSync(claudeConfig, JSON.stringify(unrelated, null, 2) + '\n')
   fs.writeFileSync(codexConfig, JSON.stringify(unrelated, null, 2) + '\n')
   await executeInstall({
-    package: 'all', command: 'install', platform: 'both', method: 'direct', scope: 'project', policy: false
+    package: 'work', command: 'install', platform: 'both', method: 'direct', scope: 'project', policy: false
   }, { output: silentOutput(), homeDir: root, cwd: project })
 
   for (const [file, skillsRoot] of [
@@ -242,13 +241,13 @@ test('direct project install configures both hosts without replacing unrelated h
     const config = JSON.parse(fs.readFileSync(file, 'utf8'))
     assert.deepEqual(config.permissions, unrelated.permissions)
     assert.deepEqual(config.hooks.PreToolUse[0], unrelated.hooks.PreToolUse[0])
-    assert.equal(config.hooks.PreToolUse.filter((group) => JSON.stringify(group).includes('--agent-os-hook=guards')).length, 1)
-    assert.equal(config.hooks.SessionStart.filter((group) => JSON.stringify(group).includes('--agent-os-hook=guards')).length, 1)
+    assert.equal(config.hooks.PreToolUse.filter((group) => JSON.stringify(group).includes('--agent-os-hook=work')).length, 1)
+    assert.equal(config.hooks.UserPromptSubmit.filter((group) => JSON.stringify(group).includes('--agent-os-hook=work')).length, 1)
     assert.deepEqual(config.hooks.Stop[0], unrelated.hooks.Stop[0])
-    assert.equal(config.hooks.Stop.filter((group) => JSON.stringify(group).includes('--agent-os-hook=quality-ratchet')).length, 1)
+    assert.equal(config.hooks.Stop.filter((group) => JSON.stringify(group).includes('--agent-os-hook=work')).length, 1)
     const command = config.hooks.Stop.find((group) =>
-      JSON.stringify(group).includes('--agent-os-hook=quality-ratchet')).hooks[0].command
-    assert.equal(command.includes(path.join(skillsRoot, 'quality-ratchet', 'scripts', 'quality-delta.mjs')), true)
+      JSON.stringify(group).includes('--agent-os-hook=work')).hooks[0].command
+    assert.equal(command.includes(path.join(skillsRoot, 'work', 'scripts', 'gate.mjs')), true)
     assert.equal(command.includes(packageRootForTest()), false)
   }
 })
@@ -269,9 +268,9 @@ test('a changed Codex hook tells the developer to trust it in /hooks, and an unc
 })
 
 test('managed hook updates replace only the exact Agent OS entry', () => {
-  const durableScript = path.join(temporaryRoot(), '.codex', 'skills', 'quality-ratchet', 'scripts', 'quality-delta.mjs')
+  const durableScript = path.join(temporaryRoot(), '.codex', 'skills', 'work', 'scripts', 'gate.mjs')
   const managedCommand = buildManagedHookCommand(durableScript)
-  const oldCommand = '"old-node" "old-quality-delta.mjs" hook --agent-os-hook=quality-ratchet'
+  const oldCommand = '"old-node" "old-gate.mjs" hook --agent-os-hook=work'
   const original = JSON.stringify({
     unrelated: true,
     hooks: {
@@ -282,7 +281,7 @@ test('managed hook updates replace only the exact Agent OS entry', () => {
     }
   }, null, 2) + '\n'
   const planned = planManagedHooks(original, [
-    { event: 'Stop', marker: '--agent-os-hook=quality-ratchet', command: managedCommand }
+    { event: 'Stop', marker: '--agent-os-hook=work', command: managedCommand }
   ], 'test hooks.json')
   assert.equal(planned.status, 'UPDATED')
   const config = JSON.parse(planned.content)
@@ -308,8 +307,8 @@ test('malformed or ambiguous managed hook config aborts before direct skill muta
   assert.equal(fs.existsSync(path.join(homeDir, '.codex', 'skills')), false)
 
   fs.writeFileSync(hookFile, JSON.stringify({ hooks: { Stop: [
-    { hooks: [{ type: 'command', command: 'one --agent-os-hook=quality-ratchet' }] },
-    { hooks: [{ type: 'command', command: 'two --agent-os-hook=quality-ratchet' }] }
+    { hooks: [{ type: 'command', command: 'one --agent-os-hook=work' }] },
+    { hooks: [{ type: 'command', command: 'two --agent-os-hook=work' }] }
   ] } }))
   await assert.rejects(
     executeInstall({ command: 'install', platform: 'codex', method: 'direct', scope: 'user', policy: false }, {
@@ -367,8 +366,8 @@ test('hook write failure restores both direct skill installs and preserves host 
   for (const skillsRoot of skillRoots) {
     assert.equal(fs.readFileSync(path.join(skillsRoot, 'private-skill', 'SKILL.md'), 'utf8'), 'developer-owned\n')
     assert.equal(fs.existsSync(path.join(skillsRoot, INSTALL_MANIFEST)), false)
-    assert.equal(fs.existsSync(path.join(skillsRoot, 'shape-work')), false)
-    assert.equal(fs.existsSync(path.join(skillsRoot, 'quality-ratchet')), false)
+    assert.equal(fs.existsSync(path.join(skillsRoot, 'work')), false)
+    assert.equal(fs.existsSync(path.join(skillsRoot, 'work')), false)
     assert.deepEqual(fs.readdirSync(skillsRoot).filter((name) => name.startsWith('.agent-os-transaction-')), [])
   }
   for (const file of [claudeConfig, codexConfig]) {
@@ -380,7 +379,7 @@ test('post-commit backup cleanup failure never rolls back installed skills or ho
   const root = temporaryRoot()
   const homeDir = path.join(root, 'home')
   const options = {
-    package: 'all', command: 'install', platform: 'both', method: 'direct', scope: 'user', policy: false
+    package: 'work', command: 'install', platform: 'both', method: 'direct', scope: 'user', policy: false
   }
   await executeInstall(options, { output: silentOutput(), homeDir, cwd: root })
 
@@ -419,7 +418,7 @@ test('post-commit backup cleanup failure never rolls back installed skills or ho
   for (const [index, skillsRoot] of skillRoots.entries()) {
     const manifest = JSON.parse(fs.readFileSync(path.join(skillsRoot, INSTALL_MANIFEST), 'utf8'))
     assert.equal(manifest.schemaVersion, 2)
-    assert.equal(manifest.skills.includes('quality-ratchet'), true)
+    assert.equal(manifest.skills.includes('work'), true)
     for (const name of manifest.skills) assert.equal(fs.existsSync(path.join(skillsRoot, name)), true)
 
     const hookFile = index === 0
@@ -427,10 +426,10 @@ test('post-commit backup cleanup failure never rolls back installed skills or ho
       : path.join(homeDir, '.codex', 'hooks.json')
     const hookConfig = JSON.parse(fs.readFileSync(hookFile, 'utf8'))
     const managedHooks = hookConfig.hooks.Stop.filter((group) =>
-      JSON.stringify(group).includes('--agent-os-hook=quality-ratchet'))
+      JSON.stringify(group).includes('--agent-os-hook=work'))
     assert.equal(managedHooks.length, 1)
     assert.equal(managedHooks[0].hooks[0].command.includes(
-      path.join(skillsRoot, 'quality-ratchet', 'scripts', 'quality-delta.mjs')), true)
+      path.join(skillsRoot, 'work', 'scripts', 'gate.mjs')), true)
   }
   assert.deepEqual(fs.readdirSync(skillRoots[0]).filter((name) =>
     name.startsWith('.agent-os-transaction-')), [])
@@ -438,53 +437,11 @@ test('post-commit backup cleanup failure never rolls back installed skills or ho
     name.startsWith('.agent-os-transaction-')).length, 1)
 })
 
-test('upgrades a schema 1 direct manifest while retaining managed integration state', async () => {
-  const root = temporaryRoot()
-  const homeDir = path.join(root, 'home')
-  const options = { package: 'all', command: 'install', platform: 'codex', method: 'direct', scope: 'user', policy: false }
-  await executeInstall(options, { output: silentOutput(), homeDir, cwd: root })
-  const skillsRoot = path.join(homeDir, '.codex', 'skills')
-  const manifestPath = path.join(skillsRoot, INSTALL_MANIFEST)
-  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
-  delete manifest.integrations
-  manifest.schemaVersion = 1
-  fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n')
-  await executeInstall({ ...options, command: 'update' }, { output: silentOutput(), homeDir, cwd: root })
-  const upgraded = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
-  assert.equal(upgraded.schemaVersion, 2)
-  assert.equal(upgraded.integrations.hooks.marker, '--agent-os-hook=quality-ratchet')
-})
-
-test('packaged hook asset and direct command use the stable runner marker', () => {
-  const packageJson = JSON.parse(fs.readFileSync(path.join(packageRootForTest(), 'package.json'), 'utf8'))
-  const hooks = JSON.parse(fs.readFileSync(path.join(packageRootForTest(), 'plugins', 'agent-os-dev', 'hooks', 'hooks.json'), 'utf8'))
-  const durableScript = path.join(temporaryRoot(), '.claude', 'skills', 'quality-ratchet', 'scripts', 'quality-delta.mjs')
-  const command = buildManagedHookCommand(durableScript)
-  const nativeHook = hooks.hooks.Stop[0].hooks[0]
-  assert.ok(packageJson.files.includes('plugins/'))
-  assert.equal(hooks.description.includes('quality-ratchet'), true)
-  assert.match(nativeHook.command, /\$\{CLAUDE_PLUGIN_ROOT\}/)
-  assert.equal(typeof nativeHook.commandWindows, 'string')
-  assert.equal(nativeHook.commandWindows.includes('"'), false)
-  const windowsMatch =
-    /^powershell\.exe -NoProfile -NonInteractive -EncodedCommand ([A-Za-z0-9+/]+={0,2})$/.exec(
-      nativeHook.commandWindows
-    )
-  assert.ok(windowsMatch)
-  const decodedWindowsCommand = Buffer.from(windowsMatch[1], 'base64').toString('utf16le')
-  assert.equal(decodedWindowsCommand,
-    "$runner = Join-Path $env:PLUGIN_ROOT 'skills\\quality-ratchet\\scripts\\quality-delta.mjs'; " +
-    'node $runner hook --agent-os-hook=quality-ratchet')
-  assert.equal(command.startsWith('"' + process.execPath + '"'), true)
-  assert.equal(path.isAbsolute(durableScript), true)
-  assert.match(command, /--agent-os-hook=quality-ratchet/)
-})
-
 test('updates only managed skills and preserves unrelated skills', async () => {
   const root = temporaryRoot()
   const homeDir = path.join(root, 'home')
   const options = {
-    package: 'all', command: 'install',
+    package: 'work', command: 'install',
     platform: 'codex',
     method: 'direct',
     scope: 'user',
@@ -493,7 +450,7 @@ test('updates only managed skills and preserves unrelated skills', async () => {
   await executeInstall(options, { output: silentOutput(), homeDir, cwd: root })
 
   const skillsRoot = path.join(homeDir, '.codex', 'skills')
-  const managedFile = path.join(skillsRoot, 'shape-work', 'SKILL.md')
+  const managedFile = path.join(skillsRoot, 'work', 'SKILL.md')
   const foreignFile = path.join(skillsRoot, 'my-private-skill', 'SKILL.md')
   fs.writeFileSync(managedFile, 'stale managed content\n')
   fs.mkdirSync(path.dirname(foreignFile), { recursive: true })
@@ -507,19 +464,19 @@ test('updates only managed skills and preserves unrelated skills', async () => {
 test('refuses to overwrite a same-name skill without an Agent OS manifest', async () => {
   const root = temporaryRoot()
   const homeDir = path.join(root, 'home')
-  const collision = path.join(homeDir, '.codex', 'skills', 'shape-work', 'SKILL.md')
+  const collision = path.join(homeDir, '.codex', 'skills', 'work', 'SKILL.md')
   fs.mkdirSync(path.dirname(collision), { recursive: true })
   fs.writeFileSync(collision, 'developer-owned\n')
 
   await assert.rejects(
     executeInstall({
-      package: 'all', command: 'install',
+      package: 'work', command: 'install',
       platform: 'codex',
       method: 'direct',
       scope: 'user',
       policy: false
     }, { output: silentOutput(), homeDir, cwd: root }),
-    /Refusing to overwrite unmanaged skills.*shape-work/
+    /Refusing to overwrite unmanaged skills.*work/
   )
   assert.equal(fs.readFileSync(collision, 'utf8'), 'developer-owned\n')
   assert.equal(fs.existsSync(path.join(homeDir, '.codex', 'skills', INSTALL_MANIFEST)), false)
@@ -542,36 +499,6 @@ test('policy planning preserves surrounding text and rejects malformed markers',
   assert.match(versioned.content, /<!-- BEGIN AGENT OS -->\n<!-- agent-os version 9\.9\.9 -->\n# Policy\n/)
   assert.equal(planPolicyUpdate(versioned.content, policy, '9.9.9').status, 'OK')
   assert.equal(policyBlockVersion('no block here'), null)
-})
-
-test('policy sync follows the selected platform and the installed policy script works without a checkout', async () => {
-  const root = temporaryRoot()
-  const homeDir = path.join(root, 'home')
-  await executeInstall({
-    package: 'all', command: 'install',
-    platform: 'codex',
-    method: 'direct',
-    scope: 'user',
-    policy: true
-  }, { output: silentOutput(), homeDir, cwd: root })
-
-  const installedPolicy = fs.readFileSync(path.join(homeDir, '.codex', 'AGENTS.md'), 'utf8')
-  assert.match(installedPolicy, /BEGIN AGENT OS/)
-  assert.equal(policyBlockVersion(installedPolicy), VERSION)
-  assert.equal(fs.existsSync(path.join(homeDir, '.claude', 'CLAUDE.md')), false)
-
-  const script = path.join(homeDir, '.codex', 'skills', 'init-agent-os', 'scripts', 'policy-block.mjs')
-  // The installed skill resolves the same version from the install manifest, so it sees no drift.
-  const installedCheck = spawnSync(process.execPath, [script, '--check', '--target', path.join(homeDir, '.codex', 'AGENTS.md')], { encoding: 'utf8' })
-  assert.equal(installedCheck.status, 0, installedCheck.stdout + installedCheck.stderr)
-  const target = path.join(root, 'CLAUDE.md')
-  fs.writeFileSync(target, '# Mine\n')
-  const run = (...args) => spawnSync(process.execPath, [script, '--target', target, ...args], { encoding: 'utf8' })
-  assert.equal(run('--check').status, 1)
-  assert.equal(fs.readFileSync(target, 'utf8'), '# Mine\n')
-  assert.equal(run().status, 0)
-  assert.equal(run('--check').status, 0)
-  assert.match(fs.readFileSync(target, 'utf8'), /^# Mine\n\n<!-- BEGIN AGENT OS -->/)
 })
 
 test('malformed policy markers abort before direct skill installation', async () => {
@@ -616,7 +543,7 @@ test('plugin mode still requires only the selected host CLI', async () => {
 test('plugin update skips Git refresh for a registered local Codex marketplace', async () => {
   const calls = []
   await executeInstall({
-    package: 'all', command: 'update',
+    package: 'work', command: 'update',
     platform: 'codex',
     method: 'plugin',
     scope: 'user',
@@ -646,126 +573,8 @@ test('plugin update skips Git refresh for a registered local Codex marketplace',
   assert.deepEqual(calls.map((call) => call[1]), [
     ['plugin', 'marketplace', 'list', '--json'],
     ['plugin', 'list', '--json'],
-    ['plugin', 'add', 'agent-os-core@agent-os'],
-    ['plugin', 'add', 'agent-os-dev@agent-os']
+    ['plugin', 'add', 'agent-os-work@agent-os'],
   ])
-})
-
-test('core-only install copies core skills, adds no hooks, and installs the policy without its dev section', async () => {
-  const root = temporaryRoot()
-  const homeDir = path.join(root, 'home')
-  const options = { command: 'install', platform: 'claude', method: 'direct', scope: 'user', policy: true, package: 'core' }
-  await executeInstall(options, { output: silentOutput(), homeDir, cwd: root })
-  const skillsRoot = path.join(homeDir, '.claude', 'skills')
-  assert.equal(fs.existsSync(path.join(skillsRoot, 'plan-work', 'SKILL.md')), true)
-  assert.equal(fs.existsSync(path.join(skillsRoot, 'deliver-work')), false)
-  const manifest = JSON.parse(fs.readFileSync(path.join(skillsRoot, INSTALL_MANIFEST), 'utf8'))
-  assert.deepEqual(manifest.packages, ['agent-os-core'])
-  assert.equal(fs.existsSync(path.join(homeDir, '.claude', 'settings.json')), false)
-  const policy = fs.readFileSync(path.join(homeDir, '.claude', 'CLAUDE.md'), 'utf8')
-  assert.match(policy, /## Core policy/)
-  assert.doesNotMatch(policy, /^## Development workflows$/m)
-
-  const doctor = await runDoctor(homeDir, root)
-  assert.match(doctor.text, /OK {4}claude direct user .*version /)
-  assert.match(doctor.text, /OK {4}claude global policy/)
-  assert.doesNotMatch(doctor.text, /hook missing|hooks missing|skills missing/)
-})
-
-test('switching from all packages to core removes dev skills and every managed hook', async () => {
-  const root = temporaryRoot()
-  const homeDir = path.join(root, 'home')
-  const options = { package: 'all', command: 'install', platform: 'codex', method: 'direct', scope: 'user', policy: false }
-  await executeInstall(options, { output: silentOutput(), homeDir, cwd: root })
-  const hookFile = path.join(homeDir, '.codex', 'hooks.json')
-  const all = JSON.parse(fs.readFileSync(hookFile, 'utf8'))
-  assert.equal(all.hooks.PreToolUse[0].matcher.includes('Edit'), true)
-  assert.match(JSON.stringify(all.hooks.SessionStart), /guards\.mjs/)
-  await executeInstall({ ...options, command: 'update', package: 'core' }, { output: silentOutput(), homeDir, cwd: root })
-  assert.equal(fs.existsSync(path.join(homeDir, '.codex', 'skills', 'deliver-work')), false)
-  assert.doesNotMatch(fs.readFileSync(hookFile, 'utf8'), /--agent-os-hook=/)
-})
-
-test('a direct install names the setup command, and a core-only install does not', async () => {
-  const install = async (extra) => {
-    const root = temporaryRoot()
-    let text = ''
-    await executeInstall({
-      command: 'install', platform: 'claude', method: 'direct', scope: 'user', policy: false, ...extra
-    }, { output: { write(chunk) { text += chunk } }, homeDir: path.join(root, 'home'), cwd: root })
-    return text
-  }
-  assert.match(await install({}), /Start with \/work/)
-  assert.match(await install({ package: 'all' }), /Next: run \/init-agent-os global once for your personal preferences, then \/init-agent-os in each repository/)
-  assert.doesNotMatch(await install({ package: 'core' }), /init-agent-os/)
-})
-
-test('lint-intents reports errors with a failing exit code and warnings only under --strict', async () => {
-  const root = temporaryRoot()
-  const folder = path.join(root, 'intents', '2026-11-export')
-  fs.mkdirSync(folder, { recursive: true })
-  fs.writeFileSync(path.join(folder, 'intent.md'), '---\nid: 2026-11-export\nstatus: accepted\nrev: 2\nsupersedes: null\n---\n# Export\n')
-  fs.writeFileSync(path.join(folder, 'spec.md'), '---\nintent: 2026-11-export\nrev: 1\nbuilt_on: intent@1\nstatus: accepted\n---\n# Export\n')
-  const lint = async (...args) => {
-    let text = ''
-    const code = await run(['lint-intents', ...args], { output: { write(chunk) { text += chunk } }, cwd: root })
-    return { code, text }
-  }
-  const relaxed = await lint()
-  assert.equal(relaxed.code, 0, relaxed.text)
-  assert.match(relaxed.text, /WARN  intents\/2026-11-export\/spec\.md: stale/)
-  assert.equal((await lint('--strict')).code, 1)
-  fs.writeFileSync(path.join(folder, 'spec.md'), '---\nintent: other\nrev: 1\nbuilt_on: intent@3\nstatus: draft\n---\n')
-  const broken = await lint()
-  assert.equal(broken.code, 1)
-  assert.match(broken.text, /ERROR intents\/2026-11-export\/spec\.md: status must be one of accepted, superseded/)
-})
-
-test('doctor reports a current install as clean and names drift with the fixing command', async () => {
-  const root = temporaryRoot()
-  const homeDir = path.join(root, 'home')
-  const cwd = path.join(root, 'project')
-  fs.mkdirSync(cwd, { recursive: true })
-  await executeInstall({
-    package: 'all', command: 'install', platform: 'codex', method: 'direct', scope: 'user', policy: true
-  }, { output: silentOutput(), homeDir, cwd })
-
-  const doctor = async (args = ['doctor', '--offline'], extra = {}) => {
-    let text = ''
-    const code = await run(args, { output: { write(chunk) { text += chunk } }, homeDir, cwd, ...extra })
-    return { code, text }
-  }
-  const clean = await doctor()
-  assert.equal(clean.code, 0, clean.text)
-  assert.match(clean.text, /OK {4}codex direct user .*version /)
-  assert.match(clean.text, /OK {4}codex global policy/)
-  assert.match(clean.text, /No version drift found/)
-
-  const outdated = await doctor(['doctor'], { latestVersion: () => '999.0.0' })
-  assert.match(outdated.text, /WARN {2}installer: .*latest published version is 999\.0\.0/)
-
-  const skillsRoot = path.join(homeDir, '.codex', 'skills')
-  const manifestPath = path.join(skillsRoot, INSTALL_MANIFEST)
-  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
-  manifest.version = '0.1.0'
-  manifest.skills.push('retired-skill')
-  fs.writeFileSync(manifestPath, JSON.stringify(manifest))
-  fs.mkdirSync(path.join(skillsRoot, 'retired-skill'))
-  fs.writeFileSync(path.join(skillsRoot, 'retired-skill', 'SKILL.md'), '---\nname: retired-skill\n---\n')
-  fs.mkdirSync(path.join(homeDir, '.claude', 'plugins'), { recursive: true })
-  fs.writeFileSync(path.join(homeDir, '.claude', 'plugins', 'installed_plugins.json'), JSON.stringify({
-    plugins: { 'agent-os@agent-os-marketplace': [{ scope: 'user', version: '0.2.0' }] }
-  }))
-  const policyPath = path.join(homeDir, '.codex', 'AGENTS.md')
-  fs.writeFileSync(policyPath, fs.readFileSync(policyPath, 'utf8').replace(/<!-- agent-os version [^>]+ -->\n/, ''))
-
-  const drifted = await doctor()
-  assert.equal(drifted.code, 1)
-  assert.match(drifted.text, /DRIFT codex direct user .*installed 0\.1\.0.*update --platform codex --scope user/)
-  assert.match(drifted.text, /retired skills still installed: retired-skill/)
-  assert.match(drifted.text, /DRIFT claude plugin agent-os@agent-os-marketplace \(user\): the single agent-os plugin is replaced by agent-os-core and agent-os-dev/)
-  assert.match(drifted.text, /DRIFT codex global policy .*no version line/)
-  assert.equal(fs.readFileSync(manifestPath, 'utf8'), JSON.stringify(manifest))
 })
 
 test('doctor finds no installation and suggests install', async () => {
@@ -776,36 +585,6 @@ test('doctor finds no installation and suggests install', async () => {
   })
   assert.equal(code, 0)
   assert.match(text, /no Agent OS installation found/)
-})
-
-test('doctor reports the repository workflow file without counting it as drift', async () => {
-  const root = temporaryRoot()
-  const homeDir = path.join(root, 'home')
-  const repo = path.join(root, 'repo')
-  const cwd = path.join(repo, 'src')
-  fs.mkdirSync(cwd, { recursive: true })
-  fs.mkdirSync(path.join(repo, '.git'))
-
-  const outside = await runDoctor(homeDir, cwd)
-  assert.doesNotMatch(outside.text, /repository /)
-
-  fs.mkdirSync(path.join(repo, '.agent-os'))
-  const missing = await runDoctor(homeDir, cwd)
-  assert.equal(missing.code, 0)
-  assert.match(missing.text, /WARN {2}repository .*no \.agent-os\/workflow\.md.*init-agent-os/)
-
-  fs.writeFileSync(path.join(repo, '.agent-os', 'workflow.md'), '# How we work\n\n## Routes\n')
-  const unpointed = await runDoctor(homeDir, cwd)
-  assert.match(unpointed.text, /WARN {2}repository .*does not point to \.agent-os\/workflow\.md/)
-
-  fs.writeFileSync(path.join(repo, 'CLAUDE.md'), 'Work routes, tracker, and finishing tasks: .agent-os/workflow.md.\n')
-  const ready = await runDoctor(homeDir, cwd)
-  assert.match(ready.text, /OK {4}repository .*workflow\.md is present and the project policy points to it/)
-
-  fs.writeFileSync(path.join(repo, '.agent-os', 'workflow.md'), '# How we work\n')
-  const noRoutes = await runDoctor(homeDir, cwd)
-  assert.match(noRoutes.text, /WARN {2}repository .*no "## Routes" section/)
-  assert.doesNotMatch(noRoutes.text, /OK {4}repository/)
 })
 
 function snapshotTree(root) {
@@ -868,15 +647,15 @@ test('doctor covers plugin caches, duplicates, strays, scopes, and in-place loca
   await executeInstall({
     command: 'install', platform: 'codex', method: 'direct', scope: 'user', policy: false
   }, { output: silentOutput(), homeDir, cwd })
-  const cache = path.join(homeDir, '.codex', 'plugins', 'cache', 'agent-os', 'agent-os-dev')
+  const cache = path.join(homeDir, '.codex', 'plugins', 'cache', 'agent-os', 'agent-os-work')
   fs.mkdirSync(path.join(cache, '0.1.0'), { recursive: true })
   fs.writeFileSync(path.join(cache, '.DS_Store'), '')
-  fs.mkdirSync(path.join(homeDir, '.agents', 'skills', 'shape-work'), { recursive: true })
-  fs.writeFileSync(path.join(homeDir, '.agents', 'skills', 'shape-work', 'SKILL.md'), '---\nname: shape-work\n---\n')
+  fs.mkdirSync(path.join(homeDir, '.agents', 'skills', 'work'), { recursive: true })
+  fs.writeFileSync(path.join(homeDir, '.agents', 'skills', 'work', 'SKILL.md'), '---\nname: work\n---\n')
 
   const checkout = path.join(root, 'checkout')
-  fs.mkdirSync(path.join(checkout, 'plugins', 'agent-os-core', '.claude-plugin'), { recursive: true })
-  fs.writeFileSync(path.join(checkout, 'plugins', 'agent-os-core', '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'agent-os-core', version: VERSION }))
+  fs.mkdirSync(path.join(checkout, 'plugins', 'agent-os-work', '.claude-plugin'), { recursive: true })
+  fs.writeFileSync(path.join(checkout, 'plugins', 'agent-os-work', '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'agent-os-work', version: VERSION }))
   const plugins = path.join(homeDir, '.claude', 'plugins')
   fs.mkdirSync(plugins, { recursive: true })
   fs.writeFileSync(path.join(plugins, 'known_marketplaces.json'), JSON.stringify({
@@ -884,34 +663,18 @@ test('doctor covers plugin caches, duplicates, strays, scopes, and in-place loca
     remote: { source: { source: 'github', repo: 'sockulags/agent-os' } }
   }))
   fs.writeFileSync(path.join(plugins, 'installed_plugins.json'), JSON.stringify({ plugins: {
-    'agent-os-core@local': [{ scope: 'user', version: '0.2.0' }],
-    'agent-os-dev@remote': [{ scope: 'project', version: '0.1.0' }]
+    'agent-os-work@local': [{ scope: 'user', version: '0.2.0' }],
+    'agent-os-work@remote': [{ scope: 'project', version: '0.1.0' }]
   } }))
 
   const { code, text } = await runDoctor(homeDir, cwd)
   assert.equal(code, 1)
-  assert.match(text, /DRIFT codex plugin agent-os-dev@agent-os: cached version 0\.1\.0/)
+  assert.match(text, /DRIFT codex plugin agent-os-work@agent-os: cached version 0\.1\.0/)
   assert.doesNotMatch(text, /\.DS_Store/)
   assert.match(text, /WARN {2}codex: both the plugin and a direct install are present.*Keep one/)
-  assert.match(text, /Agent OS skills outside the managed install: shape-work/)
-  assert.match(text, /OK {4}claude plugin agent-os-core@local \(user\): loaded in place from .*version /)
-  assert.match(text, /claude plugin update agent-os-dev@remote --scope project/)
-})
-
-test('doctor names a policy-only fix for plugin users and handles a CLI newer than npm', async () => {
-  const root = temporaryRoot()
-  const homeDir = path.join(root, 'home')
-  fs.mkdirSync(path.join(homeDir, '.claude', 'plugins'), { recursive: true })
-  fs.writeFileSync(path.join(homeDir, '.claude', 'plugins', 'installed_plugins.json'), JSON.stringify({
-    plugins: {
-      'agent-os-core@remote': [{ scope: 'user', version: VERSION }],
-      'agent-os-dev@remote': [{ scope: 'user', version: VERSION }]
-    }
-  }))
-  fs.writeFileSync(path.join(homeDir, '.claude', 'CLAUDE.md'), '# Mine\n')
-  const { text } = await runDoctor(homeDir, root, ['doctor'], { latestVersion: () => '0.0.1' })
-  assert.match(text, /WARN {2}claude global policy .*no Agent OS block\. To add it: run \/agent-os-dev:init-agent-os global/)
-  assert.match(text, /INFO {2}installer: this CLI is .* newer than the published 0\.0\.1/)
+  assert.match(text, /Agent OS skills outside the managed install: work/)
+  assert.match(text, /OK {4}claude plugin agent-os-work@local \(user\): loaded in place from .*version /)
+  assert.match(text, /claude plugin update agent-os-work@remote --scope project/)
 })
 
 test('version comparison and the npm lookup tolerate odd input', () => {
@@ -932,22 +695,6 @@ test('version comparison and the npm lookup tolerate odd input', () => {
   assert.equal(calls.length, 1)
 })
 
-test('the policy script reads the version from the dev plugin or checkout package.json and ignores other packages', () => {
-  const root = temporaryRoot()
-  const pluginRoot = path.join(root, 'plugins', 'agent-os-dev')
-  const scriptDir = path.join(pluginRoot, 'skills', 'init-agent-os', 'scripts')
-  fs.mkdirSync(scriptDir, { recursive: true })
-  fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: 'other-package', version: '9.9.9' }))
-  assert.equal(resolvePolicyVersion(scriptDir), null)
-  fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: PACKAGE_NAME, version: '1.2.3' }))
-  assert.equal(resolvePolicyVersion(scriptDir), '1.2.3')
-  fs.mkdirSync(path.join(pluginRoot, '.claude-plugin'))
-  fs.writeFileSync(path.join(pluginRoot, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'agent-os-dev', version: '1.5.0' }))
-  assert.equal(resolvePolicyVersion(scriptDir), '1.5.0')
-  fs.writeFileSync(path.join(pluginRoot, 'skills', INSTALL_MANIFEST), JSON.stringify({ version: '2.0.0' }))
-  assert.equal(resolvePolicyVersion(scriptDir), '2.0.0')
-})
-
 test('doctor names the recorded Claude plugin key and gives no install advice for an unreadable plugin record', async () => {
   const root = temporaryRoot()
   const homeDir = path.join(root, 'home')
@@ -957,10 +704,10 @@ test('doctor names the recorded Claude plugin key and gives no install advice fo
   const plugins = path.join(homeDir, '.claude', 'plugins')
   fs.mkdirSync(plugins, { recursive: true })
   fs.writeFileSync(path.join(plugins, 'installed_plugins.json'), JSON.stringify({
-    plugins: { 'agent-os-core@team': [{ scope: 'user', version: VERSION }] }
+    plugins: { 'agent-os-work@team': [{ scope: 'user', version: VERSION }] }
   }))
   const duplicate = await runDoctor(homeDir, root)
-  assert.match(duplicate.text, /Keep one: claude plugin uninstall agent-os-core@team, or delete/)
+  assert.match(duplicate.text, /Keep one: claude plugin uninstall agent-os-work@team, or delete/)
   assert.doesNotMatch(duplicate.text, /agent-os@agent-os-marketplace/)
 
   const unreadableHome = path.join(root, 'unreadable')
@@ -971,29 +718,13 @@ test('doctor names the recorded Claude plugin key and gives no install advice fo
   assert.match(unreadable.text, /WARN {2}claude plugins: cannot read/)
   assert.doesNotMatch(unreadable.text, /no Agent OS installation found/)
   assert.doesNotMatch(unreadable.text, /install --platform claude/)
-  assert.match(unreadable.text, /To add it: run \/agent-os-dev:init-agent-os global/)
+  assert.match(unreadable.text, /check the plugin record before updating policy/)
 })
 
-test('update without --package keeps an earlier core-only choice', async () => {
-  const root = temporaryRoot()
-  const homeDir = path.join(root, 'home')
-  const options = { command: 'install', platform: 'codex', method: 'direct', scope: 'user', policy: false, package: 'core' }
-  await executeInstall(options, { output: silentOutput(), homeDir, cwd: root })
-  const parsed = await resolveOptions(parseArgs(['update', '--platform', 'codex', '--yes', '--no-policy']), {
-    input: { isTTY: false }, output: { isTTY: false }
-  })
-  assert.equal(parsed.package, null)
-  await executeInstall(parsed, { output: silentOutput(), homeDir, cwd: root })
-  const skillsRoot = path.join(homeDir, '.codex', 'skills')
-  assert.equal(fs.existsSync(path.join(skillsRoot, 'deliver-work')), false)
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(skillsRoot, INSTALL_MANIFEST), 'utf8')).packages, ['agent-os-core'])
-  assert.equal(fs.existsSync(path.join(homeDir, '.codex', 'hooks.json')), false)
-})
-
-test('Claude plugin update removes the single legacy plugin after installing core and dev', async () => {
+test('Claude plugin update removes the single legacy plugin after installing Work', async () => {
   const calls = []
   await executeInstall({
-    package: 'all', command: 'update', platform: 'claude', method: 'plugin', scope: 'user', policy: false
+    package: 'work', command: 'update', platform: 'claude', method: 'plugin', scope: 'user', policy: false
   }, {
     output: silentOutput(),
     exists: () => true,
@@ -1007,14 +738,13 @@ test('Claude plugin update removes the single legacy plugin after installing cor
   })
   const uninstall = calls.indexOf('plugin uninstall agent-os@agent-os-marketplace --scope user')
   assert.ok(uninstall >= 0, calls.join('\n'))
-  assert.ok(uninstall > calls.indexOf('plugin install agent-os-core@agent-os-marketplace --scope user'))
-  assert.ok(calls.includes('plugin install agent-os-dev@agent-os-marketplace --scope user'))
+  assert.ok(uninstall > calls.indexOf('plugin install agent-os-work@agent-os-marketplace --scope user'))
 })
 
 test('Claude plugin update runs plugin update after install, because install leaves an installed plugin at its old version', async () => {
   const run = async (command) => {
     const calls = []
-    await executeInstall({ package: 'all', command, platform: 'claude', method: 'plugin', scope: 'user', policy: false }, {
+    await executeInstall({ package: 'work', command, platform: 'claude', method: 'plugin', scope: 'user', policy: false }, {
       output: silentOutput(),
       exists: () => true,
       execute: (program, args) => {
@@ -1027,7 +757,7 @@ test('Claude plugin update runs plugin update after install, because install lea
     return calls
   }
   const updated = await run('update')
-  for (const plugin of ['agent-os-core', 'agent-os-dev']) {
+  for (const plugin of ['agent-os-work']) {
     const install = updated.indexOf('plugin install ' + plugin + '@agent-os-marketplace --scope user')
     const update = updated.indexOf('plugin update ' + plugin + '@agent-os-marketplace --scope user')
     assert.ok(install >= 0 && update > install, updated.join('\n'))

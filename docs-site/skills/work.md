@@ -20,3 +20,12 @@ Describe the outcome in your own words. Include a reason and a way to tell when 
 Exercise the export with and without filters and inspect the file. Report what actually worked.
 
 See [Getting started](/guide/getting-started) for setup and migration.
+
+## Follow a larger change
+
+The lead checks prerequisites and existing owners before assigning units. Independent writes can
+run in separate worktrees. After unit reviews, a fresh reviewer examines the combined change.
+See [delegation](/guide/delegation) and [independent review](/guide/review).
+
+Within a run, [project guards](/reference/guards) can protect paths and inspect staged changes
+for likely secrets. Keep required always-on checks in CI.

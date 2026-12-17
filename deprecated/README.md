@@ -5,4 +5,10 @@ outside the plugin's `skills/` root, so nothing here is ever distributed or disc
 A skill re-enters `skills/` only by passing the definition of done in `writing-skills` again.
 
 The former `guide-me` and `chart-work` entry points are retained here as historical, undistributed
-material. Their active planning responsibilities now live in `skills/plan-work/`.
+material. Work now selects planning stages from the request.
+
+## Classic
+
+The complete retired distribution, including Core, Dev, tests, guides and eval fixtures, is preserved in
+[the 0.20.0 tag](https://github.com/sockulags/agent-os/tree/v0.20.0). The last standalone Classic
+installer is [0.19.1](https://github.com/sockulags/agent-os/tree/v0.19.1).

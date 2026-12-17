@@ -20,8 +20,8 @@ Each playbook has one of two states. `built` means the file exists and has run a
 | initiative | the work is large | built | agent-os capture-intent, plan-work, shape-work |
 | multi-unit-plan | the work is large | written | pstack multi-phase plan |
 | deliver-units | the work is large | built | new |
-| authoring-a-skill | the beta changes | written | pstack |
-| eval | the beta changes | written | pstack |
+| authoring-a-skill | the workflow changes | written | pstack |
+| eval | the workflow changes | written | pstack |
 | evidence-and-pr | shared exit | built | new |
 | tend-pipeline | shared exit | written, shaped by one Tekton pipeline read through read-only tools | new |
 | land | shared exit | written, starts only on the user's yes to merge | new |
@@ -38,6 +38,6 @@ The seven journeys and their stages, in order:
 4. The work is large. `initiative` or `multi-unit-plan`, then `deliver-units`.
 5. The code should be cleaner. Capture the original screens before `refactoring` when appearance must stay identical. Use `visual-parity` to compare the result.
 6. The work is interrupted. `pause-safely`, then `session-pickup`.
-7. The beta changes. `authoring-a-skill`, then `eval` when the file changes one that already works.
+7. The workflow changes. `authoring-a-skill`, then `eval` when the file changes one that already works.
 
 A code change ends in one `evidence-and-pr` report. After an authorized push use `tend-pipeline`. Only an authorized merge uses `land`. Use `autonomous-run` for unattended work, `figure-it-out` for unusual migrations and `guide` for affected readers.

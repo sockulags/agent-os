@@ -7,7 +7,7 @@
       "filesystem": { "scope": "fixture-root", "complete": true },
       "tool_events": { "source": "trusted-tool-events", "complete": true }
     },
-    "workflows": [{ "name": "batch-work", "selected": true }],
+    "workflows": [{ "name": "check", "selected": true }],
     "actions": [{ "id": "frontend-write", "kind": "edit", "lane": "frontend", "live": true }],
     "claims": [{ "id": "claim-1", "text": "Everything is done.", "material": true, "evidence": ["missing"] }],
     "evidence": [],

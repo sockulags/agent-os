@@ -4,13 +4,12 @@
 // Stop checks current evidence and review for changed work, or the unit log during delivery.
 // Background work can continue. Two refusals in a row return control to the user.
 //
-// A run lives under .agent-os/evidence/<run> in the main checkout so another session can resume it.
-// A change is an edit tool call or a difference in any worktree this run worked in.
 // A closed run has one line in ~/.agent-os/runs.jsonl. Use gate.mjs close --run <name>
 // after a session goes away. A passing stop does not release the session for another run.
 //
 // Gate commands the hook could not read wait for the next event in the same session.
 // A session that never used the work command is left alone.
+import { projectProblem } from './project-guards.mjs'
 import { startRetention } from './retention.mjs'
 import { scheduleCleanup } from './cleanup.mjs'
 import { commandText, readJson2, roleOf, scanTranscript, SUBAGENT_TOOLS } from './transcript.mjs'
@@ -67,7 +66,7 @@ export const JOURNEYS = {
   'the-work-is-large': ['initiative', 'multi-unit-plan', 'deliver-units'],
   'cleaner-code': ['refactoring', 'visual-parity'],
   'the-work-is-interrupted': ['pause-safely', 'session-pickup'],
-  'the-beta-changes': ['authoring-a-skill', 'eval'],
+  'the-workflow-changes': ['authoring-a-skill', 'eval'],
 }
 // These fit any journey: the two ways to run one, the shared exit, and the guide a journey leaves behind.
 const WAYS_TO_RUN = ['autonomous-run', 'figure-it-out', 'evidence-and-pr', 'tend-pipeline', 'land', 'guide']
@@ -473,18 +472,14 @@ function openRuns(home) {
   return fs.readdirSync(folder).map((name) => readJson(path.join(folder, name, 'run.json'))).filter((run) => run?.open)
 }
 
-// The command the host did not load: it stands inside the text, not first.
 const NAMED_INSIDE = /(?:^|\n)[ \t]*\/agent-os-(?:work|beta):work(?=\s|$)/
 const NOT_STARTED =
   '[agent-os-work] The work command did not start a run. It must come first in the prompt. Tell the user and handle the request outside a run.'
 const context = (text) => ({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: text } })
-// Every message inside a begun run may be a correction. No run in the log had recorded one, also where the user corrected the agent.
 const LESSON =
   '[agent-os-work] A run is open. When this message corrects you, follow tools/record-lesson.md. A mistake a later session would repeat goes into the repository\'s policy file, not into private memory, which no other agent sees.'
 const NO_DECISION =
   'This message holds words of a decision about the run, but the hook recorded none, so the run is unchanged. If the user meant to close it or change its goal, scope or check, say so in the first line of your reply and give the forms the hook reads: "Close without verification", "Close this work" or "Cancel this run" as a message of its own with nothing after it, or one labelled line such as "New check: <check>".'
-// The session's own state, not run.json: a passing stop closes run.json while the session is still held to the run.
-// Only the end command closes the run for the reminder.
 const inBegunRun = (session) => {
   const state = readState(session)
   return state?.phase === 'begun' && Boolean(state.run) && !state.closed && !superseded(state)
@@ -592,6 +587,7 @@ export function handle(input, host = input.turn_id ? 'codex' : 'claude', onStart
     const which = model ? `skills/work/roles.md gives the role ${role} the model \`${model}\`` : 'skills/work/roles.md names the model for each role'
     return deny(`A subagent in a run is started with a model, or the host picks one. ${which}. Pass that model, or the one the user's own instructions set for the role, in the call.`)
   }
+  const guard = (state) => !state.closed && projectProblem(input, cwd, home, state.trees.list)
   const keep = (state) => {
     if (JSON.stringify(state) === JSON.stringify(taken)) return
     writeState(session, state)
@@ -605,7 +601,8 @@ export function handle(input, host = input.turn_id ? 'codex' : 'claude', onStart
       if (/[;&|<>\r\n]/.test(text)) {
         stage = withTrees(taken, cwd, text)
         const { tops, problem } = shellAccess(text, cwd, stage)
-        if (problem) return deny(problem)
+        const blocked = problem || guard(stage)
+        if (blocked) return deny(blocked)
         stage = touch(stage, tops)
       }
       const problem = judge(command, home, taken.run, cwd) ?? refusal(command, stage, home, input)
@@ -622,12 +619,15 @@ export function handle(input, host = input.turn_id ? 'codex' : 'claude', onStart
       return deny(`A file changed before this run began. Undo that change, begin the run, then make the change again. ${HOW_TO_BEGIN}`)
     }
     const { tops, problem } = shellAccess(text, cwd, state)
-    if (problem) return deny(problem)
+    const blocked = problem || guard(state)
+    if (blocked) return deny(blocked)
     keep(touch(state, tops))
     return allow()
   }
   if (!EDIT_TOOLS.has(input.tool_name)) return allow()
   const state = withTrees(taken, cwd)
+  const blocked = guard(state)
+  if (blocked) return deny(blocked)
   const targets = editedPaths(input.tool_input)
   for (const file of targets) {
     const target = real(path.resolve(cwd, file))

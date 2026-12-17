@@ -20,12 +20,8 @@ Make these elements discoverable without forcing headings when prose is clearer:
 - **Loop:** inspect, act, evaluate, and adapt.
 - **Exit:** the delivered artifact, evidence, or precise blocker.
 
-The description says what the skill does, when it applies, and when it does not. Keep execution detail
-in the body. Automatic skills share one template, because the description is their whole trigger
-surface: the keyword phrase a developer would say, one sentence on what the skill does, "Use when the
-user says things like" followed by phrasings in the developer's own words, and "Not for" followed by
-the adjacent requests it must leave alone. Measure a rewrite with `scripts/trigger-eval.mjs` and
-`claude plugin eval` before keeping it.
+The description states the purpose and boundaries. Work commands are explicit on both hosts.
+A method used inside a run belongs in the relevant playbook or tool file.
 
 ## Freedom and control
 
@@ -72,7 +68,6 @@ infrastructure or leave a deterministic invariant as a reminder.
 2. At least two positive and two negative trigger cases describe the intended boundary.
 3. Risky or complex behavior has a blind forward test against the observable contract, not the
    preferred reasoning trace.
-4. Retired skills move to root `deprecated/`, never get deleted, and re-enter a package's `skills/`
-   (`plugins/agent-os-core/skills/` or `plugins/agent-os-dev/skills/`) only through this definition
-   of done again. A skill belongs in core when it is useful outside code, and links only within its
-   own package; it names a skill in the other package instead of linking to its files.
+4. Keep retired material outside the package. For a retired distribution, link the last version
+   in `deprecated/README.md`. A returning skill must pass these checks again before joining
+   `plugins/agent-os-work/skills/`.

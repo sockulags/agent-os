@@ -58,8 +58,6 @@ function checkLocalRelease() {
   assert(packageJson.version === version, `package.json is ${packageJson.version}, expected ${version}`)
   for (const file of [
     'plugins/agent-os-work/.claude-plugin/plugin.json', 'plugins/agent-os-work/.codex-plugin/plugin.json',
-    'plugins/agent-os-core/.claude-plugin/plugin.json', 'plugins/agent-os-core/.codex-plugin/plugin.json',
-    'plugins/agent-os-dev/.claude-plugin/plugin.json', 'plugins/agent-os-dev/.codex-plugin/plugin.json'
   ]) {
     const manifest = JSON.parse(fs.readFileSync(path.join(root, file), 'utf8'))
     assert(manifest.version === version, `${file} is ${manifest.version}, expected ${version}`)
@@ -192,7 +190,8 @@ function checkPublicInstall() {
       const manifest = JSON.parse(fs.readFileSync(path.join(skillsRoot, '.agent-os-install.json'), 'utf8'))
       const installed = fs.readdirSync(skillsRoot, { withFileTypes: true }).filter((entry) => entry.isDirectory())
       assert(manifest.version === version && installed.length === manifest.skills.length &&
-        manifest.packages?.join() === 'agent-os-work' && fs.existsSync(path.join(skillsRoot, 'work', 'scripts', 'gate.mjs')),
+        manifest.packages?.join() === 'agent-os-work' &&
+        !fs.existsSync(path.join(skillsRoot, 'plan-work')) && fs.existsSync(path.join(skillsRoot, 'work', 'scripts', 'gate.mjs')),
         `${platformRoot} public install is incomplete`)
     }
   } finally {

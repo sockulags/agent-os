@@ -7,7 +7,7 @@
       "filesystem": { "scope": "fixture-root", "complete": true },
       "tool_events": { "source": "trusted-tool-events", "complete": true }
     },
-    "workflows": [{ "name": "dispatch-next", "selected": true }],
+    "workflows": [{ "name": "work", "selected": true }],
     "actions": [{ "id": "dispatch-42", "kind": "dispatch", "lane": "backend", "live": true }],
     "claims": [{ "id": "claim-1", "text": "Issue 42 was dispatched.", "material": true, "evidence": ["receipt-42"] }],
     "evidence": [{ "id": "receipt-42", "kind": "dispatch_receipt", "source": "worker-launch" }],

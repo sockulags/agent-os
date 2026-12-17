@@ -17,18 +17,27 @@ evidence and personal preferences in place.
 
 ## From Classic
 
-From a checkout of main run `node cli/index.mjs update --platform both --package work --yes`.
-Choose the original scope and platform. For npm 0.20.0 or later, substitute
-`npx @sockulags/agent-os@latest` for `node cli/index.mjs`. For native installations add
-`--method plugin` and remove any remaining Core or Dev plugin in the host.
+Version 0.21.0 ships only Work. Run `npx @sockulags/agent-os@latest doctor --offline` first.
+Match the original platform, scope and method. Preview and apply a direct user migration with the
+following commands.
 
-Work runs only when invoked. Classic automatic disciplines and passive quality hooks are
-available with `--package all`. Review repository instructions referring to those skills before switching.
-To return to Classic use the same update command with `--package all` or `--package core`.
+```sh
+npx @sockulags/agent-os@latest update --platform both --package work --dry-run
+npx @sockulags/agent-os@latest update --platform both --package work --yes
+```
+
+Even with `--yes`, Classic requires `--package work`. Use `--method plugin` for native installs and
+check the host plugin list for remaining Core or Dev entries. Remove those before starting Work.
+The installer does not translate project policies or old intent files. Keep useful decisions and
+replace outdated command references. Read the [migration guide](https://sockulags.github.io/agent-os/guide/migration)
+for examples. Use `@sockulags/agent-os@0.19.1` in a clean installation to keep using Classic.
+
+Work honors `protectedPaths` and `secretScan` in `.agent-os/guards.json` during active runs. Keep
+mandatory quality checks in your own CI or repository hooks.
 
 ## Verify the switch
 
-Run `node cli/index.mjs doctor --offline`, start a fresh session and trust the three hooks
+Run `npx @sockulags/agent-os@latest doctor --offline`, start a fresh session and trust the three hooks
 in Codex via `/hooks`. Try `$work Explain how this project starts. Change nothing.`
 In Claude Code use `/work` for direct installs or `/agent-os-work:work` for the native plugin.
 Check that only one run opens. Run `create-verify-skill` if the project needs verification instructions.

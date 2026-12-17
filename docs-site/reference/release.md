@@ -5,16 +5,12 @@ description: Validate, version, publish, and verify an agent-os release.
 
 # Release routine
 
-1. **Validate structure and run the trigger evals.** Run
-   `node scripts/validate-agent-os.mjs` and `node scripts/test-validate-agent-os.mjs`, then collect
-   the live trigger and forward-test evidence described in [Evals](/reference/evals).
-2. **Bump the version everywhere it lives.** The release version appears in validated places:
-   `.claude-plugin/plugin.json` and `.codex-plugin/plugin.json` under both `plugins/agent-os-core` and
-   `plugins/agent-os-dev`, `package.json`, the navigation version in
-   `docs-site/.vitepress/config.mjs`, and the manifest examples on the
-   [plugin manifests](/reference/plugin-manifests) page. `validate-agent-os.mjs` fails the release
-   until they all agree, so bump them in the same commit. Add the release to the
-   [changelog](/changelog) while you are there.
+1. **Validate the change.** Run `node scripts/validate-agent-os.mjs`,
+   `node scripts/test-validate-agent-os.mjs`, `npm test`, `npm run test:evals`,
+   `npm --prefix docs-site run build` and `git diff --check`. Review [evaluation coverage](/reference/evals).
+2. **Keep the version aligned.** Update both manifests under `plugins/agent-os-work`, `package.json`,
+   the navigation version in `docs-site/.vitepress/config.mjs` and the examples on the
+   [plugin manifests](/reference/plugin-manifests) page. Add a [changelog](/changelog) entry.
 3. **Commit, review, and merge.** Commit with the configured Git identity and no AI attribution,
    push an `agent/<description>` branch, require the repository checks on its exact head, and merge
    the pull request to `main`. Never release from a dirty worktree or an unmerged branch.
@@ -25,7 +21,7 @@ description: Validate, version, publish, and verify an agent-os release.
    create a non-draft, non-prerelease GitHub Release and mark the newest stable version `Latest`.
    That explicit release action triggers `.github/workflows/publish.yml`. Its protected `npm`
    environment publishes `@sockulags/agent-os` through npm Trusted Publishing with short-lived OIDC
-   credentials; do not store a long-lived npm publish token in GitHub.
+   credentials. Do not store a long-lived npm publish token in GitHub.
 6. **Close every public release surface.** The publish workflow reruns the repository and docs
    checks, publishes npm, and retries `node scripts/verify-release.mjs <version>` while the registry
    propagates. The verifier compares the tagged package with npm, checks GitHub and Pages, and
@@ -41,7 +37,7 @@ approval surface for npm publication.
 ## Documentation
 
 This site lives in `docs-site/` and is built with [VitePress](https://vitepress.dev). Work on it
-locally with:
+locally with these commands.
 
 ```bash
 npm --prefix docs-site install

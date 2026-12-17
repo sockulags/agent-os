@@ -158,8 +158,6 @@ export function validate(root = path.resolve(scriptDir, '..')) {
   // Each package is a self-contained plugin root; a skill lives in exactly one of them.
   const packageRoots = {
     'agent-os-work': path.join(root, 'plugins/agent-os-work'),
-    'agent-os-core': path.join(root, 'plugins/agent-os-core'),
-    'agent-os-dev': path.join(root, 'plugins/agent-os-dev')
   }
   const skillDirs = new Map()
   for (const [packageName, pluginRoot] of Object.entries(packageRoots)) {
@@ -340,9 +338,7 @@ export function validate(root = path.resolve(scriptDir, '..')) {
     }
     const [, bucket, invocation] = contract
     documentedSkills.set(name, { bucket, invocation, summary: docMeta?.summary })
-    const expectedInvocation = bucket === 'discipline' || name === 'check-work'
-      ? 'automatic'
-      : 'manual'
+    const expectedInvocation = 'manual'
     if (invocation !== expectedInvocation) {
       fail('SKILL_INVOCATION_CLASS', `${name}: ${bucket} must use ${expectedInvocation} invocation.`)
     }
@@ -400,9 +396,6 @@ export function validate(root = path.resolve(scriptDir, '..')) {
     if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(claude.version ?? '')) {
       fail('MANIFEST_VERSION', `${relative}: plugin version must be stable numeric X.Y.Z without leading zeros.`)
     }
-    if (claudeManifest && claude.version !== claudeManifest.version) {
-      fail('MANIFEST_PACKAGE_VERSION', 'agent-os-work, agent-os-core and agent-os-dev must share one version.')
-    }
     if (codex.skills !== './skills/') fail('MANIFEST_SKILLS_PATH', `${relative}: Codex skills path must be ./skills/.`)
     if (codex.homepage !== codex.interface?.websiteURL) {
       fail('MANIFEST_HOMEPAGE', `${relative}: Codex homepage and interface.websiteURL must match.`)
@@ -433,8 +426,9 @@ export function validate(root = path.resolve(scriptDir, '..')) {
     if (npmManifest.bin?.['agent-os'] !== './cli/index.mjs') {
       fail('MANIFEST_NPM_BIN', 'npm package must expose the agent-os CLI.')
     }
-    if (!Array.isArray(npmManifest.files) || !npmManifest.files.includes('plugins/')) {
-      fail('MANIFEST_NPM_PLUGINS', 'npm package must include the plugins directory with both packages and their hooks.')
+    if (!Array.isArray(npmManifest.files) || !npmManifest.files.includes('plugins/agent-os-work/') ||
+        npmManifest.files.includes('plugins/')) {
+      fail('MANIFEST_NPM_PLUGINS', 'The package must select the Work plugin explicitly.')
     }
     if (!fs.existsSync(path.join(root, 'cli/index.mjs'))) {
       fail('MANIFEST_NPM_CLI', 'cli/index.mjs is required by the npm package.')
@@ -452,7 +446,7 @@ export function validate(root = path.resolve(scriptDir, '..')) {
     }
   }
 
-  const hooksFile = 'plugins/agent-os-dev/hooks/hooks.json'
+  const hooksFile = 'plugins/agent-os-work/hooks/hooks.json'
   const hooksManifest = json(path.join(root, hooksFile), diagnostics, 'HOOKS_JSON')
   const windowsCommand = (entry) => {
     const match = typeof entry?.commandWindows === 'string'
@@ -462,32 +456,23 @@ export function validate(root = path.resolve(scriptDir, '..')) {
     const bytes = Buffer.from(match[1], 'base64')
     return bytes.toString('base64') === match[1] ? bytes.toString('utf16le') : null
   }
-  const managedHook = (groups, marker) => (Array.isArray(groups) ? groups : [])
-    .flatMap((group) => Array.isArray(group?.hooks) ? group.hooks : [])
-    .find((entry) => entry?.type === 'command' && typeof entry.command === 'string' && entry.command.includes(marker))
   if (hooksManifest) {
-    if (typeof hooksManifest.description !== 'string' || !hooksManifest.description.trim()) {
-      fail('HOOKS_DESCRIPTION', `${hooksFile} must have a description.`)
-    }
     const hookEvents = hooksManifest.hooks
-    const allowedEvents = ['SessionStart', 'PreToolUse', 'Stop']
+    const allowedEvents = ['UserPromptSubmit', 'PreToolUse', 'Stop']
     if (!hookEvents || typeof hookEvents !== 'object' || Array.isArray(hookEvents) ||
         Object.keys(hookEvents).some((event) => !allowedEvents.includes(event)) ||
         allowedEvents.some((event) => !Array.isArray(hookEvents[event]))) {
-      fail('HOOKS_EVENTS', `${hooksFile} must define exactly the SessionStart, PreToolUse, and Stop hooks.`)
+      fail('HOOKS_EVENTS', `${hooksFile} must define exactly the UserPromptSubmit, PreToolUse, and Stop hooks.`)
     } else {
-      const expected = [
-        ['Stop', '--agent-os-hook=quality-ratchet', 'quality-delta.mjs'],
-        ['SessionStart', '--agent-os-hook=guards', 'guards.mjs'],
-        ['PreToolUse', '--agent-os-hook=guards', 'guards.mjs']
-      ]
-      for (const [event, marker, script] of expected) {
-        const entry = managedHook(hookEvents[event], marker)
-        if (!entry || !entry.command.includes(script) || !entry.command.includes('${CLAUDE_PLUGIN_ROOT}')) {
-          fail('HOOKS_RUNNER', `${hooksFile}: ${event} must call the packaged ${script} runner.`)
+      for (const event of allowedEvents) {
+        const [group] = hookEvents[event]
+        const entry = group?.hooks?.[0]
+        if (hookEvents[event].length !== 1 || group?.hooks?.length !== 1 || entry?.type !== 'command' ||
+            entry.command !== 'node "${CLAUDE_PLUGIN_ROOT}/scripts/gate.mjs" hook') {
+          fail('HOOKS_RUNNER', `${hooksFile}: ${event} must call the packaged Work runner.`)
           continue
         }
-        const expectedWindows = `$runner = Join-Path $env:PLUGIN_ROOT 'skills\\quality-ratchet\\scripts\\${script}'; node $runner hook ${marker}`
+        const expectedWindows = "$runner = Join-Path $env:PLUGIN_ROOT 'scripts\\gate.mjs'; node $runner hook"
         if (typeof entry.commandWindows !== 'string' || entry.commandWindows.includes('"') ||
             windowsCommand(entry) !== expectedWindows) {
           fail('HOOKS_WINDOWS_COMMAND', `${hooksFile}: ${event} must define a Windows-safe Codex commandWindows hook.`)
@@ -501,23 +486,18 @@ export function validate(root = path.resolve(scriptDir, '..')) {
   const listed = (plugins, source) => JSON.stringify((plugins ?? []).map((plugin) => [plugin?.name, source(plugin)]))
   const expectedPlugins = JSON.stringify(Object.keys(packageRoots).map((name) => [name, `./plugins/${name}`]))
   if (listed(claudeMarketplace?.plugins, (plugin) => plugin?.source) !== expectedPlugins) {
-    fail('MARKETPLACE_CLAUDE', 'Claude marketplace must expose agent-os-work, agent-os-core and agent-os-dev from ./plugins/<name>.')
+    fail('MARKETPLACE_CLAUDE', 'Claude marketplace must expose only agent-os-work from ./plugins/<name>.')
   }
   if (listed(codexMarketplace?.plugins, (plugin) => plugin?.source?.source === 'local' ? plugin.source.path : null) !== expectedPlugins) {
-    fail('MARKETPLACE_CODEX', 'Codex marketplace must expose local agent-os-work, agent-os-core and agent-os-dev from ./plugins/<name>.')
+    fail('MARKETPLACE_CODEX', 'Codex marketplace must expose local only agent-os-work from ./plugins/<name>.')
   }
 
   const workPolicy = read(path.join(root, 'policy.md')).replace(/\r\n/g, '\n')
   if (workPolicy !== read(path.join(root, 'plugins/agent-os-work/policy.md')).replace(/\r\n/g, '\n')) {
     fail('WORK_POLICY_PARITY', 'The Work plugin policy must match policy.md.')
   }
-  const policyText = read(path.join(root, 'plugins/agent-os-dev/policy.md')).replace(/\r\n/g, '\n')
-  if (!/^## Development workflows$/m.test(policyText)) {
-    fail('POLICY_DEV_SECTION', 'The classic policy must keep its development rules under "## Development workflows".')
-  }
-  const policyCopy = path.join(root, 'plugins/agent-os-dev/skills/init-agent-os/policy.md')
-  if (!fs.existsSync(policyCopy) || read(policyCopy).replace(/\r\n/g, '\n') !== policyText) {
-    fail('POLICY_COPY_PARITY', 'plugins/agent-os-dev/skills/init-agent-os/policy.md must match the classic policy.')
+  if (fs.readdirSync(path.join(root, 'plugins')).some(name => name !== 'agent-os-work')) {
+    fail('WORK_ONLY', 'Only the Work plugin can be distributed.')
   }
 
   const evalManifestFile = path.join(root, 'evals/cases/manifest.json')
@@ -558,281 +538,6 @@ export function validate(root = path.resolve(scriptDir, '..')) {
     }
   }
 
-  const activeMigrationFiles = [
-    path.join(root, 'README.md'),
-    path.join(root, 'policy.md'),
-    path.join(root, 'package.json'),
-    ...filesUnder(path.join(root, 'plugins'), (file) => !file.includes(`${path.sep}agents${path.sep}`) || file.endsWith('.yaml')),
-    ...filesUnder(path.join(root, 'docs-site'), (file) =>
-      !file.includes(`${path.sep}.vitepress${path.sep}`) && !file.includes(`${path.sep}node_modules${path.sep}`)),
-    ...filesUnder(path.join(root, 'evals/cases'), (file) => true),
-    ...filesUnder(path.join(root, 'scripts'), (file) => true)
-  ].filter((file, index, all) => all.indexOf(file) === index && fs.existsSync(file) &&
-    path.resolve(file) !== path.resolve(scriptDir, 'validate-agent-os.mjs'))
-  const retiredPlanningNames = ['guide' + '-me', 'chart' + '-work']
-  const legacyWorkflowPattern = new RegExp(`(?:${retiredPlanningNames.join('|')}|skills/(?:${retiredPlanningNames.join('|')}))`)
-  for (const file of activeMigrationFiles) {
-    const content = read(file)
-    if (legacyWorkflowPattern.test(content)) {
-      fail('LEGACY_WORKFLOW_REFERENCE', `${path.relative(root, file)} still references retired planning entry points.`)
-    }
-  }
-
-  checkContains(diagnostics, path.join(root, 'plugins/agent-os-dev/skills/deliver-work/SKILL.md'), [
-    '**Outcome:**',
-    '**Boundaries:**',
-    '**Ground truth:**',
-    'An implementation request authorizes in-scope repository edits.',
-    'The record is working memory,',
-    'Independent review is required unless',
-    'one localized defect',
-    'A wait tool alone is not a launch mechanism.',
-    'stop before',
-    'mutation with a review-required handoff.',
-    'the next review tool action after freezing the candidate must be',
-    'Never call a wait tool with empty',
-    'construct a `/root/...` reviewer label yourself.',
-    'do not create a panel by default',
-    'A reviewer label written by the implementer',
-    'Self-review never',
-    'substitutes for required independent review.',
-    'Handle discoveries without fragmenting the mission',
-    'necessary technical detail is solved',
-    'missed technical prerequisite',
-    'incorrect order is corrected',
-    'targeted `shape-work`',
-    'reopening that decision through',
-    'Diagnose technical blockers before forwarding them',
-    'Continue independent authorized work',
-    'No workflow grants tracker write access automatically',
-    'Pending tracker updates',
-    'aggregate verification',
-    'Child success never closes'
-  ], 'DELIVER_CONTRACT')
-
-  checkContains(diagnostics, path.join(root, 'plugins/agent-os-dev/skills/check-work/SKILL.md'), [
-    'before reading repository code or the diff',
-    'check-work report',
-    'check-work fix',
-    'fresh-context, read-only reviewer',
-    'real host reviewer launch tool',
-    'report `BLOCKED`',
-    'Priority and title',
-    'Exact location',
-    'Evidence and impact',
-    'Required change',
-    'Omit speculative and cosmetic findings.',
-    'scope-guard',
-    'simplify',
-    'proportional-testing',
-    'diagnose-before-fix',
-    'verify-before-done',
-    '`APPROVED`, `CHANGES_REQUESTED`, or `BLOCKED`'
-  ], 'CHECK_WORK_CONTRACT')
-
-  checkContains(diagnostics, path.join(root, 'plugins/agent-os-core/skills/plan-work/SKILL.md'), [
-    'Own the coherent mission',
-    'Choose planning depth internally',
-    'Use [capture-intent]',
-    'Use [explain-work]',
-    'The plan is ready when delivery',
-    'the decision ticket is canonical',
-    'claim an open frontier ticket',
-    'never infer parallel workers',
-    'compare-and-swap',
-    'canonical handoff',
-    'Reconsideration',
-    'confirmed or replaced',
-    'No planning skill grants external write access',
-    'Pending tracker updates',
-    '## Settle the interface',
-    'its `## Interface` section',
-    'continue into `design-work`',
-    'never a required step',
-    'Left to delivery:'
-  ], 'PLAN_WORK_CONTRACT')
-
-  // The spec always answers the interface. Sketching is the developer's choice: design-work owns
-  // the sketches when they want them, and shape-work hands open questions back instead of sketching.
-  checkContains(diagnostics, path.join(root, 'plugins/agent-os-core/skills/plan-work/references/spec-template.md'), [
-    '## Interface',
-    'Write `None` when nothing a person sees or does',
-    'Deferred to <who> by <when>:',
-    'Left to delivery:',
-    'Never delete.'
-  ], 'DESIGN_STEP_CONTRACT')
-  checkContains(diagnostics, path.join(root, 'plugins/agent-os-dev/skills/design-work/SKILL.md'), [
-    'requires this skill.',
-    'this skill is not tied to any tool',
-    'When the policy sets no medium, ask once',
-    'Do not add Storybook or another dependency on your own',
-    'Images are always available',
-    'must stand on its own',
-    'never a path that exists only on this machine',
-    'Offer to save the answer',
-    'is a proposal',
-    'scripts/render-sketch.mjs',
-    'Deferred to <who> by <when>:',
-    'never change a shared component',
-    'Render each screen inside the layout',
-    'Do not decide a product preference for them.',
-    "Write the outcome into the spec's `## Interface` section,",
-    'a sketch is never promoted to',
-    'every sketch opens and renders without errors in its medium',
-    'open a draft pull',
-    'Never record your',
-    'Report a check you could not run instead of claiming it.'
-  ], 'DESIGN_STEP_CONTRACT')
-  checkContains(diagnostics, path.join(root, 'plugins/agent-os-dev/skills/shape-work/SKILL.md'), [
-    'Shape-work does not settle the interface',
-    'return that interface question to `plan-work`',
-    'A surface left to delivery blocks nothing'
-  ], 'DESIGN_STEP_CONTRACT')
-
-  checkContains(diagnostics, path.join(root, 'plugins/agent-os-core/skills/plan-work/references/map.md'), [
-    'The map orients.',
-    'Identity is `(origin map, ticket key)`',
-    '## Claims',
-    '## Reconsiderations',
-    'Decision under review:',
-    'Why now:',
-    'Outcome: confirmed | replaced',
-    '## Shaping handoffs',
-    '## Delivery-ready branches',
-    'Branch key:',
-    'Canonical plan:',
-    'Search before creating',
-    'not to `delivery-ready`',
-    'A selected branch in shaping keeps the map open.'
-  ], 'PLAN_HANDOFF_CONTRACT')
-
-  checkContains(diagnostics, path.join(root, 'plugins/agent-os-dev/skills/init-agent-os/SKILL.md'), [
-    'evidence may recommend an answer but does not settle one',
-    '## Working agreement',
-    'Use your recommendations for the rest',
-    'holds for the whole run',
-    'so the hosts load it',
-    'it never repeats the interview',
-    'what do you want to change?',
-    'Write only the chosen areas',
-    '## My working preferences',
-    'never grant merge, deploy, or external-effect'
-  ], 'INIT_ONBOARDING_CONTRACT')
-
-  checkContains(diagnostics, path.join(root, 'plugins/agent-os-dev/skills/shape-work/SKILL.md'), [
-    'references/implementation-issues.md',
-    'create or reuse its implementation issues',
-    'Multiple issues do not imply',
-    'Shape-work is complete only when',
-    'reconcile the issue links and readiness back into',
-    'coherent delivery unit',
-    'separate commit, session, file, or technical layer',
-    'epic contract',
-    'aggregate verification',
-    'A child issue does not authorize',
-    'A unit is a self-contained work order',
-    '**Change surface:**',
-    '**Target shape:**',
-    'is not acceptance',
-    'read each unit as a worker',
-    'not a design document',
-    'at most three risks',
-    'Whatever would not change what they build or check comes out.'
-  ], 'SHAPE_IMPLEMENTATION_ISSUES')
-  checkContains(diagnostics, path.join(root, 'plugins/agent-os-dev/skills/shape-work/references/implementation-issues.md'), [
-    'A selected product branch is not `delivery-ready`',
-    'Identity is `(origin, unit key)`',
-    'Status: ready | blocked',
-    '## Outcome',
-    '## Boundaries',
-    '## Change surface',
-    '## Target shape',
-    '## Acceptance',
-    '## Ground truth',
-    '## Dependencies',
-    '## Delivery target',
-    'the existence of several issues never invokes or recommends batch-work by itself',
-    'branch from shaping to `delivery-ready` only when',
-    '## Epic contract',
-    'Children or delivery units:',
-    'Final verification owner:',
-    'Green child'
-  ], 'IMPLEMENTATION_ISSUE_CONTRACT')
-
-  checkContains(diagnostics, path.join(root, 'plugins/agent-os-dev/skills/batch-work/references/manifest.md'), [
-    'agent_os_batch: 2',
-    'Statuses are `planned`, `running`, `reconciling`, `verifying`, `ready`, `delivered`, and `blocked`.',
-    'manifest_hash: ""',
-    '```json batch-plan',
-    '```json batch-task',
-    '```json batch-runtime',
-    'Identity is `(batch_id, task_key)`',
-    'Hashes detect definition drift; they do not represent human approval.',
-    'Worker-local checks are useful context but are not proof',
-    '## Shared verification contract',
-    'canonical epic contract',
-    'aggregate_checks'
-  ], 'BATCH_MANIFEST_CONTRACT')
-  checkContains(diagnostics, path.join(root, 'plugins/agent-os-dev/skills/batch-work/SKILL.md'), [
-    'The request defines whether',
-    'A planning-only request stops here;',
-    'Each worker gets',
-    'Individual worker checks never substitute for aggregate verification.',
-    'Batch-work consumes an existing set of implementation-ready',
-    'only when the developer explicitly requests an integrated batch',
-    'missing coherent delivery structure to `plan-work`',
-    'epic or feature\'s aggregate verification'
-  ], 'BATCH_WORKFLOW_CONTRACT')
-  checkContains(diagnostics, path.join(root, 'plugins/agent-os-dev/skills/deliver-work/SKILL.md'), [
-    '## Confirm one delivery unit',
-    'one coherent implementation issue',
-    'stop before mutation and return it for',
-    'Do not choose `batch-work`',
-    '## Finish a whole intent',
-    'surface may be `Open:` or `Deferred to`',
-    'it needs no separate review',
-    'stays the developer\'s explicit choice',
-    'Never merge unless the'
-  ], 'DELIVER_UNIT_CONTRACT')
-  checkContains(diagnostics, path.join(root, 'plugins/agent-os-dev/skills/dispatch-next/SKILL.md'), [
-    'one selected',
-    'implementation-ready issue to `deliver-work`',
-    'only when the developer',
-    'issue count alone',
-    'broad or mission-level planning to `plan-work`'
-  ], 'DISPATCH_ROUTE_CONTRACT')
-  checkContains(diagnostics, path.join(root, 'plugins/agent-os-core/skills/scope-guard/SKILL.md'), [
-    'Relation, required',
-    'Relation, adjacent',
-    'Relation, unrelated',
-    'Mandate, covered',
-    'Mandate, new decision or external action',
-    'Risk controls how covered work',
-    'risk area does not automatically require new permission',
-    'returns to `plan-work`',
-    'A motivated split of required work goes',
-    'Tracker readiness or an existing issue does not grant mutation authority'
-  ], 'SCOPE_TWO_AXIS_CONTRACT')
-  checkContains(diagnostics, path.join(root, 'plugins/agent-os-dev/skills/deliver-work/SKILL.md'), [
-    'The coordinator owns integration, aggregate review, and aggregate',
-    'verification.'
-  ], 'BATCH_DELIVERY_BOUNDARY')
-  checkContains(diagnostics, path.join(root, 'plugins/agent-os-dev/skills/batch-work/SKILL.md'), [
-    'Treat the integrated batch as material.',
-    '../deliver-work/SKILL.md#review-gate'
-  ], 'BATCH_REVIEW_GATE')
-  for (const script of ['manifest-hash.mjs', 'test-manifest-hash.mjs']) {
-    if (!fs.existsSync(path.join(root, 'plugins/agent-os-dev/skills/batch-work/scripts', script))) {
-      fail('BATCH_HASH_SCRIPT', `plugins/agent-os-dev/skills/batch-work/scripts/${script} is required.`)
-    }
-  }
-  checkContains(diagnostics, path.join(root, '.github/workflows/validate.yml'), [
-    'node plugins/agent-os-dev/skills/batch-work/scripts/test-manifest-hash.mjs'
-  ], 'BATCH_HASH_SCRIPT')
-  if (!read(path.join(root, 'evals/cases/workflow-non-invocation.md')).includes('| W7 |') ||
-      !read(path.join(root, 'evals/cases/workflow-non-invocation.md')).includes('| batch-work |')) {
-    fail('BATCH_NON_INVOCATION', 'batch-work must retain an explicit non-invocation case.')
-  }
 
   for (const file of filesUnder(path.join(root, 'docs-site'), (candidate) =>
     candidate.endsWith('.md') && !candidate.includes(`${path.sep}.vitepress${path.sep}`))) {

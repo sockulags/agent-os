@@ -1,171 +1,88 @@
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { defineConfig } from 'vitepress'
-import { withMermaid } from 'vitepress-plugin-mermaid'
+import { h } from 'vue'
+import { renderToString } from 'vue/server-renderer'
+import {
+  IconHome, IconTerminal2, IconSwitchHorizontal, IconRoute, IconBooks, IconGitPullRequest,
+  IconUsers, IconShieldCheck, IconHistory, IconFileCheck, IconSettings, IconWorld, IconVocabulary,
+  IconLifebuoy, IconPuzzle, IconFlask, IconPencil, IconPackage, IconRocket, IconListCheck
+} from '@tabler/icons-vue'
 
-export default withMermaid(defineConfig({
-  title: 'agent-os',
-  description: 'Start with one goal in Claude Code or Codex. Agent OS Work plans, verifies and reports the result.',
+async function section(text, entries) {
+  const items = await Promise.all(entries.map(async ([title, link, icon]) => {
+    const svg = await renderToString(h(icon, { size: 17, stroke: 1.7, 'aria-hidden': true }))
+    return { text: svg + title, link }
+  }))
+  return { text, items }
+}
+
+export default defineConfig({
+  title: 'Agent OS',
+  description: 'Use Work in Claude Code and Codex. Give a goal, agree on a check and inspect the evidence.',
   base: '/agent-os/',
   lang: 'en-US',
-  lastUpdated: true,
   cleanUrls: true,
-
-  transformHead({ title, description }) {
-    return [
-      ['meta', { property: 'og:title', content: title }],
-      ['meta', { property: 'og:description', content: description }]
-    ]
+  // Keep published bookmarks working without adding retired commands to search or navigation.
+  async buildEnd({ outDir, site }) {
+    const retired = {
+      skills: ['batch-work', 'capture-intent', 'check-work', 'deliver-work', 'design-work',
+        'diagnose-before-fix', 'dispatch-next', 'explain-work', 'init-agent-os', 'list-skills',
+        'plain-voice', 'plan-work', 'proportional-testing', 'quality-ratchet', 'record-lesson',
+        'scope-guard', 'shape-work', 'simplify', 'verify-before-done'],
+      reference: ['batches', 'codex-custom-instructions', 'implementation-issues', 'intents',
+        'maps-and-tickets', 'prototypes', 'workflow-file']
+    }
+    const url = site.base + 'guide/migration'
+    const redirect = `<!doctype html><html lang="en"><meta charset="utf-8">
+<link rel="icon" href="${site.base}logo.svg"><meta name="robots" content="noindex"><meta http-equiv="refresh" content="0;url=${url}">
+<title>Moving to Work</title><a href="${url}">This page moved. See the migration guide.</a></html>`
+    for (const [section, pages] of Object.entries(retired)) {
+      for (const name of pages) await writeFile(join(outDir, section, name + '.html'), redirect, { flag: 'wx' })
+    }
   },
-
   head: [
     ['link', { rel: 'icon', type: 'image/svg+xml', href: '/agent-os/logo.svg' }],
     ['meta', { property: 'og:type', content: 'website' }],
-    ['meta', { property: 'og:url', content: 'https://sockulags.github.io/agent-os/' }],
     ['meta', { name: 'twitter:card', content: 'summary' }]
   ],
-
   themeConfig: {
     logo: '/logo.svg',
-
-    nav: [
-      { text: 'Guide', link: '/guide/what-is-agent-os', activeMatch: '/guide/' },
-      { text: 'Skills', link: '/skills/', activeMatch: '/skills/' },
-      { text: 'Evals', link: '/reference/evals' },
-      { text: 'Reference', link: '/reference/plugin-manifests', activeMatch: '/reference/' },
-      {
-        text: 'v0.20.0',
-        items: [
-          { text: 'Changelog', link: '/changelog' },
-          { text: 'Releases', link: 'https://github.com/sockulags/agent-os/releases' },
-          { text: 'Commit history', link: 'https://github.com/sockulags/agent-os/commits/main' }
-        ]
-      }
-    ],
-
-    sidebar: {
-      '/guide/': [
-        {
-          text: 'Introduction',
-          items: [
-            { text: 'What is agent-os?', link: '/guide/what-is-agent-os' },
-            { text: 'Getting started', link: '/guide/getting-started' },
-            { text: 'Where to start', link: '/guide/where-to-start' },
-            { text: 'Glossary', link: '/guide/glossary' }
-          ]
-        },
-        {
-          text: 'Using agent-os',
-          items: [
-            { text: 'The work loop', link: '/guide/the-work-loop' },
-            { text: 'Global policy', link: '/guide/global-policy' },
-            { text: 'Project policy', link: '/guide/project-policy' },
-            { text: 'Team setup', link: '/guide/team-setup' },
-            { text: 'Troubleshooting', link: '/guide/troubleshooting' }
-          ]
-        }
-      ],
-      '/skills/': [
-        {
-          text: 'Skills',
-          items: [
-            { text: 'Overview', link: '/skills/' }
-          ]
-        },
-        {
-          text: 'Work (default)',
-          items: [
-            { text: 'work', link: '/skills/work' },
-            { text: 'check', link: '/skills/check' },
-            { text: 'create-verify-skill', link: '/skills/create-verify-skill' },
-            { text: 'how', link: '/skills/how' },
-            { text: 'why', link: '/skills/why' },
-            { text: 'teach', link: '/skills/teach' },
-            { text: 'recall', link: '/skills/recall' },
-            { text: 'catch-up', link: '/skills/catch-up' },
-            { text: 'personal-mode', link: '/skills/personal-mode' },
-            { text: 'sharpen', link: '/skills/sharpen' },
-            { text: 'reframe', link: '/skills/reframe' }
-          ]
-        },
-        {
-          text: 'Classic · agent-os-core',
-          items: [
-            { text: 'capture-intent', link: '/skills/capture-intent' },
-            { text: 'plan-work', link: '/skills/plan-work' },
-            { text: 'explain-work', link: '/skills/explain-work' },
-            { text: 'scope-guard', link: '/skills/scope-guard' },
-            { text: 'verify-before-done', link: '/skills/verify-before-done' },
-            { text: 'plain-voice', link: '/skills/plain-voice' },
-            { text: 'record-lesson', link: '/skills/record-lesson' },
-            { text: 'list-skills', link: '/skills/list-skills' }
-          ]
-        },
-        {
-          text: 'Classic · agent-os-dev',
-          items: [
-            { text: 'design-work', link: '/skills/design-work' },
-            { text: 'shape-work', link: '/skills/shape-work' },
-            { text: 'deliver-work', link: '/skills/deliver-work' },
-            { text: 'batch-work', link: '/skills/batch-work' },
-            { text: 'dispatch-next', link: '/skills/dispatch-next' },
-            { text: 'check-work', link: '/skills/check-work' },
-            { text: 'simplify', link: '/skills/simplify' },
-            { text: 'init-agent-os', link: '/skills/init-agent-os' },
-            { text: 'diagnose-before-fix', link: '/skills/diagnose-before-fix' },
-            { text: 'proportional-testing', link: '/skills/proportional-testing' },
-            { text: 'quality-ratchet', link: '/skills/quality-ratchet' }
-          ]
-        }
-      ],
-      '/reference/': [
-        {
-          text: 'Reference',
-          items: [
-            { text: 'Plugin manifests', link: '/reference/plugin-manifests' },
-            { text: 'Intent, spec, and plan files', link: '/reference/intents' },
-            { text: 'Workflow file', link: '/reference/workflow-file' },
-            { text: 'Guard hooks', link: '/reference/guards' },
-            { text: 'Work records', link: '/reference/work-records' },
-            { text: 'Batch manifests', link: '/reference/batches' },
-            { text: 'Maps and decision tickets', link: '/reference/maps-and-tickets' },
-            { text: 'Implementation issues', link: '/reference/implementation-issues' },
-            { text: 'Prototype evidence', link: '/reference/prototypes' },
-            { text: 'Proportional testing', link: '/reference/proportional-testing' },
-            { text: 'Codex custom instructions', link: '/reference/codex-custom-instructions' },
-            { text: 'Writing skills', link: '/reference/writing-skills' },
-            { text: 'Evals', link: '/reference/evals' },
-            { text: 'Release routine', link: '/reference/release' }
-          ]
-        }
-      ]
-    },
-
-    socialLinks: [
-      { icon: 'github', link: 'https://github.com/sockulags/agent-os' }
-    ],
-
-    footer: {
-      message: 'A personal framework, published in the open.',
-      copyright: 'Copyright © 2026 Lucas Skog'
-    },
-
     search: { provider: 'local' },
-
-    editLink: {
-      pattern: 'https://github.com/sockulags/agent-os/edit/main/docs-site/:path',
-      text: 'Edit this page on GitHub'
-    },
-
-    lastUpdated: {
-      text: 'Last updated',
-      formatOptions: {
-        dateStyle: 'medium',
-        timeStyle: 'short',
-        forceLocale: true
-      }
-    }
-  },
-
-  mermaid: {
-    theme: 'neutral'
+    nav: [{ text: 'v0.21.0', link: '/changelog' }],
+    socialLinks: [{ icon: 'github', link: 'https://github.com/sockulags/agent-os' }],
+    outline: { level: [2, 3], label: 'On this page' },
+    sidebar: [
+      await section('Documentation', [
+        ['Overview', '/', IconHome],
+        ['Getting started', '/guide/getting-started', IconTerminal2],
+        ['Moving to Work', '/guide/migration', IconSwitchHorizontal],
+        ['Choosing a command', '/guide/where-to-start', IconBooks]
+      ]),
+      await section('How Work runs', [
+        ['The work loop', '/guide/the-work-loop', IconRoute],
+        ['Delegation', '/guide/delegation', IconUsers],
+        ['Independent review', '/guide/review', IconGitPullRequest],
+        ['Verification', '/reference/proportional-testing', IconListCheck],
+        ['Evidence and storage', '/reference/work-records', IconFileCheck]
+      ]),
+      await section('Your project', [
+        ['Team setup', '/guide/team-setup', IconUsers],
+        ['Project policy', '/guide/project-policy', IconSettings],
+        ['Global policy', '/guide/global-policy', IconWorld],
+        ['Guard hooks', '/reference/guards', IconShieldCheck],
+        ['Troubleshooting', '/guide/troubleshooting', IconLifebuoy]
+      ]),
+      await section('Reference', [
+        ['All skills', '/skills/', IconPuzzle],
+        ['Concepts', '/guide/what-is-agent-os', IconBooks],
+        ['Glossary', '/guide/glossary', IconVocabulary],
+        ['Plugin manifests', '/reference/plugin-manifests', IconPackage],
+        ['Writing skills', '/reference/writing-skills', IconPencil],
+        ['Evaluations', '/reference/evals', IconFlask],
+        ['Releases', '/reference/release', IconRocket],
+        ['Changelog', '/changelog', IconHistory]
+      ])
+    ]
   }
-}))
+})

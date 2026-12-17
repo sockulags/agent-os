@@ -7,6 +7,13 @@ See [installation](https://sockulags.github.io/agent-os/guide/getting-started) a
 Trust the three hooks under `/hooks` in Codex.
 Use `create-verify-skill` to prepare `.agent-os/verify/verify.md` for a project.
 
+## Project guards
+
+During active runs, [project guards](https://sockulags.github.io/agent-os/reference/guards)
+can protect paths and inspect staged changes for likely credentials. Configure `protectedPaths`
+and `secretScan` in `.agent-os/guards.json`. These checks cover recognized host actions only.
+Keep mandatory checks in CI.
+
 ## Limits
 
 - A file open proves neither comprehension nor correctness. Review the observation behind the claim. An independent review entry records what the agent reported. It cannot certify who reviewed the change.

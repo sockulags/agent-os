@@ -1,5 +1,9 @@
 # Eval results
 
+These are historical measurements. For the retired workflow and its trigger runner, use
+[the 0.20.0 snapshot](https://github.com/sockulags/agent-os/tree/v0.20.0).
+The [current Work evaluation guide](https://sockulags.github.io/agent-os/reference/evals) explains what the active tests cover.
+
 ## Claude trigger matrix for automatic skills (2026-10-17)
 
 Measured 2026-10-17 with `claude plugin eval` on Claude Code 2.1.296 (native Windows x64), model
