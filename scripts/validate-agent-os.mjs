@@ -156,8 +156,11 @@ export function validate(root = path.resolve(scriptDir, '..')) {
   const fail = (code, message) => diagnostics.push({ code, message })
   const docsSkillsRoot = path.join(root, 'docs-site/skills')
   // Each package is a self-contained plugin root; a skill lives in exactly one of them.
+  const released = 'agent-os-work'
+  const local = 'agent-os-work-minimal'
   const packageRoots = {
-    'agent-os-work': path.join(root, 'plugins/agent-os-work'),
+    [released]: path.join(root, 'plugins', released),
+    [local]: path.join(root, 'plugins', local),
   }
   const skillDirs = new Map()
   for (const [packageName, pluginRoot] of Object.entries(packageRoots)) {
@@ -172,7 +175,14 @@ export function validate(root = path.resolve(scriptDir, '..')) {
       skillDirs.set(entry.name, { dir: path.join(packageSkills, entry.name), packageName, pluginRoot })
     }
   }
-  const skillNames = [...skillDirs.keys()].sort()
+  const skillsIn = pkg => [...skillDirs.keys()].filter(name => skillDirs.get(name).packageName === pkg).sort()
+  const skillNames = skillsIn(released)
+  const commands = ['work-minimal', 'check-minimal', 'create-verify-skill-minimal']
+  const localSkills = skillsIn(local)
+  if (commands.some(name => !localSkills.includes(name)) ||
+      localSkills.some(name => !commands.includes(name) && !name.startsWith('minimal-'))) {
+    fail('MINIMAL_SKILLS', 'Keep the local commands and prefix each automatic category with minimal-.')
+  }
   const docsSkillNames = fs.existsSync(docsSkillsRoot)
     ? fs.readdirSync(docsSkillsRoot)
       .filter((name) => name.endsWith('.md') && name !== 'index.md')
@@ -292,8 +302,8 @@ export function validate(root = path.resolve(scriptDir, '..')) {
 
   if (!skillNames.length) fail('SKILL_NONE', 'No skills found.')
 
-  for (const name of skillNames) {
-    const skillFile = path.join(skillDirs.get(name).dir, 'SKILL.md')
+  for (const [name, { dir, packageName }] of skillDirs) {
+    const skillFile = path.join(dir, 'SKILL.md')
     const skillText = read(skillFile)
     const meta = frontmatter(skillText)
     if (!meta) {
@@ -314,9 +324,25 @@ export function validate(root = path.resolve(scriptDir, '..')) {
       fail('SKILL_SIZE', `${name}: SKILL.md has ${skillText.length} characters; keep it under ${SKILL_COMPACTION_CHARS} so it survives compaction.`)
     }
 
+    const invocation = packageName === local && name.startsWith('minimal-') ? 'automatic' : 'manual'
+    const claudeManual = meta['disable-model-invocation'] === 'true'
+    const codexGate = path.join(dir, 'agents/openai.yaml')
+    const normalizedCodexGate = fs.existsSync(codexGate)
+      ? read(codexGate).replace(/\r\n/g, '\n').trim()
+      : ''
+    const codexManual = normalizedCodexGate === 'policy:\n  allow_implicit_invocation: false'
+    if (invocation === 'manual' && (!claudeManual || !codexManual)) {
+      fail('SKILL_MANUAL_GATE', `${name}: both Claude and Codex manual invocation gates are required.`)
+    }
+    const hasClaudeInvocationGate = Object.hasOwn(meta, 'disable-model-invocation')
+    if (invocation === 'automatic' && (hasClaudeInvocationGate || fs.existsSync(codexGate))) {
+      fail('SKILL_AUTOMATIC_GATE', `${name}: automatic skills must not carry manual invocation gates.`)
+    }
+
+    if (packageName === local) continue
     const docFile = path.join(docsSkillsRoot, `${name}.md`)
     if (!fs.existsSync(docFile)) {
-      fail('SKILL_DOC_MISSING', `${name}: docs-site/skills/${name}.md is required.`)
+      fail('SKILL_DOC_MISSING', `${name}: ${path.relative(root, docFile)} is required.`)
       continue
     }
     const docText = read(docFile)
@@ -336,25 +362,10 @@ export function validate(root = path.resolve(scriptDir, '..')) {
       fail('SKILL_DOC_CONTRACT', `${name}: documentation must declare Bucket and Invocation.`)
       continue
     }
-    const [, bucket, invocation] = contract
-    documentedSkills.set(name, { bucket, invocation, summary: docMeta?.summary })
-    const expectedInvocation = 'manual'
-    if (invocation !== expectedInvocation) {
-      fail('SKILL_INVOCATION_CLASS', `${name}: ${bucket} must use ${expectedInvocation} invocation.`)
-    }
-
-    const claudeManual = meta['disable-model-invocation'] === 'true'
-    const codexGate = path.join(skillDirs.get(name).dir, 'agents/openai.yaml')
-    const normalizedCodexGate = fs.existsSync(codexGate)
-      ? read(codexGate).replace(/\r\n/g, '\n').trim()
-      : ''
-    const codexManual = normalizedCodexGate === 'policy:\n  allow_implicit_invocation: false'
-    if (invocation === 'manual' && (!claudeManual || !codexManual)) {
-      fail('SKILL_MANUAL_GATE', `${name}: both Claude and Codex manual invocation gates are required.`)
-    }
-    const hasClaudeInvocationGate = Object.hasOwn(meta, 'disable-model-invocation')
-    if (invocation === 'automatic' && (hasClaudeInvocationGate || fs.existsSync(codexGate))) {
-      fail('SKILL_AUTOMATIC_GATE', `${name}: automatic skills must not carry manual invocation gates.`)
+    const [, bucket, documentedInvocation] = contract
+    documentedSkills.set(name, { bucket, invocation: documentedInvocation, summary: docMeta?.summary })
+    if (documentedInvocation !== invocation) {
+      fail('SKILL_INVOCATION_CLASS', `${name}: ${bucket} must use ${invocation} invocation.`)
     }
   }
 
@@ -400,7 +411,10 @@ export function validate(root = path.resolve(scriptDir, '..')) {
     if (codex.homepage !== codex.interface?.websiteURL) {
       fail('MANIFEST_HOMEPAGE', `${relative}: Codex homepage and interface.websiteURL must match.`)
     }
-    claudeManifest ??= claude
+    if (packageName === released) claudeManifest = claude
+    if (packageName === local && claude.version !== '0.0.0') {
+      fail('MINIMAL_VERSION', 'Keep Work Minimal unversioned for local development (0.0.0).')
+    }
   }
   if (claudeManifest) {
     const config = read(path.join(root, 'docs-site/.vitepress/config.mjs'))
@@ -427,7 +441,7 @@ export function validate(root = path.resolve(scriptDir, '..')) {
       fail('MANIFEST_NPM_BIN', 'npm package must expose the agent-os CLI.')
     }
     if (!Array.isArray(npmManifest.files) || !npmManifest.files.includes('plugins/agent-os-work/') ||
-        npmManifest.files.includes('plugins/')) {
+        npmManifest.files.includes('plugins/') || npmManifest.files.some(file => file.includes(local))) {
       fail('MANIFEST_NPM_PLUGINS', 'The package must select the Work plugin explicitly.')
     }
     if (!fs.existsSync(path.join(root, 'cli/index.mjs'))) {
@@ -484,7 +498,7 @@ export function validate(root = path.resolve(scriptDir, '..')) {
   const claudeMarketplace = json(path.join(root, '.claude-plugin/marketplace.json'), diagnostics, 'MARKETPLACE_CLAUDE_JSON')
   const codexMarketplace = json(path.join(root, '.agents/plugins/marketplace.json'), diagnostics, 'MARKETPLACE_CODEX_JSON')
   const listed = (plugins, source) => JSON.stringify((plugins ?? []).map((plugin) => [plugin?.name, source(plugin)]))
-  const expectedPlugins = JSON.stringify(Object.keys(packageRoots).map((name) => [name, `./plugins/${name}`]))
+  const expectedPlugins = JSON.stringify([[released, `./plugins/${released}`]])
   if (listed(claudeMarketplace?.plugins, (plugin) => plugin?.source) !== expectedPlugins) {
     fail('MARKETPLACE_CLAUDE', 'Claude marketplace must expose only agent-os-work from ./plugins/<name>.')
   }
@@ -496,8 +510,8 @@ export function validate(root = path.resolve(scriptDir, '..')) {
   if (workPolicy !== read(path.join(root, 'plugins/agent-os-work/policy.md')).replace(/\r\n/g, '\n')) {
     fail('WORK_POLICY_PARITY', 'The Work plugin policy must match policy.md.')
   }
-  if (fs.readdirSync(path.join(root, 'plugins')).some(name => name !== 'agent-os-work')) {
-    fail('WORK_ONLY', 'Only the Work plugin can be distributed.')
+  if (fs.readdirSync(path.join(root, 'plugins')).some(name => !Object.hasOwn(packageRoots, name))) {
+    fail('WORK_ONLY', 'Only Work and the checkout-only Work Minimal plugin belong under plugins/.')
   }
 
   const evalManifestFile = path.join(root, 'evals/cases/manifest.json')

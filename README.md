@@ -15,6 +15,12 @@ Ask for a plan and the agent stops at a plan. Ask for a change and it follows th
 For a review of someone else's change, use `/check` or `$check`. The reviewer reports findings first.
 Ordinary messages outside a run leave the Work hooks idle.
 
+## Local development
+
+[Work Minimal](plugins/agent-os-work-minimal/README.md) is the checkout-only alternative under
+development. Try it alongside Work with separate manual commands. The installer, npm package,
+marketplaces and default workflow continue to use Work.
+
 ## Install
 
 Use Node.js 18.18 or newer. Codex and Claude Code do not need to be installed to copy the skills.

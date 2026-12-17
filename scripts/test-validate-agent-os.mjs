@@ -288,6 +288,41 @@ try {
     fs.writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`)
   }, 'EVAL_CASE_POLARITY')
 
+  expectFailure('Claude cannot disable an automatic category', (target) => {
+    rewrite(path.join(target, 'plugins/agent-os-work-minimal/skills/minimal-review/SKILL.md'),
+      text => text.replace('description:', 'disable-model-invocation: true\ndescription:'))
+  }, 'SKILL_AUTOMATIC_GATE')
+
+  expectFailure('Codex cannot disable an automatic category', (target) => {
+    const skills = path.join(target, 'plugins/agent-os-work-minimal/skills')
+    fs.cpSync(path.join(skills, 'work-minimal/agents'), path.join(skills, 'minimal-review/agents'), { recursive: true })
+  }, 'SKILL_AUTOMATIC_GATE')
+
+  expectFailure('a local skill loses explicit invocation', (target) => {
+    fs.unlinkSync(path.join(target, 'plugins/agent-os-work-minimal/skills/work-minimal/agents/openai.yaml'))
+  }, 'SKILL_MANUAL_GATE')
+
+  expectFailure('a local skill shadows a released command', (target) => {
+    const skills = path.join(target, 'plugins/agent-os-work-minimal/skills')
+    fs.renameSync(path.join(skills, 'check-minimal'), path.join(skills, 'check'))
+  }, 'SKILL_DUPLICATE')
+
+  expectFailure('the development plugin enters npm', (target) => {
+    rewrite(path.join(target, 'package.json'), text => {
+      const pkg = JSON.parse(text)
+      pkg.files.push('plugins/agent-os-work-minimal/')
+      return JSON.stringify(pkg)
+    })
+  }, 'MANIFEST_NPM_PLUGINS')
+
+  expectFailure('the development plugin enters the marketplace', (target) => {
+    rewrite(path.join(target, '.claude-plugin/marketplace.json'), text => {
+      const manifest = JSON.parse(text)
+      manifest.plugins.push({ name: 'agent-os-work-minimal', source: './plugins/agent-os-work-minimal' })
+      return JSON.stringify(manifest)
+    })
+  }, 'MARKETPLACE_CLAUDE')
+
   expectFailure('a retired plugin is added back', (target) => {
     fs.mkdirSync(path.join(target, 'plugins', 'retired'))
   }, 'WORK_ONLY')
