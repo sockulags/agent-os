@@ -1,19 +1,24 @@
 ---
 title: Plugin manifests
-description: How one agent-os repository is packaged as two plugins for Claude Code and Codex, and as one npm package.
+description: The Work, Core and Dev plugins and the shared npm installer.
 ---
 
 # Plugin manifests
 
-agent-os ships one repository with two plugin roots, `plugins/agent-os-core` and
-`plugins/agent-os-dev`, and one marketplace per host at the repository root that lists both. Each
-plugin root is self-contained, because a plugin install copies only that directory: a skill in one
-package never links to a file in the other, and the validator fails such a link. agent-os-dev
-requires agent-os-core. Both packages share one version.
+Both host marketplaces list three self-contained plugin roots at the same version.
+The default is `agent-os-work`. For Classic, choose Core alone or install Core and Dev together.
+Work keeps its hook scripts in the plugin root. A direct installation copies them into
+`skills/work/scripts` so they travel with the managed skill.
 
 ```text
-.claude-plugin/marketplace.json        Claude marketplace listing both plugins
-.agents/plugins/marketplace.json       Codex marketplace listing both plugins
+.claude-plugin/marketplace.json        Claude marketplace listing all three plugins
+.agents/plugins/marketplace.json       Codex marketplace listing all three plugins
+plugins/agent-os-work/
+  .claude-plugin/plugin.json
+  .codex-plugin/plugin.json
+  hooks/hooks.json
+  scripts/
+  skills/
 plugins/agent-os-core/
   .claude-plugin/plugin.json
   .codex-plugin/plugin.json
@@ -36,7 +41,7 @@ The Claude Code plugin manifests. The dev manifest looks like this, and the core
 {
   "name": "agent-os-dev",
   "description": "Agent OS development: shape plans, deliver against ground truth, review independently, and guard delivery with hooks. Requires agent-os-core.",
-  "version": "0.19.1",
+  "version": "0.20.0",
   "author": { "name": "Lucas Skog" },
   "homepage": "https://sockulags.github.io/agent-os/",
   "repository": "https://github.com/sockulags/agent-os",
@@ -57,6 +62,7 @@ Makes the repository installable as a marketplace that lists both plugins:
   "name": "agent-os-marketplace",
   "owner": { "name": "Agent OS Maintainers" },
   "plugins": [
+    { "name": "agent-os-work", "source": "./plugins/agent-os-work", "description": "…" },
     { "name": "agent-os-core", "source": "./plugins/agent-os-core", "description": "…" },
     { "name": "agent-os-dev", "source": "./plugins/agent-os-dev", "description": "…" }
   ]
@@ -75,7 +81,7 @@ site.
 ```json
 {
   "name": "agent-os-core",
-  "version": "0.19.1",
+  "version": "0.20.0",
   "homepage": "https://sockulags.github.io/agent-os/",
   "repository": "https://github.com/sockulags/agent-os",
   "skills": "./skills/",
@@ -104,6 +110,12 @@ The Codex-side local marketplace:
   "interface": { "displayName": "Agent OS" },
   "plugins": [
     {
+      "name": "agent-os-work",
+      "source": { "source": "local", "path": "./plugins/agent-os-work" },
+      "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
+      "category": "Engineering"
+    },
+    {
       "name": "agent-os-core",
       "source": { "source": "local", "path": "./plugins/agent-os-core" },
       "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
@@ -121,7 +133,7 @@ The Codex-side local marketplace:
 
 ## `package.json`
 
-The root npm manifest exposes the guided installer as the `agent-os` binary and packages both plugin
+The root npm manifest exposes the guided installer as the `agent-os` binary and packages all three plugin
 roots with the policy source. Direct installation therefore needs neither a repository checkout nor
 a host CLI. The plugin manifests remain available for users who explicitly choose native marketplace
 installation.
@@ -129,7 +141,7 @@ installation.
 ~~~json
 {
   "name": "@sockulags/agent-os",
-  "version": "0.19.1",
+  "version": "0.20.0",
   "type": "module",
   "bin": {
     "agent-os": "./cli/index.mjs"
@@ -160,7 +172,7 @@ new installs record the installed packages and the managed hook integration in s
 or ambiguous managed hook configuration aborts the install before any skill or hook changes.
 
 For development against a clone, Claude can run
-`claude --plugin-dir plugins/agent-os-core --plugin-dir plugins/agent-os-dev`. Codex can register the
+`claude --plugin-dir plugins/agent-os-work`. Codex can register the
 working copy with `codex plugin marketplace add /path/to/agent-os`. A local Codex marketplace is
 already the source, so the updater skips the Git-only marketplace upgrade step and reinstalls the
 plugin directly.

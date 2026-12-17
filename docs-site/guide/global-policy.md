@@ -5,11 +5,17 @@ description: Install and maintain the shared agent-os behavior policy for Claude
 
 # Global policy
 
-`policy.md` in the repository root is the source of truth for how the agent behaves on your machine,
-across every project. It is installed as a managed block into `~/.claude/CLAUDE.md` and
-`~/.codex/AGENTS.md` by [`init-agent-os global`](/skills/init-agent-os).
+The installer syncs a marked block in `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`.
+It leaves surrounding text alone. `--no-policy` skips this step.
 
-You edit `policy.md`. You never edit the installed blocks.
+Work uses the repository’s root `policy.md`. The current request takes precedence over project
+rules, followed by Work instructions inside a run and then the global policy. The agent verifies
+claims, names any gaps and asks before actions such as publishing or deleting data.
+
+## Classic policy
+
+Classic installs use `plugins/agent-os-dev/policy.md`. The remaining sections describe this policy
+and its copy in [init-agent-os](/skills/init-agent-os).
 
 ## Core and development sections
 

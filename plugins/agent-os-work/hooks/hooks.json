@@ -1,0 +1,41 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/gate.mjs\" hook",
+            "timeout": 10,
+            "commandWindows": "powershell.exe -NoProfile -NonInteractive -EncodedCommand JAByAHUAbgBuAGUAcgAgAD0AIABKAG8AaQBuAC0AUABhAHQAaAAgACQAZQBuAHYAOgBQAEwAVQBHAEkATgBfAFIATwBPAFQAIAAnAHMAYwByAGkAcAB0AHMAXABnAGEAdABlAC4AbQBqAHMAJwA7ACAAbgBvAGQAZQAgACQAcgB1AG4AbgBlAHIAIABoAG8AbwBrAA=="
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/gate.mjs\" hook",
+            "timeout": 20,
+            "commandWindows": "powershell.exe -NoProfile -NonInteractive -EncodedCommand JAByAHUAbgBuAGUAcgAgAD0AIABKAG8AaQBuAC0AUABhAHQAaAAgACQAZQBuAHYAOgBQAEwAVQBHAEkATgBfAFIATwBPAFQAIAAnAHMAYwByAGkAcAB0AHMAXABnAGEAdABlAC4AbQBqAHMAJwA7ACAAbgBvAGQAZQAgACQAcgB1AG4AbgBlAHIAIABoAG8AbwBrAA=="
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Agent|Task|Edit|Write|MultiEdit|NotebookEdit|Bash|PowerShell|TaskCreate|TaskUpdate|TodoWrite|apply_patch|shell|exec_command|local_shell|update_plan|mcp__.*update_plan",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/gate.mjs\" hook",
+            "timeout": 10,
+            "commandWindows": "powershell.exe -NoProfile -NonInteractive -EncodedCommand JAByAHUAbgBuAGUAcgAgAD0AIABKAG8AaQBuAC0AUABhAHQAaAAgACQAZQBuAHYAOgBQAEwAVQBHAEkATgBfAFIATwBPAFQAIAAnAHMAYwByAGkAcAB0AHMAXABnAGEAdABlAC4AbQBqAHMAJwA7ACAAbgBvAGQAZQAgACQAcgB1AG4AbgBlAHIAIABoAG8AbwBrAA=="
+          }
+        ]
+      }
+    ]
+  }
+}

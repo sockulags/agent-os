@@ -1,22 +1,33 @@
 ---
 title: Skills overview
-description: The agent-os-core and agent-os-dev skills with their buckets and invocation boundaries.
+description: Work commands and the optional Classic skills for Claude Code and Codex.
 ---
 
 # Skills overview
 
-agent-os ships its skills in two packages. **agent-os-core** holds the skills that help any agent
-work: capturing intent, planning decisions, explaining plainly, keeping scope, proving claims, and
-keeping lessons. **agent-os-dev** holds the skills that need code and Git: shaping delivery units,
-delivering them, reviewing, testing, simplifying, and setting up a repository, plus the hooks that
-enforce them. agent-os-dev requires agent-os-core.
+## Work (default)
 
-Within each package, workflows are invoked by hand, except `check-work`, which is an automatic
-review workflow. Disciplines trigger themselves from the situation, and the meta skill lists what is
-installed.
+Start with [work](/skills/work). The other commands are shortcuts for a single task outside a run.
+All eleven start only when you invoke them. During a run the agent reads the same methods as needed.
 
-To pick a skill from the situation you are in rather than from this list, see
-[Where to start](/guide/where-to-start).
+| Skill | Bucket | Invocation | Purpose |
+|---|---|---|---|
+| [`work`](/skills/work) | workflow | manual | Take a goal through the steps it needs and show the result |
+| [`check`](/skills/check) | workflow | manual | Get independent findings on a specific change |
+| [`create-verify-skill`](/skills/create-verify-skill) | meta | manual | Record how to run and verify this project |
+| [`how`](/skills/how) | workflow | manual | Trace how part of the code works today |
+| [`why`](/skills/why) | workflow | manual | Find recorded reasons for a design decision |
+| [`teach`](/skills/teach) | workflow | manual | Learn one concept through a project example |
+| [`recall`](/skills/recall) | workflow | manual | Reconstruct recent decisions and open work on a topic |
+| [`catch-up`](/skills/catch-up) | workflow | manual | Summarize what changed since your last message |
+| [`personal-mode`](/skills/personal-mode) | meta | manual | Save your working preferences across runs |
+| [`sharpen`](/skills/sharpen) | workflow | manual | Make a request more precise before starting |
+| [`reframe`](/skills/reframe) | workflow | manual | Find domain terms for the problem you are describing |
+
+## Classic
+
+The following skills come with `--package all`. Core can also be installed alone using
+`--package core`. Dev requires Core.
 
 ## The intent chain
 
@@ -91,7 +102,7 @@ described in [Guard hooks](/reference/guards).
 
 Manual skills are opted into explicitly on both platforms. In Claude Code they carry
 `disable-model-invocation: true` in their frontmatter and are typed as `/<skill>` when installed
-directly, or `/agent-os-core:<skill>` and `/agent-os-dev:<skill>` through the plugins. In Codex
+directly, or `/agent-os-work:<skill>`, `/agent-os-core:<skill>` and `/agent-os-dev:<skill>` through the plugins. In Codex
 they carry an `agents/openai.yaml` with `policy.allow_implicit_invocation: false` and are typed as
 `$<skill>`.
 
@@ -102,7 +113,7 @@ or `ci`.
 ## Retirement
 
 A retired skill moves to the repository's root `deprecated/` folder rather than being deleted. That
-folder sits outside both plugin roots, so its contents are never distributed, and a skill re-enters
+folder sits outside the plugin roots, so its contents are never distributed, and a skill re-enters
 a package only by passing the [definition of done](/reference/writing-skills)
 again. `understand-work` became `capture-intent`; `notice-lesson` merged into `record-lesson`; and
 `simplifier`, `simplifier-review`, and `simplifier-audit` merged into `simplify`.

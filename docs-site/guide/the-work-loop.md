@@ -5,6 +5,23 @@ description: Carry a need from intent through spec, plan, delivery, review, and 
 
 # The work loop
 
+## Work (default)
+
+1. Send `/work` or `$work` and describe the result. Add a check if you have one.
+2. The agent reads project instructions and available evidence, then identifies the first step.
+   It asks about missing decisions that affect the outcome.
+3. The agent registers a check it can observe and chooses the right amount of planning and delegation.
+   A request for an explanation or plan ends there.
+4. For implementation, the agent exercises the result and gets independent review where needed.
+   A change in the goal, scope or check requires fresh evidence for the affected work.
+5. Inspect `.agent-os/evidence/<run>/summary.md` for the outcome and unverified steps.
+   See the [evidence controls](https://github.com/sockulags/agent-os/blob/main/plugins/agent-os-work/README.md#manage-local-evidence)
+   for retention, pinning and cleanup.
+
+## Classic work loop
+
+The rest of this page covers the optional `--package all` workflow.
+
 Enter at the lowest step that still has unresolved work, and leave out the steps a small change does
 not need.
 

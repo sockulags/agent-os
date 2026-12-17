@@ -1,16 +1,108 @@
-# agent-os
+# Agent OS
 
-A lightweight agent operating system: Agent Skills shared between Claude Code and Codex, with
-ceremony proportional to the work. It ships as two packages from one source:
+[Documentation](https://sockulags.github.io/agent-os/) · [Work runtime and evidence](plugins/agent-os-work/README.md) · [Migration](plugins/agent-os-work/migration.md)
 
-- **`agent-os-core`** (`plugins/agent-os-core`) holds intent, planning, explanation, scope, evidence,
-  and lesson skills. It is useful for product, documentation, and analysis work as well as code.
-- **`agent-os-dev`** (`plugins/agent-os-dev`) holds delivery, review, testing, simplification, and
-  setup skills plus the hooks that enforce them. It requires `agent-os-core`.
+**Work is the default in 0.20.0.** Start a message with `/work` in Claude Code or `$work` in Codex.
+Describe the outcome. Add why it matters and how you will recognize success if you know.
+The agent reads the project, asks about unresolved decisions and chooses how to plan, deliver,
+review and verify the result.
 
-**Documentation: [sockulags.github.io/agent-os](https://sockulags.github.io/agent-os/)**
+```text
+/work Let support export filtered tickets. Opening the CSV in Excel should show only the rows on screen.
+```
 
-## Skills
+Ask for a plan and the agent stops at a plan. Ask for a change and it follows through to verification.
+For a review of someone else's change, use `/check` or `$check`. The reviewer reports findings first.
+Ordinary messages outside a run leave the Work hooks idle.
+
+## Install
+
+Use Node.js 18.18 or newer. Codex and Claude Code do not need to be installed to copy the skills.
+From the root of a checkout of `main`, run the installer directly.
+
+```bash
+node cli/index.mjs install --platform both --yes
+```
+
+For npm, check the published version first. The following commands use Work once `latest` is
+0.20.0 or newer. For a single host, replace `both` with `codex` or `claude`.
+
+```bash
+npm view @sockulags/agent-os version
+npx @sockulags/agent-os@latest install --platform both --yes
+npx @sockulags/agent-os@latest doctor
+```
+
+Start a new session. In Codex, open `/hooks` and trust the Agent OS hooks after installation
+and after they change. Work registers `UserPromptSubmit`, `PreToolUse` and `Stop`. The first
+opens a run when the command leads the prompt. The others guard edits and check the evidence
+before the agent finishes. The host must actually run the hooks for these checks to apply.
+
+## Prepare a project
+
+Run `/create-verify-skill` in Claude Code or `$create-verify-skill` in Codex once for a project.
+The agent exercises the real user flow and writes the tested steps to `.agent-os/verify/verify.md`.
+Review and commit that file for the next person. If the project already has it, check that the
+instructions still work. Video capture uses the separate [agent-video](https://github.com/sockulags/video) tool.
+
+## Update or switch
+
+A direct `update` keeps the installed choice. To switch from Classic to Work, use the same
+host and scope as the existing install. With a checkout, replace `npx @sockulags/agent-os@latest`
+in these commands with `node cli/index.mjs`.
+
+```bash
+npx @sockulags/agent-os@latest update --platform both --package work --dry-run
+npx @sockulags/agent-os@latest update --platform both --package work --yes
+```
+
+The installer replaces managed skills, hooks and the managed global policy block. It preserves
+unrelated entries and stops on a conflicting personal skill. Use `--no-policy` to leave global
+instructions alone. Check project rules that still reference Classic skills. If the hosts use
+different packages, update them separately or choose the target with `--package`.
+
+- `--package work` installs the standalone Work plugin and its ten companion commands.
+- `--package all` selects the Classic pair, Core and Dev, including quality and guard hooks.
+- `--package core` selects Classic Core only, without hooks.
+
+Use the same update command with the desired package to switch back. Finish any active run first.
+If you used the local beta, [remove the trial installation](https://github.com/sockulags/agent-os/blob/main/plugins/agent-os-work/migration.md)
+before switching. Keep your project verification file and run evidence.
+
+## Native plugins
+
+Choose one installation method per host. For native installations add `--method plugin` and install the
+host CLI first. Native commands default to Work even on update, so pass `--package all` or
+`--package core` explicitly to stay on Classic. Check the host plugin list and remove any remaining
+alternative before starting a new session.
+
+```bash
+npx @sockulags/agent-os@latest install --platform claude --method plugin --package work
+npx @sockulags/agent-os@latest install --platform codex --method plugin --package work
+```
+
+Use `/agent-os-work:work` with the Claude plugin and `$work` with Codex. The plugin is
+`agent-os-work@agent-os-marketplace` in Claude Code and `agent-os-work@agent-os` in Codex.
+
+## Work skills
+
+| Skill | Bucket | Invocation | Purpose |
+|---|---|---|---|
+| `work` | workflow | manual | Take a goal through the steps it needs and show the result |
+| `check` | workflow | manual | Get independent findings on a specific change |
+| `create-verify-skill` | meta | manual | Record how to run and verify this project |
+| `how` | workflow | manual | Trace how part of the code works today |
+| `why` | workflow | manual | Find recorded reasons for a design decision |
+| `teach` | workflow | manual | Learn one concept through a project example |
+| `recall` | workflow | manual | Reconstruct recent decisions and open work on a topic |
+| `catch-up` | workflow | manual | Summarize what changed since your last message |
+| `personal-mode` | meta | manual | Save your working preferences across runs |
+| `sharpen` | workflow | manual | Make a request more precise before starting |
+| `reframe` | workflow | manual | Find domain terms for the problem you are describing |
+
+## Classic skills
+
+Choose `--package all` for these staged workflows. Dev requires Core.
 
 Most work lives in tracker issues: `shape-work` writes each delivery unit as an issue that holds its
 whole contract, even for a bug with a known fix, so every change can be traced. Only an initiative, work that several pull
@@ -51,47 +143,10 @@ truth, and `plan.md` for delivery units. See the
 Manual skills carry `disable-model-invocation: true` (Claude) and `agents/openai.yaml` with
 `policy.allow_implicit_invocation: false` (Codex). Automatic skills carry neither gate; their
 descriptions define when they trigger, and they may still be explicitly named. Retired skills move to
-root `deprecated/`, outside both plugin roots, so they are never distributed. The maintainer doctrine
+root `deprecated/`, outside the plugin roots, so they are never distributed. The maintainer doctrine
 for writing skills lives in `.agents/skills/writing-skills` and is not distributed either.
 
-## Install
-
-### Guided npm installer
-
-The recommended setup is a guided command that asks which host skill directories to configure,
-which packages to install, and whether to sync the shared global policy:
-
-~~~bash
-npx @sockulags/agent-os install
-~~~
-
-It supports Codex, Claude Code, or both without requiring either host CLI. By default it copies the
-skills of both packages into the selected user-level directories (`~/.codex/skills` and/or
-`~/.claude/skills`). For a non-interactive install, make the choices explicit:
-
-~~~bash
-npx @sockulags/agent-os install --platform both --scope user --yes
-npx @sockulags/agent-os install --platform claude --package core --yes
-~~~
-
-`--package all` (the default) installs core and dev; `--package core` installs only the core skills,
-adds no hooks, and installs the global policy without its development section.
-
-To refresh an existing installation:
-
-~~~bash
-npx @sockulags/agent-os update
-npx @sockulags/agent-os update --platform codex --no-policy
-~~~
-
-Updates replace only skill directories recorded in `.agent-os-install.json` and preserve unrelated
-skills. Retired skills recorded there are removed. Use `--scope project` to install into the current
-project's skill directories. The first command always downloads the current npm CLI; use
-`npx @sockulags/agent-os@latest update` to force the newest published installer.
-
-Direct Claude skills appear as `/<skill>` and direct Codex skills as `$<skill>`.
-
-### Hooks
+### Classic hooks
 
 With agent-os-dev, the installer adds three hooks to the host configuration and leaves your other
 hooks alone: `~/.claude/settings.json` or `<project>/.claude/settings.json` for Claude Code, and
@@ -119,42 +174,20 @@ uninstall command yet.
 
 ### Doctor and lint-intents
 
-`npx @sockulags/agent-os@latest doctor` is a read-only report of every installed version and package,
-retired or missing skills, duplicate direct and plugin installs, an old single `agent-os` plugin that
-must be replaced by `agent-os-core` and `agent-os-dev`, the global policy blocks (each carries an
-`<!-- agent-os version X -->` line), and the hooks, with the command that fixes each difference. Run
-inside a repository that `init-agent-os` set up, it also warns when `.agent-os/workflow.md` is
-missing, has no routes, or is not pointed to by the project policy.
-Team update, migration, governance, and removal steps are in the
-[team setup guide](https://sockulags.github.io/agent-os/guide/team-setup).
+Run `npx @sockulags/agent-os@latest doctor` to check versions, policy, hooks and managed skills.
+Use `--offline` to skip the npm version lookup.
 
 `npx @sockulags/agent-os lint-intents` checks `intents/<id>/` files: frontmatter, statuses,
 `built_on` revisions, unit lines, and unique ids. Stale specs and plans are warnings, or errors with
 `--strict`. With `--base <ref>` it also fails when an accepted file's text changed without a higher
 `rev`; `--allow-unchanged-rev` accepts a pure wording fix.
 
-### Plugins
-
-Native marketplace installation remains available with `--method plugin`. It requires the selected
-host CLI and installs `agent-os-core` and `agent-os-dev` (or only core with `--package core`). Claude
-plugin skills appear as `/agent-os-core:<skill>` and `/agent-os-dev:<skill>`; Codex plugin skills
-remain `$<skill>`.
-
-For development against this clone, Claude can use `claude --plugin-dir plugins/agent-os-core
---plugin-dir plugins/agent-os-dev`, and Codex can register the local `.agents/plugins/marketplace.json`
-marketplace.
-
 ## Release routine
 
-1. Run `node scripts/validate-agent-os.mjs`, `npm test`, its red-case suite, and `npm run test:evals`.
-2. Bump `version` in both packages' `.claude-plugin/plugin.json` and `.codex-plugin/plugin.json`
-   under `plugins/`, and in `package.json`.
-3. Add a dedicated changelog heading, commit and push, merge the green pull request to `main`, and
-   create the matching tag before publishing. Never publish npm from a dirty worktree.
-4. Pack the npm artifact and verify a clean direct install for both hosts, then publish it.
-5. Create the non-draft GitHub Release, confirm the newest stable release is marked `Latest`, wait
-   for Validate and Docs/Pages on current `main`, and run `node scripts/verify-release.mjs <version>`.
-   A release is incomplete until source, npm, GitHub, changelog, and live docs all pass that gate.
+Keep the three plugin versions, npm, docs and changelog in sync. Run the checks in
+[AGENTS.md](AGENTS.md), including a packed install. Merge the reviewed release commit into
+main before creating a stable GitHub Release. Its workflow publishes to npm with OIDC.
+Verify the release with `node scripts/verify-release.mjs <version>`.
 
 ## Documentation site
 
@@ -192,9 +225,6 @@ installation, and rollback:
 
 ## Global policy
 
-`policy.md` is the source of truth. The npm installer and `init-agent-os global` install it as a
-managed block (`<!-- BEGIN/END AGENT OS -->`) in `~/.claude/CLAUDE.md` and
-`~/.codex/AGENTS.md`. Edit `policy.md`, never the installed blocks. Everything above its
-`## Development workflows` heading is the core policy; that section is installed only with
-agent-os-dev. `plugins/agent-os-dev/skills/init-agent-os/policy.md` is a copy that the validator keeps
-identical, so a plugin install can find the source.
+`policy.md` is the Work policy. Its copy in `plugins/agent-os-work/` is checked for parity.
+Classic uses `plugins/agent-os-dev/policy.md` and its checked copy in the `init-agent-os` skill.
+The installer manages one marked block per global instruction file and leaves surrounding rules alone.
