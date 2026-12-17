@@ -1,7 +1,7 @@
 {
   "name": "agent-os-work",
   "description": "Agent OS Work for Claude Code and Codex. Start with one goal and get a verified result, an independent review when needed and evidence you can inspect.",
-  "version": "0.20.0",
+  "version": "0.21.0",
   "skills": "./skills/",
   "interface": {
     "displayName": "Agent OS Work",

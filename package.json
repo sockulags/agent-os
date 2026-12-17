@@ -1,21 +1,26 @@
 {
   "name": "@sockulags/agent-os",
-  "version": "0.20.0",
+  "version": "0.21.0",
   "description": "Agent OS Work for Claude Code and Codex. Start with one goal and get a verified result, an independent review when needed and evidence you can inspect.",
   "type": "module",
   "bin": {
     "agent-os": "./cli/index.mjs"
   },
   "files": [
-    "cli/",
-    "plugins/",
+    "cli/index.mjs",
+    "cli/doctor.mjs",
+    "cli/policy.mjs",
+    "plugins/agent-os-work/",
+    "!plugins/agent-os-work/scripts/*.test.mjs",
+    "!plugins/agent-os-work/scripts/gate-fixture.mjs",
+    "!plugins/agent-os-work/evals/",
     "policy.md"
   ],
   "engines": {
     "node": ">=18.18"
   },
   "scripts": {
-    "test": "node --test cli/index.test.mjs cli/work.test.mjs plugins/agent-os-dev/skills/quality-ratchet/scripts/quality-delta.test.mjs plugins/agent-os-dev/skills/quality-ratchet/scripts/project-controls.test.mjs plugins/agent-os-dev/skills/quality-ratchet/scripts/analyzers.test.mjs plugins/agent-os-dev/skills/quality-ratchet/scripts/guards.test.mjs plugins/agent-os-dev/skills/quality-ratchet/scripts/intent-files.test.mjs plugins/agent-os-dev/skills/simplify/scripts/audit-evidence.test.mjs plugins/agent-os-dev/skills/design-work/scripts/render-sketch.test.mjs && npm run test:work",
+    "test": "node --test cli/index.test.mjs cli/work.test.mjs && npm run test:work",
     "test:evals": "node scripts/test-eval-agent-behavior.mjs",
     "validate": "node scripts/validate-agent-os.mjs",
     "verify:release": "node scripts/verify-release.mjs",

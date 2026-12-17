@@ -7,18 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
-import {
-  HOOK_TIMEOUT_SECONDS,
-  QUALITY_HOOK_MARKER
-} from '../plugins/agent-os-dev/skills/quality-ratchet/scripts/quality-delta.mjs'
-import { GUARDS_HOOK_MARKER } from '../plugins/agent-os-dev/skills/quality-ratchet/scripts/guards.mjs'
-import { lintIntents } from '../plugins/agent-os-dev/skills/quality-ratchet/scripts/intent-files.mjs'
-import {
-  composePolicy,
-  planPolicyUpdate,
-  policyBlockVersion,
-  policyTargets
-} from '../plugins/agent-os-dev/skills/init-agent-os/scripts/policy-block.mjs'
+import { planPolicyUpdate, policyBlockVersion, policyTargets } from './policy.mjs'
 import { collectDoctorReport, formatDoctorReport, latestPublishedVersion } from './doctor.mjs'
 
 export { planPolicyUpdate, policyBlockVersion }
@@ -31,46 +20,21 @@ export const VERSION = packageJson.version
 export const PACKAGE_NAME = packageJson.name
 export const MARKETPLACE_SOURCE = 'sockulags/agent-os'
 export const INSTALL_MANIFEST = '.agent-os-install.json'
-export const QUALITY_HOOK_EVENT = 'Stop'
 // Codex records hook trust against each hook's hash and skips new or changed hooks until trusted.
 export const CODEX_HOOK_TRUST_NOTICE = 'Codex skips new or changed hooks until you trust them: open Codex, run /hooks, and trust the Agent OS hooks for the selected package.'
 
 const PLATFORM_VALUES = ['claude', 'codex', 'both']
 const METHOD_VALUES = ['direct', 'plugin']
 const SCOPE_VALUES = ['user', 'project', 'local']
-const PACKAGE_VALUES = ['work', 'core', 'all']
-
-// Each package is a plugin root in this repository; a direct install copies their skills side by side.
-export const PACKAGES = Object.freeze({
-  work: Object.freeze({ plugin: 'agent-os-work', skills: path.join('plugins', 'agent-os-work', 'skills') }),
-  core: Object.freeze({ plugin: 'agent-os-core', skills: path.join('plugins', 'agent-os-core', 'skills') }),
-  dev: Object.freeze({ plugin: 'agent-os-dev', skills: path.join('plugins', 'agent-os-dev', 'skills') })
-})
-
-export function selectedPackages(value = 'work') {
-  if (value === 'work') return ['work']
-  return value === 'core' ? ['core'] : ['core', 'dev']
-}
-
-// Classic Dev owns the quality and guard hooks.
-export const PRE_TOOL_USE_MATCHER = 'Edit|Write|MultiEdit|NotebookEdit|Bash|apply_patch|shell|exec_command|local_shell'
-export function managedHookEntries(skillsRoot, nodePath = process.execPath) {
-  const scripts = path.join(skillsRoot, 'quality-ratchet', 'scripts')
-  const guards = buildManagedHookCommand(path.join(scripts, 'guards.mjs'), nodePath, GUARDS_HOOK_MARKER)
-  return [
-    { event: 'Stop', marker: QUALITY_HOOK_MARKER, command: buildManagedHookCommand(path.join(scripts, 'quality-delta.mjs'), nodePath) },
-    { event: 'SessionStart', marker: GUARDS_HOOK_MARKER, command: guards },
-    { event: 'PreToolUse', marker: GUARDS_HOOK_MARKER, command: guards, matcher: PRE_TOOL_USE_MATCHER }
-  ]
-}
-
-const pluginCommands = (verb, packages, marketplace, extra = []) =>
-  packages.map((name) => ['plugin', verb, PACKAGES[name].plugin + '@' + marketplace, ...extra])
-function alternativePlugins(packages, command) {
-  const names = Object.keys(PACKAGES).filter((key) => !packages.includes(key)).map((key) => PACKAGES[key].plugin)
-  if (command === 'update') names.push('agent-os')
-  return names
-}
+const WORK = 'agent-os-work'
+const WORK_MARKER = '--agent-os-hook=work'
+const HOOK_TIMEOUT_SECONDS = 10
+const oldPlugins = ['agent-os-dev', 'agent-os-core', 'agent-os']
+const retiredHooks = [
+  { event: 'Stop', marker: '--agent-os-hook=quality-ratchet', remove: true },
+  { event: 'SessionStart', marker: '--agent-os-hook=guards', remove: true },
+  { event: 'PreToolUse', marker: '--agent-os-hook=guards', remove: true }
+]
 
 const PLUGIN_VERB_LABEL = Object.freeze({ install: 'Installing ', add: 'Installing ', update: 'Updating ' })
 
@@ -81,10 +45,8 @@ export const PLATFORM_CONFIG = Object.freeze({
     marketplace: 'agent-os-marketplace',
     installArgs: ['plugin', 'marketplace', 'add', MARKETPLACE_SOURCE],
     refreshArgs: ['plugin', 'marketplace', 'update', 'agent-os-marketplace'],
-    pluginArgs: (scope, packages = ['work'], command = 'install') => [
-      ...pluginCommands('install', packages, 'agent-os-marketplace', ['--scope', scope]),
-      ...(command === 'update' ? pluginCommands('update', packages, 'agent-os-marketplace', ['--scope', scope]) : [])
-    ],
+    pluginArgs: (scope, command) => (command === 'update' ? ['install', 'update'] : ['install'])
+      .map(verb => ['plugin', verb, WORK + '@agent-os-marketplace', '--scope', scope]),
     nextStep: 'Restart Claude Code or run /reload-plugins.'
   }),
   codex: Object.freeze({
@@ -93,22 +55,14 @@ export const PLATFORM_CONFIG = Object.freeze({
     marketplace: 'agent-os',
     installArgs: ['plugin', 'marketplace', 'add', MARKETPLACE_SOURCE],
     refreshArgs: ['plugin', 'marketplace', 'upgrade', 'agent-os'],
-    pluginArgs: (scope, packages = ['work']) => pluginCommands('add', packages, 'agent-os'),
+    pluginArgs: () => [['plugin', 'add', WORK + '@agent-os']],
     nextStep: 'Start a new Codex session so the refreshed plugins are loaded. ' + CODEX_HOOK_TRUST_NOTICE
   })
 })
 
-// init-agent-os ships in agent-os-dev, so a core-only install has no setup step to point at.
-function setupNextStep(platform, method, command, packages) {
-  if (packages.includes('work')) {
-    const invoke = platform === 'codex' ? '$work' : method === 'plugin' ? '/agent-os-work:work' : '/work'
-    return 'Start with ' + invoke + ' followed by your goal. Use create-verify-skill once per project to record how to test it.\n'
-  }
-  if (!packages.includes('dev')) return ''
-  const invoke = platform === 'codex' ? '$init-agent-os' : method === 'plugin' ? '/agent-os-dev:init-agent-os' : '/init-agent-os'
-  return command === 'update'
-    ? 'To see what is new for a repository, run ' + invoke + ' in it.\n'
-    : 'Next: run ' + invoke + ' global once for your personal preferences, then ' + invoke + ' in each repository you work in.\n'
+function setupNextStep(platform, method) {
+  const invoke = platform === 'codex' ? '$work' : method === 'plugin' ? '/agent-os-work:work' : '/work'
+  return 'Start with ' + invoke + ' followed by your goal. Use create-verify-skill once per project to record how to test it.\n'
 }
 
 export class CliError extends Error {}
@@ -146,8 +100,8 @@ function normalizeScope(value) {
 
 function normalizePackage(value) {
   const normalized = value.toLowerCase()
-  if (!PACKAGE_VALUES.includes(normalized)) {
-    throw new CliError('Package must be work, core or all.')
+  if (normalized !== 'work') {
+    throw new CliError('Only Work ships in this version. Use --package work to migrate or pin @sockulags/agent-os@0.19.1 for a Classic direct install.')
   }
   return normalized
 }
@@ -156,7 +110,7 @@ function quoteCommandArg(value) {
   return '"' + String(value).replaceAll('"', '\\"') + '"'
 }
 
-export function buildManagedHookCommand(scriptPath, nodePath = process.execPath, marker = QUALITY_HOOK_MARKER) {
+export function buildManagedHookCommand(scriptPath, nodePath = process.execPath, marker = WORK_MARKER) {
   return [quoteCommandArg(nodePath), quoteCommandArg(scriptPath), 'hook', marker].join(' ')
 }
 
@@ -183,7 +137,7 @@ export function parseArgs(argv) {
 
   if (result.command === 'upgrade') result.command = 'update'
   if (!['install', 'update', 'doctor', 'help'].includes(result.command)) {
-    throw new CliError('Unknown command "' + result.command + '". Use install, update, doctor, or lint-intents.')
+    throw new CliError('Unknown command "' + result.command + '". Use install, update or doctor.')
   }
 
   while (index < argv.length) {
@@ -274,7 +228,7 @@ export function hookConfigPath(platform, scope, {
 
 export function buildPlan(options, pathOptions = {}) {
   const { command, platform, method = 'direct', scope = 'user', policy = true } = options
-  const packages = selectedPackages(options.package ?? installedPackage(options, pathOptions))
+  checkMigration({ ...options, scope, method }, pathOptions)
   const steps = []
   for (const name of selectedPlatforms(platform)) {
     const config = PLATFORM_CONFIG[name]
@@ -286,18 +240,14 @@ export function buildPlan(options, pathOptions = {}) {
         command: 'filesystem',
         args: [root],
         description: (command === 'update' ? 'Update' : 'Install') +
-          ' Agent OS managed skills (' + packages.map((key) => PACKAGES[key].plugin).join(', ') + ') for ' + config.label + '.'
+          ' Agent OS managed skills (agent-os-work) for ' + config.label + '.'
       })
       steps.push({
         platform: name,
         kind: 'install-hooks',
         command: 'filesystem',
         args: [hookConfigPath(name, scope, pathOptions)],
-        description: packages.includes('work')
-          ? 'Merge the Work UserPromptSubmit, PreToolUse and Stop hooks into the ' + config.label + ' configuration.'
-          : packages.includes('dev')
-          ? 'Merge the Agent OS Stop, SessionStart, and PreToolUse hooks into the ' + config.label + ' configuration.'
-          : 'Remove any Agent OS hooks from the ' + config.label + ' configuration; agent-os-core has none.'
+        description: 'Merge the Work UserPromptSubmit, PreToolUse and Stop hooks into the ' + config.label + ' configuration.'
       })
       continue
     }
@@ -325,7 +275,7 @@ export function buildPlan(options, pathOptions = {}) {
         description: 'Refresh the Agent OS Git marketplace when applicable.'
       })
     }
-    for (const args of config.pluginArgs(scope, packages, command)) {
+    for (const args of config.pluginArgs(scope, command)) {
       steps.push({
         platform: name,
         kind: args[1] === 'update' ? 'update-plugin' : 'install-plugin',
@@ -340,8 +290,8 @@ export function buildPlan(options, pathOptions = {}) {
               : 'Install the current Agent OS plugin snapshot.'
       })
     }
-    if (name === 'claude') {
-      for (const plugin of alternativePlugins(packages, command)) {
+    if (name === 'claude' && options.package === 'work') {
+      for (const plugin of oldPlugins) {
         steps.push({
           platform: name, kind: 'remove-alternative', command: config.command,
           args: ['plugin', 'uninstall', plugin + '@' + config.marketplace, '--scope', scope],
@@ -504,40 +454,17 @@ export async function resolveOptions(parsed, {
       : true
   }
 
-  let pkg = parsed.package
-  // A direct update reads the installed packages from the manifest.
-  if (!pkg && parsed.command !== 'update') {
-    pkg = interactive && !parsed.yes
-      ? await choose('Which Agent OS packages should be installed?', [
-        { value: 'work', label: 'Work (default, one command from goal to evidence)' },
-        { value: 'all', label: 'Classic core and dev (plan, shape and deliver)' },
-        { value: 'core', label: 'Core only (intent, planning, and evidence disciplines without code delivery)' }
-      ], dependencies)
-      : 'work'
-  }
-
-  return { ...parsed, platform, method, scope, policy, package: pkg }
+  return { ...parsed, platform, method, scope, policy }
 }
 
-function packagedPolicyPath(pkg = 'work') {
-  if (pkg !== 'work') return path.join(packageRoot, 'plugins', 'agent-os-dev', 'policy.md')
-  return path.join(packageRoot, 'policy.md')
-}
+const policyPath = path.join(packageRoot, 'policy.md')
 
-// Returns [{ name, dir, package }] for the selected packages, sorted by skill name.
-export function listPackagedSkills(packages = ['work'], fsImpl = fs, root = packageRoot) {
-  const skills = []
-  for (const key of packages) {
-    const sourceRoot = path.join(root, PACKAGES[key].skills)
-    if (!fsImpl.existsSync(sourceRoot)) {
-      throw new CliError('Packaged skills directory is missing: ' + sourceRoot)
-    }
-    for (const entry of fsImpl.readdirSync(sourceRoot, { withFileTypes: true })) {
-      if (entry.isDirectory() && fsImpl.existsSync(path.join(sourceRoot, entry.name, 'SKILL.md'))) {
-        skills.push({ name: entry.name, dir: path.join(sourceRoot, entry.name), package: key })
-      }
-    }
-  }
+export function listPackagedSkills(fsImpl = fs, root = packageRoot) {
+  const sourceRoot = path.join(root, 'plugins', WORK, 'skills')
+  if (!fsImpl.existsSync(sourceRoot)) throw new CliError('Packaged skills directory is missing: ' + sourceRoot)
+  const skills = fsImpl.readdirSync(sourceRoot, { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && fsImpl.existsSync(path.join(sourceRoot, entry.name, 'SKILL.md')))
+    .map(entry => ({ name: entry.name, dir: path.join(sourceRoot, entry.name) }))
   if (skills.length === 0) throw new CliError('No packaged skills were found in ' + root)
   return skills.sort((left, right) => left.name.localeCompare(right.name))
 }
@@ -678,6 +605,9 @@ function readInstallManifest(root, fsImpl = fs) {
       ![1, 2].includes(manifest.schemaVersion ?? 1)) {
     throw new CliError('Refusing to use an unrecognized install manifest at ' + manifestPath)
   }
+  if (manifest.skills.some(name => typeof name !== 'string' || !/^[a-z0-9][a-z0-9-]*$/.test(name))) {
+    throw new CliError('Invalid managed skill name in ' + manifestPath)
+  }
   return manifest
 }
 
@@ -690,20 +620,17 @@ function directTargets(options, { homeDir, cwd }) {
   }))
 }
 
-const WORK_MARKER = '--agent-os-hook=work'
 // Use the same event filters and timeouts as the native plugin.
 const workHooks = JSON.parse(fs.readFileSync(path.join(packageRoot, 'plugins', 'agent-os-work', 'hooks', 'hooks.json'), 'utf8')).hooks
 const workEvents = Object.keys(workHooks)
 function prepareHookPlans(options, { homeDir, cwd, fsImpl = fs }) {
-  const packages = selectedPackages(options.package)
-  const dev = packages.includes('dev')
   return directTargets(options, { homeDir, cwd }).map((target) => {
     const runner = path.join(target.root, 'work', 'scripts', 'gate.mjs')
     const command = buildManagedHookCommand(runner, process.execPath, WORK_MARKER)
     const entries = [
-      ...managedHookEntries(target.root).map((entry) => (dev ? entry : { ...entry, remove: true })),
+      ...retiredHooks,
       ...workEvents.map((event) => ({
-        event, command, marker: WORK_MARKER, remove: !packages.includes('work'),
+        event, command, marker: WORK_MARKER,
         matcher: workHooks[event][0].matcher, timeout: workHooks[event][0].hooks[0].timeout
       }))
     ]
@@ -712,7 +639,7 @@ function prepareHookPlans(options, { homeDir, cwd, fsImpl = fs }) {
       : ''
     return {
       ...target,
-      command: dev ? entries[0].command : command,
+      command,
       ...planManagedHooks(current, entries, target.hookPath)
     }
   })
@@ -778,7 +705,7 @@ function preflightDirectTarget(target, skillNames, fsImpl = fs) {
   return manifest
 }
 
-function replaceManagedSkills(target, sources, skillNames, previousManifest, fsImpl = fs, packages = ['work']) {
+function replaceManagedSkills(target, sources, skillNames, previousManifest, fsImpl = fs) {
   fsImpl.mkdirSync(target.root, { recursive: true })
   const token = randomUUID()
   const stageRoot = path.join(target.root, '.agent-os-stage-' + token)
@@ -799,17 +726,11 @@ function replaceManagedSkills(target, sources, skillNames, previousManifest, fsI
       fsImpl.cpSync(sources[name], path.join(stageRoot, name), { recursive: true })
     }
     // A direct install copies skill folders, so include the plugin runtime in the Work skill.
-    if (packages.includes('work')) {
-      const runtime = path.resolve(sources.work, '..', '..', 'scripts')
-      const installed = path.join(stageRoot, 'work', 'scripts')
-      fsImpl.cpSync(runtime, installed, { recursive: true, filter: (file) =>
-        !file.endsWith('.test.mjs') && !['gate-fixture.mjs', 'lint-contract.mjs'].includes(path.basename(file)) })
-      if (!fsImpl.existsSync(path.join(installed, 'gate.mjs'))) throw new CliError('Work runner is missing.')
-    }
-    const policySource = packagedPolicyPath('all')
-    if (skillNames.includes('init-agent-os') && fsImpl.existsSync(policySource)) {
-      fsImpl.copyFileSync(policySource, path.join(stageRoot, 'init-agent-os', 'policy.md'))
-    }
+    const runtime = path.resolve(sources.work, '..', '..', 'scripts')
+    const installedScripts = path.join(stageRoot, 'work', 'scripts')
+    fsImpl.cpSync(runtime, installedScripts, { recursive: true, filter: (file) =>
+      !file.endsWith('.test.mjs') && !['gate-fixture.mjs', 'lint-contract.mjs'].includes(path.basename(file)) })
+    if (!fsImpl.existsSync(path.join(installedScripts, 'gate.mjs'))) throw new CliError('Work runner is missing.')
 
     if (namesToBackup.length > 0) fsImpl.mkdirSync(backupRoot, { recursive: true })
     for (const name of namesToBackup) {
@@ -829,19 +750,8 @@ function replaceManagedSkills(target, sources, skillNames, previousManifest, fsI
       platform: target.platform,
       scope: target.scope,
       skills: skillNames,
-      packages: packages.map((key) => PACKAGES[key].plugin),
-      integrations: packages.includes('work')
-        ? { hooks: { configPath: target.hookPath, events: workEvents, marker: WORK_MARKER } }
-        : packages.includes('dev')
-        ? {
-            hooks: {
-              configPath: target.hookPath,
-              event: QUALITY_HOOK_EVENT,
-              marker: QUALITY_HOOK_MARKER,
-              guards: { events: ['SessionStart', 'PreToolUse'], marker: GUARDS_HOOK_MARKER }
-            }
-          }
-        : {}
+      packages: [WORK],
+      integrations: { hooks: { configPath: target.hookPath, events: workEvents, marker: WORK_MARKER } }
     }
     writeFileAtomic(manifestPath, JSON.stringify(manifest, null, 2) + '\n', fsImpl)
   } catch (error) {
@@ -871,13 +781,12 @@ function prepareDirectInstall(options, {
   cwd,
   sourceRoot
 }) {
-  const packages = selectedPackages(options.package ?? 'work')
-  const skills = listPackagedSkills(packages, fsImpl, sourceRoot)
+  const skills = listPackagedSkills(fsImpl, sourceRoot)
   const skillNames = skills.map((skill) => skill.name)
   const sources = Object.fromEntries(skills.map((skill) => [skill.name, skill.dir]))
   const targets = directTargets(options, { homeDir, cwd })
   const manifests = targets.map((target) => preflightDirectTarget(target, skillNames, fsImpl))
-  return { skillNames, targets, manifests, sources, packages }
+  return { skillNames, targets, manifests, sources }
 }
 
 function prepareManagedSkillRollback(plan, fsImpl = fs) {
@@ -953,9 +862,9 @@ function applyDirectInstall(options, plan, {
     output.write('\n[' + config.label + ']\n')
     output.write((options.command === 'update' ? 'Updating' : 'Installing') +
       ' ' + plan.skillNames.length + ' managed skills in ' + target.root + '...\n')
-    replaceManagedSkills(target, plan.sources, plan.skillNames, plan.manifests[index], fsImpl, plan.packages)
+    replaceManagedSkills(target, plan.sources, plan.skillNames, plan.manifests[index], fsImpl)
     output.write('Done. Start a new ' + config.label + ' session to load the skills.\n')
-    output.write(setupNextStep(target.platform, 'direct', options.command, plan.packages))
+    output.write(setupNextStep(target.platform, 'direct'))
   })
 }
 
@@ -996,7 +905,6 @@ function executePlugin(options, { output, execute, exists }) {
       output.write('Agent OS marketplace is already registered.\n')
     }
 
-    const packages = selectedPackages(options.package)
     if (options.command === 'update') {
       let sourceType = null
       if (name === 'codex' && registered) {
@@ -1022,27 +930,26 @@ function executePlugin(options, { output, execute, exists }) {
       }
     }
 
-    for (const pluginArgs of config.pluginArgs(options.scope, packages, options.command)) {
+    for (const pluginArgs of config.pluginArgs(options.scope, options.command)) {
       output.write(PLUGIN_VERB_LABEL[pluginArgs[1]] + pluginArgs[2] + '...\n')
       assertSuccess(execute(config.command, pluginArgs), config.command, pluginArgs)
     }
     // Keep an existing plugin usable until its replacement has installed successfully.
-    const stale = alternativePlugins(packages, options.command)
-    if (name === 'claude') {
-      for (const plugin of stale) {
+    if (name === 'claude' && options.package === 'work') {
+      for (const plugin of oldPlugins) {
         const args = ['plugin', 'uninstall', plugin + '@' + config.marketplace, '--scope', options.scope]
         if (execute(config.command, args, { capture: true }).status === 0) output.write('Removed ' + plugin + '.\n')
       }
-    } else {
-      output.write('In /plugins remove any earlier alternative installation (' + stale.join(', ') + ') if present.\n')
+    } else if (name === 'codex' && options.package === 'work') {
+      output.write('Remove any remaining Classic plugins in /plugins before starting Work.\n')
     }
     output.write('Done. ' + config.nextStep + '\n')
-    output.write(setupNextStep(name, 'plugin', options.command, packages))
+    output.write(setupNextStep(name, 'plugin'))
   }
 }
 
-function preparePolicyPlans({ fsImpl, homeDir, policyFile, platform, dev = true }) {
-  const policy = composePolicy(fsImpl.readFileSync(policyFile, 'utf8'), { dev })
+function preparePolicyPlans({ fsImpl, homeDir, policyFile, platform }) {
+  const policy = fsImpl.readFileSync(policyFile, 'utf8')
   return policyTargets(selectedPlatforms(platform), homeDir).map((target) => {
     const content = fsImpl.existsSync(target) ? fsImpl.readFileSync(target, 'utf8') : ''
     return { target, ...planPolicyUpdate(content, policy, VERSION) }
@@ -1059,20 +966,35 @@ function applyPolicyPlans(plans, { output, fsImpl }) {
   }
 }
 
-// A direct update preserves the selected workflow. A new installation always starts with Work.
-export function installedPackage(options, { homeDir = os.homedir(), cwd = process.cwd(), fsImpl = fs } = {}) {
-  if (options.command !== 'update' || options.method === 'plugin') return 'work'
-  const choices = new Set()
-  for (const target of directTargets(options, { homeDir, cwd })) {
-    const manifest = readInstallManifest(target.root, fsImpl)
-    if (!manifest) continue
-    const names = manifest.packages
-    if (names?.includes(PACKAGES.work.plugin)) choices.add('work')
-    else if (names?.includes(PACKAGES.core.plugin) && !names.includes(PACKAGES.dev.plugin)) choices.add('core')
-    else choices.add('all') // Manifests from before the package split contained all Classic skills.
+// --yes accepts defaults, never a change of workflow. Check every host before the first write.
+function checkMigration(options, { homeDir = os.homedir(), cwd = process.cwd(), fsImpl = fs } = {}) {
+  if (options.package) return normalizePackage(options.package)
+  for (const platform of selectedPlatforms(options.platform)) {
+    let classic = false
+    if (options.method === 'plugin') {
+      const root = path.join(homeDir, '.' + platform, 'plugins')
+      if (platform === 'claude') {
+        const file = path.join(root, 'installed_plugins.json')
+        if (fsImpl.existsSync(file)) {
+          const plugins = JSON.parse(fsImpl.readFileSync(file, 'utf8')).plugins ?? {}
+          classic = Object.keys(plugins).some(key => oldPlugins.includes(key.split('@')[0]))
+        }
+      } else {
+        const cache = path.join(root, 'cache')
+        if (fsImpl.existsSync(cache)) {
+          classic = fsImpl.readdirSync(cache).some(market => oldPlugins.some(name => fsImpl.existsSync(path.join(cache, market, name))))
+        }
+      }
+    } else {
+      const root = targetSkillRoot(platform, options.scope ?? 'user', { homeDir, cwd })
+      const manifest = readInstallManifest(root, fsImpl)
+      classic = manifest && (manifest.packages?.length !== 1 || manifest.packages[0] !== WORK)
+    }
+    if (classic) {
+      throw new CliError('Classic detected for ' + platform + '. No files changed. To switch to Work, repeat with --package work. ' +
+        'Work hooks run only during a Work session. Review project checks and any existing guards before switching.')
+    }
   }
-  if (choices.size > 1) throw new CliError('The selected hosts use different packages. Update them separately or choose --package work, all or core.')
-  return [...choices][0] ?? 'work'
 }
 
 export async function executeInstall(options, {
@@ -1086,13 +1008,10 @@ export async function executeInstall(options, {
   sourceRoot = packageRoot,
   policyFile
 } = {}) {
-  if (!options.package) {
-    options = { ...options, package: installedPackage(options, { homeDir, cwd, fsImpl }) }
-  }
+  checkMigration(options, { homeDir, cwd, fsImpl })
   const policyPlans = options.policy
     ? preparePolicyPlans({
-        fsImpl, homeDir, policyFile: policyFile ?? packagedPolicyPath(options.package), platform: options.platform,
-        dev: selectedPackages(options.package ?? 'work').includes('dev')
+        fsImpl, homeDir, policyFile: policyFile ?? policyPath, platform: options.platform
       })
     : null
   const directPlan = options.method === 'plugin'
@@ -1139,16 +1058,14 @@ export function printHelp(output = process.stdout) {
     '  npx ' + PACKAGE_NAME + ' install\n' +
     '  npx ' + PACKAGE_NAME + ' update\n' +
     '  npx ' + PACKAGE_NAME + '@latest doctor   Report installed versions, drift, and fixes (read-only)\n' +
-    '  npx ' + PACKAGE_NAME + ' lint-intents     Check intents/<id>/ intent, spec, and plan files\n\n' +
     '  agent-os storage | cleanup [--dry-run] | pin <run> | unpin <run>  Work evidence\n\n' +
     'Direct installation is the default and does not require Codex or Claude Code CLI.\n' +
-    'Work runs on /work or $work. Direct updates keep the installed package.\n' +
-    'Use update --package work to switch an existing classic install.\n\n' +
+    'Start with /work or $work. Migrating a Classic install requires --package work.\n\n' +
     'Options:\n' +
     '  -p, --platform <name>  claude, codex, or both\n' +
     '  -m, --method <name>    direct (default) or plugin\n' +
     '  -s, --scope <name>     user or project; plugin mode also supports local\n' +
-    '  --package <name>       work (default), all (classic core and dev), or core\n' +
+    '  --package work         Explicitly migrate an existing Classic installation\n' +
     '  --policy               Sync the global policy file of each selected platform\n' +
     '  --no-policy            Leave global policy files unchanged\n' +
     '  -y, --yes              Accept defaults; useful in scripts\n' +
@@ -1173,34 +1090,11 @@ export function printPlan(options, output = process.stdout, pathOptions = {}) {
   }
 }
 
-export function runLintIntents(argv, { output = process.stdout, cwd = process.cwd() } = {}) {
-  const options = { root: cwd, dir: 'intents', base: null, allowUnchangedRev: false, strict: false }
-  for (let index = 0; index < argv.length; index += 1) {
-    const argument = argv[index]
-    if (argument === '--allow-unchanged-rev') options.allowUnchangedRev = true
-    else if (argument === '--strict') options.strict = true
-    else if (['--base', '--root', '--dir'].includes(argument)) {
-      options[argument.slice(2)] = valueAfter(argv, index, argument)
-      index += 1
-    } else throw new CliError('Unknown lint-intents option "' + argument + '". Use --base <ref>, --allow-unchanged-rev, --strict, --root <dir>, or --dir <dir>.')
-  }
-  const problems = lintIntents(path.resolve(options.root), options)
-  for (const problem of problems) {
-    output.write((problem.level === 'error' ? 'ERROR ' : 'WARN  ') + problem.file + ': ' + problem.message + '\n')
-  }
-  const failing = problems.filter((problem) => problem.level === 'error' || options.strict)
-  output.write(failing.length
-    ? 'lint-intents: ' + failing.length + ' problem(s) must be fixed.\n'
-    : 'lint-intents: intent files are consistent' + (problems.length ? ' (' + problems.length + ' warning(s))' : '') + '.\n')
-  return failing.length ? 1 : 0
-}
-
 export async function run(argv = process.argv.slice(2), dependencies = {}) {
   if (['storage', 'cleanup', 'pin', 'unpin', 'delivery'].includes(argv[0])) {
     const { storageCli } = await import('../plugins/agent-os-work/scripts/cleanup.mjs')
     return storageCli(argv, dependencies.cwd, dependencies.output)
   }
-  if (argv[0] === 'lint-intents') return runLintIntents(argv.slice(1), dependencies)
   const parsed = parseArgs(argv)
   if (parsed.help || parsed.command === 'help') {
     printHelp(dependencies.output || process.stdout)
@@ -1218,11 +1112,8 @@ export async function run(argv = process.argv.slice(2), dependencies = {}) {
     const result = collectDoctorReport({
       version: VERSION,
       packageName: PACKAGE_NAME,
-      packagedSkills: listPackagedSkills(Object.keys(PACKAGES), fsImpl).map((skill) => skill.name),
-      packageSkills: Object.fromEntries(Object.keys(PACKAGES).map((key) =>
-        [PACKAGES[key].plugin, listPackagedSkills([key], fsImpl).map((skill) => skill.name)])),
-      workPolicy: fsImpl.readFileSync(packagedPolicyPath(), 'utf8'),
-      policy: fsImpl.readFileSync(packagedPolicyPath('all'), 'utf8'),
+      packagedSkills: listPackagedSkills(fsImpl).map((skill) => skill.name),
+      policy: fsImpl.readFileSync(policyPath, 'utf8'),
       homeDir: dependencies.homeDir,
       cwd: dependencies.cwd,
       fsImpl,

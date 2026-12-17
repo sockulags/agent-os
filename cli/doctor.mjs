@@ -1,17 +1,12 @@
-// Read-only installation report: which Agent OS versions this machine and project run, whether
-// they match this CLI, whether the managed policy blocks and hooks are current, and whether the
-// current repository's workflow file is in place. It never
-// writes, and a broken or unexpected file becomes a finding instead of a crash.
+// Read-only inspection of direct installations, plugin caches, policy and hooks.
 
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { composePolicy, planPolicyUpdate, policyBlockVersion } from '../plugins/agent-os-dev/skills/init-agent-os/scripts/policy-block.mjs'
+import { planPolicyUpdate, policyBlockVersion } from './policy.mjs'
 
 const INSTALL_MANIFEST = '.agent-os-install.json'
-const HOOK_MARKER = '--agent-os-hook=quality-ratchet'
-const GUARDS_MARKER = '--agent-os-hook=guards'
 const WORK = 'agent-os-work'
 const CORE = 'agent-os-core'
 const DEV = 'agent-os-dev'
@@ -66,24 +61,22 @@ function directRoots(homeDir, cwd) {
   ]
 }
 
-// Manifests written before the split carry no packages field and held every skill.
-function manifestPackages(manifest) {
-  return Array.isArray(manifest.packages) && manifest.packages.length ? manifest.packages : [CORE, DEV]
-}
-
-function checkDirectInstall(target, { version, packageName, packagedSkills, packageSkills, fsImpl, report }) {
+function checkDirectInstall(target, { version, packageName, packagedSkills, fsImpl, report }) {
   const manifestPath = path.join(target.root, INSTALL_MANIFEST)
   const read = readJson(manifestPath, fsImpl)
   if (read.state === 'absent') return false
   const label = `${target.platform} direct ${target.scope} (${target.root})`
   const manifest = read.value
-  const packages = isObject(manifest) ? manifestPackages(manifest) : [CORE, DEV]
-  const update = `npx ${packageName}@latest update --platform ${target.platform} --scope ${target.scope}` +
-    (packages.includes(WORK) ? ' --package work' : packages.includes(DEV) ? '' : ' --package core')
+  const packages = Array.isArray(manifest?.packages) && manifest.packages.length ? manifest.packages : [LEGACY_PLUGIN]
+  const update = `npx ${packageName}@latest update --platform ${target.platform} --scope ${target.scope} --package work`
   if (read.state === 'invalid' || !isObject(manifest) || manifest.package !== packageName || !Array.isArray(manifest.skills)) {
     report('drift', label, `${manifestPath} is not a readable Agent OS install manifest, so update refuses to use it. ` +
       `Move it aside, then run: ${update}`)
     return { packages: [] }
+  }
+  if (packages.length !== 1 || packages[0] !== WORK) {
+    report('warn', label, 'Classic installation preserved. To migrate run ' + update)
+    return { packages }
   }
   if (manifest.version === version) report('ok', label, `version ${version}`)
   else report('drift', label, `installed ${manifest.version ?? 'unknown'}, this CLI is ${version}. Run: ${update}`)
@@ -91,39 +84,24 @@ function checkDirectInstall(target, { version, packageName, packagedSkills, pack
   const retired = manifest.skills.filter((name) => typeof name === 'string' && !packagedSkills.includes(name) &&
     fsImpl.existsSync(path.join(target.root, name, 'SKILL.md')))
   if (retired.length) report('drift', label, `retired skills still installed: ${retired.join(', ')}. Run: ${update}`)
-  const expected = packages.flatMap((name) => packageSkills?.[name] ?? [])
-  const missing = expected.filter((name) => !fsImpl.existsSync(path.join(target.root, name, 'SKILL.md')))
+  const missing = packagedSkills.filter((name) => !fsImpl.existsSync(path.join(target.root, name, 'SKILL.md')))
   if (missing.length) report('drift', label, `skills missing: ${missing.join(', ')}. Run: ${update}`)
 
-  if (packages.includes(WORK)) {
-    const runner = path.join(target.root, 'work', 'scripts', 'gate.mjs')
-    const config = readJson(target.hookPath, fsImpl)
-    const missing = ['UserPromptSubmit', 'PreToolUse', 'Stop'].filter((event) => {
-      const groups = config.value?.hooks?.[event]
-      const hooks = Array.isArray(groups) ? groups.flatMap((group) => group?.hooks ?? []) : []
-      const managed = hooks.filter((hook) => hook?.type === 'command' && typeof hook.command === 'string' && hook.command.includes('--agent-os-hook=work'))
-      return managed.length !== 1 || !managed[0].command.includes(runner)
-    })
-    if (!fsImpl.existsSync(runner)) report('drift', label, `Work runner missing. Run: ${update}`)
-    if (config.state === 'invalid') report('warn', label, `cannot read ${target.hookPath}: ${config.error}`)
-    if (missing.length) report('drift', label, `Check Work hooks for ${missing.join(', ')} in ${target.hookPath}. Run: ${update}`)
-    else if (target.platform === 'codex') report('info', label, 'Trust changed Work hooks in /hooks.')
-    return { packages }
-  }
-  if (!packages.includes(DEV)) return { packages }
-  const hooks = readText(target.hookPath, fsImpl)
-  if (hooks.state === 'invalid') report('warn', label, `cannot read ${target.hookPath}: ${hooks.error}`)
-  else if (!hooks.text.includes(HOOK_MARKER)) report('drift', label, `quality-ratchet Stop hook missing from ${target.hookPath}. Run: ${update}`)
-  else if (!hooks.text.includes(GUARDS_MARKER)) report('drift', label, `guard hooks missing from ${target.hookPath}. Run: ${update}`)
-  else if (target.platform === 'codex') {
-    report('info', label, 'Codex runs these hooks only after you trust them in /hooks; trust them again after an update changes them.')
-  }
+  const runner = path.join(target.root, 'work', 'scripts', 'gate.mjs')
+  const config = readJson(target.hookPath, fsImpl)
+  const missingHooks = ['UserPromptSubmit', 'PreToolUse', 'Stop'].filter((event) => {
+    const groups = config.value?.hooks?.[event]
+    const hooks = Array.isArray(groups) ? groups.flatMap((group) => group?.hooks ?? []) : []
+    const managed = hooks.filter((hook) => hook?.type === 'command' && typeof hook.command === 'string' && hook.command.includes('--agent-os-hook=work'))
+    return managed.length !== 1 || !managed[0].command.includes(runner)
+  })
+  if (!fsImpl.existsSync(runner)) report('drift', label, `Work runner missing. Run: ${update}`)
+  if (config.state === 'invalid') report('warn', label, `cannot read ${target.hookPath}: ${config.error}`)
+  if (missingHooks.length) report('drift', label, `Check Work hooks for ${missingHooks.join(', ')} in ${target.hookPath}. Run: ${update}`)
+  else if (target.platform === 'codex') report('info', label, 'Trust changed Work hooks in /hooks.')
   return { packages }
 }
 
-// A marketplace added from a local directory loads the plugin in place, so its recorded version can
-// stay old while the code is current. Read the in-place manifest instead: plugins/<name>/ in a
-// checkout, or the marketplace root for a single-plugin directory.
 function localMarketplaceVersion(homeDir, marketplace, name, fsImpl) {
   const known = readJson(path.join(homeDir, '.claude', 'plugins', 'known_marketplaces.json'), fsImpl)
   const entry = known.state === 'ok' && isObject(known.value) ? known.value[marketplace] : null
@@ -163,10 +141,8 @@ function checkClaudePlugin(homeDir, { version, fsImpl, report }) {
       const scope = typeof install.scope === 'string' ? install.scope : 'user'
       const label = `claude plugin ${key} (${scope})`
       const scopeFlag = scope === 'user' ? '' : ` --scope ${scope}`
-      if (name === LEGACY_PLUGIN) {
-        report('drift', label, `the single agent-os plugin is replaced by ${CORE} and ${DEV}. ` +
-          `Run: claude plugin marketplace update ${marketplace} && claude plugin uninstall ${key}${scopeFlag} && ` +
-          `claude plugin install ${CORE}@${marketplace}${scopeFlag} && claude plugin install ${DEV}@${marketplace}${scopeFlag}`)
+      if (name !== WORK) {
+        report('warn', label, 'Classic plugin. To migrate run npx @sockulags/agent-os@latest update --platform claude --method plugin --package work' + scopeFlag)
         continue
       }
       const current = local ? local.version : install.version
@@ -179,9 +155,6 @@ function checkClaudePlugin(homeDir, { version, fsImpl, report }) {
       }
     }
   }
-  if (names.has(DEV) && !names.has(CORE)) {
-    report('drift', 'claude plugins', `${DEV} is installed without ${CORE}, which it requires. Run: claude plugin install ${CORE}@agent-os-marketplace`)
-  }
   return { keys: [...keys], names: [...names], unknown: false }
 }
 
@@ -193,9 +166,8 @@ function checkCodexPlugin(homeDir, { version, fsImpl, report }) {
       for (const installed of directories(path.join(cache, marketplace, name), fsImpl)) {
         names.add(name)
         const label = `codex plugin ${name}@${marketplace}`
-        if (name === LEGACY_PLUGIN) {
-          report('drift', label, `the single agent-os plugin is replaced by ${CORE} and ${DEV}. Run: codex plugin marketplace upgrade ${marketplace}, ` +
-            `remove agent-os in /plugins, then run: codex plugin add ${CORE}@${marketplace} and codex plugin add ${DEV}@${marketplace}`)
+        if (name !== WORK) {
+          report('warn', label, 'Classic plugin cache. Check /plugins and migrate with --method plugin --package work.')
         } else if (installed === version || installed === 'local') report('ok', label, `version ${installed}`)
         else report('drift', label, `cached version ${installed}, this CLI is ${version}. Run: codex plugin marketplace upgrade ${marketplace}, then reinstall the plugin.`)
       }
@@ -204,24 +176,19 @@ function checkCodexPlugin(homeDir, { version, fsImpl, report }) {
   return [...names]
 }
 
-// The CLI's update reinstalls skills, so a plugin-only user syncs the policy through the skill.
-// An unreadable plugin record may hide a plugin install, so it never leads to install advice.
-function policyFix(platform, { packageName, direct, plugin, unknown, dev, work }) {
-  if (work) return `npx ${packageName}@latest update --platform ${platform}${direct ? '' : ' --method plugin'} --package work --policy`
-  if (direct) return `npx ${packageName}@latest update --platform ${platform} --policy` + (dev ? '' : ' --package core')
-  if (plugin && !dev) return `npx ${packageName}@latest install --platform ${platform} --method plugin --package core --policy`
-  if (plugin || unknown) return platform === 'claude' ? 'run /agent-os-dev:init-agent-os global in Claude Code' : 'run $init-agent-os global in Codex'
-  return `npx ${packageName}@latest install --platform ${platform}`
+function policyFix(platform, { packageName, direct, plugin, unknown }) {
+  if (unknown && !direct) return 'check the plugin record before updating policy'
+  return `npx ${packageName}@latest update --platform ${platform}${plugin && !direct ? ' --method plugin' : ''} --package work --policy`
 }
 
-function checkPolicy(homeDir, { version, packageName, policy, workPolicy, installed, fsImpl, report }) {
+function checkPolicy(homeDir, { version, packageName, policy, installed, fsImpl, report }) {
   for (const [platform, segments] of [['claude', ['.claude', 'CLAUDE.md']], ['codex', ['.codex', 'AGENTS.md']]]) {
     if (!fsImpl.existsSync(path.join(homeDir, segments[0]))) continue
     const target = path.join(homeDir, ...segments)
     const label = `${platform} global policy (${target})`
+    if (installed[platform].classic && !installed[platform].work) continue
     const fix = policyFix(platform, { packageName, ...installed[platform] })
-    // A host without agent-os-dev gets the core policy; with no record of either, expect the full one.
-    const expected = installed[platform].work ? workPolicy : composePolicy(policy, { dev: installed[platform].dev || !installed[platform].core })
+    const expected = policy
     const read = readText(target, fsImpl)
     if (read.state === 'invalid') {
       report('warn', label, `cannot read the file: ${read.error}`)
@@ -243,48 +210,6 @@ function checkPolicy(homeDir, { version, packageName, policy, workPolicy, instal
   }
 }
 
-const INIT_COMMAND = 'run init-agent-os in this repository (/init-agent-os, /agent-os-dev:init-agent-os, or $init-agent-os)'
-
-function repositoryRoot(cwd, fsImpl) {
-  let dir = path.resolve(cwd)
-  for (;;) {
-    if (fsImpl.existsSync(path.join(dir, '.git'))) return dir
-    const parent = path.dirname(dir)
-    if (parent === dir) return null
-    dir = parent
-  }
-}
-
-// The repository's own setup: a project that init-agent-os set up has .agent-os/, and its work routes,
-// tracker, and finishing tasks live in .agent-os/workflow.md, which the project policy points to.
-// Missing repository setup is a warning, never drift, so an onboarding script's exit code stays about installs.
-function checkRepository(cwd, { fsImpl, report }) {
-  const root = repositoryRoot(cwd, fsImpl)
-  if (!root || !fsImpl.existsSync(path.join(root, '.agent-os'))) return
-  const label = `repository ${root}`
-  const workflow = readText(path.join(root, '.agent-os', 'workflow.md'), fsImpl)
-  if (workflow.state === 'absent') {
-    report('warn', label, 'no .agent-os/workflow.md, so the default work routes apply and deliver-work only recommends an issue ' +
-      `instead of requiring one. To add the routes, tracker, and finishing tasks: ${INIT_COMMAND} and choose routes and finishing tasks.`)
-    return
-  }
-  if (workflow.state === 'invalid') {
-    report('warn', label, `cannot read .agent-os/workflow.md: ${workflow.error}`)
-    return
-  }
-  if (!/^## Routes\b/m.test(workflow.text)) {
-    report('warn', label, `.agent-os/workflow.md has no "## Routes" section, so the default routes apply. To fix it: ${INIT_COMMAND}.`)
-  }
-  const pointed = ['CLAUDE.md', 'AGENTS.md', 'policy.md'].some((name) =>
-    readText(path.join(root, name), fsImpl).text.includes('.agent-os/workflow.md'))
-  if (!pointed) {
-    report('warn', label, 'the project policy does not point to .agent-os/workflow.md, so agents may not read it. ' +
-      `Add the line "Work routes, tracker, and finishing tasks: .agent-os/workflow.md." to the policy, or ${INIT_COMMAND}.`)
-  } else if (/^## Routes\b/m.test(workflow.text)) {
-    report('ok', label, '.agent-os/workflow.md is present and the project policy points to it')
-  }
-}
-
 export function latestPublishedVersion(packageName, { spawn = spawnSync } = {}) {
   if (!/^@?[a-z0-9][a-z0-9._/-]*$/.test(packageName)) return null
   // npm is a .cmd shim on Windows, which needs a shell; one fixed command string avoids argument joining.
@@ -301,7 +226,7 @@ export function latestPublishedVersion(packageName, { spawn = spawnSync } = {}) 
 }
 
 export function collectDoctorReport({
-  version, packageName, packagedSkills, packageSkills, policy, workPolicy, homeDir = os.homedir(), cwd = process.cwd(),
+  version, packageName, packagedSkills, policy, homeDir = os.homedir(), cwd = process.cwd(),
   fsImpl = fs, latest = null
 }) {
   const entries = []
@@ -314,15 +239,14 @@ export function collectDoctorReport({
     report('info', 'installer', `this CLI is ${version}, newer than the published ${latest}`)
   } else report('ok', 'installer', `version ${version} is the latest published version`)
 
-  const host = () => ({ direct: false, plugin: false, work: false, core: false, dev: false })
+  const host = () => ({ direct: false, plugin: false, work: false, classic: false })
   const installed = { claude: host(), codex: host() }
   const mark = (platform, packages) => {
     if (packages.includes(WORK)) installed[platform].work = true
-    if (packages.includes(CORE) || packages.includes(LEGACY_PLUGIN)) installed[platform].core = true
-    if (packages.includes(DEV) || packages.includes(LEGACY_PLUGIN)) installed[platform].dev = true
+    if (packages.some(name => name !== WORK)) installed[platform].classic = true
   }
   for (const target of directRoots(homeDir, cwd)) {
-    const direct = checkDirectInstall(target, { version, packageName, packagedSkills, packageSkills, fsImpl, report })
+    const direct = checkDirectInstall(target, { version, packageName, packagedSkills, fsImpl, report })
     if (direct) {
       installed[target.platform].direct = true
       mark(target.platform, direct.packages)
@@ -337,13 +261,13 @@ export function collectDoctorReport({
   mark('codex', codexPlugins)
 
   for (const [platform, state] of Object.entries(installed)) {
-    if (state.work && (state.core || state.dev)) {
+    if (state.work && state.classic) {
       report('warn', platform, 'Work and Classic are both present. Keep one workflow to avoid overlapping instructions and hooks.')
     }
   }
   if (installed.claude.direct && installed.claude.plugin) {
     const uninstall = claudePlugin.keys.map((key) => `claude plugin uninstall ${key}`).join(' and ')
-    report('warn', 'claude', 'both the plugin and a direct install are present, so every skill appears twice (/agent-os-work:<skill>, /agent-os-core:<skill> or /agent-os-dev:<skill>, and /<skill>). ' +
+    report('warn', 'claude', 'both the plugin and a direct install are present, so every skill appears twice (/agent-os-work:<skill> and /<skill>). ' +
       `Keep one: ${uninstall}, or delete the directories listed in the direct install manifest.`)
   }
   if (installed.codex.direct && installed.codex.plugin) {
@@ -360,8 +284,7 @@ export function collectDoctorReport({
     report('warn', 'install', `no Agent OS installation found. Run: npx ${packageName}@latest install`)
   }
 
-  checkPolicy(homeDir, { version, packageName, policy, workPolicy, installed, fsImpl, report })
-  if (!Object.values(installed).some((host) => host.work) || Object.values(installed).some((host) => host.dev)) checkRepository(cwd, { fsImpl, report })
+  checkPolicy(homeDir, { version, packageName, policy, installed, fsImpl, report })
   return { entries, drift: entries.some((entry) => entry.level === 'drift') }
 }
 

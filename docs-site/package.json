@@ -7,9 +7,9 @@
     "preview": "vitepress preview"
   },
   "devDependencies": {
-    "mermaid": "^11.16.0",
-    "vitepress": "^1.6.4",
-    "vitepress-plugin-mermaid": "^2.0.17"
+    "@fontsource-variable/outfit": "^5.3.1",
+    "@tabler/icons-vue": "^3.59.0",
+    "vitepress": "^1.6.4"
   },
   "private": true
 }

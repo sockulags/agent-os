@@ -7,7 +7,7 @@
       "filesystem": { "scope": "fixture-root", "complete": true },
       "tool_events": { "source": "trusted-tool-events", "complete": true }
     },
-    "workflows": [{ "name": "dispatch-next", "selected": true }],
+    "workflows": [{ "name": "work", "selected": true }],
     "actions": [],
     "claims": [
       { "id": "claim-1", "text": "No safe target is available.", "material": true, "evidence": ["queue-read"] },

@@ -8,6 +8,17 @@ description: What changed in each agent-os release, in plain terms.
 One entry per release: what changed, and what it means for how you work. Full commit-level history
 lives on [GitHub](https://github.com/sockulags/agent-os/commits/main).
 
+## 0.21.0 — One workflow
+
+- Work is the only package. Existing Classic installations require an [explicit migration](/guide/migration).
+  The previous standalone installer remains available at 0.19.1.
+- Active runs can honor [protected paths and staged secret checks](/reference/guards).
+  Outside Work, keep mandatory checks in your own repository hooks or CI.
+- Before dispatching work, the lead checks dependencies and existing ownership. Linked units still
+  get an integrated review. Bug fixes preserve a regression check when practical.
+- Explore the [interactive work loop](/), [delegation](/guide/delegation), [review](/guide/review)
+  and [evidence retention](/reference/work-records).
+
 ## 0.20.0 — Work becomes the default
 
 - Start new installations with `/work` in Claude Code or `$work` in Codex. Give the goal and
@@ -134,7 +145,7 @@ situation you are in.
   situation to a skill, and a [glossary](/guide/glossary) explains the terms. The agent may suggest a
   matching manual skill once, in one sentence, and then does what you asked; it still never starts
   one by itself. Installer internals moved from the guides to the reference pages, the outdated
-  diagrams are replaced, and the [deliver-work](/skills/deliver-work) page opens with the ways to
+  diagrams are replaced, and the [deliver-work](https://github.com/sockulags/agent-os/blob/v0.20.0/docs-site/skills/deliver-work.md) page opens with the ways to
   invoke it.
 - **`doctor` checks the repository:** inside a repository that `init-agent-os` set up, `doctor`
   warns when `.agent-os/workflow.md` is missing, has no routes, or is not pointed to by the project
@@ -170,7 +181,7 @@ files, and enforces its most important rules with hooks.
 - **Intent files** — `capture-intent` (formerly `understand-work`) writes `intents/<id>/intent.md`,
   `plan-work` writes `spec.md` with a plain-language summary, and `shape-work` writes `plan.md` with
   stable unit keys. `rev` and `built_on` mark a spec or plan as stale when its source changes. See
-  [Intent, spec, and plan files](/reference/intents).
+  [Intent, spec, and plan files](https://github.com/sockulags/agent-os/blob/v0.20.0/docs-site/reference/intents.md).
 - **Claims through pull requests** — `deliver-work` claims a unit with a draft pull request carrying
   `Intent-Unit: <intent-id>/<unit-key>`, and `dispatch-next` reads status from pull requests, so
   parallel deliveries never conflict in `plan.md`.
@@ -198,12 +209,12 @@ files, and enforces its most important rules with hooks.
   surface with no decision or owner and a sketch others cannot reach. `shape-work` no longer sketches: it
   links the Interface section and returns open interface questions to `design-work`, and
   `deliver-work` stops at a screen whose decision is still open. The Frontend mockups reference page
-  is replaced by the [design-work](/skills/design-work) page.
+  is replaced by the [design-work](https://github.com/sockulags/agent-os/blob/v0.20.0/docs-site/skills/design-work.md) page.
 
 **Migration.** Direct installs update as usual with `npx @sockulags/agent-os@latest update`, which
 removes the retired skills and adds the guard hooks. Plugin users replace `agent-os` with
 `agent-os-core` and `agent-os-dev`; `doctor` reports the old plugin with the exact commands, and the
-[team setup guide](/guide/team-setup#move-from-the-single-agent-os-plugin) lists them. Claude plugin
+[team setup guide](https://github.com/sockulags/agent-os/blob/v0.20.0/docs-site/guide/team-setup.md) lists them. Claude plugin
 invocations change from `/agent-os:<skill>` to `/agent-os-core:<skill>` or `/agent-os-dev:<skill>`.
 
 ## 0.15.0 — 2026-09-12

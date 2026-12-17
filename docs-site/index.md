@@ -1,46 +1,24 @@
 ---
-layout: home
-title: agent-os
-description: Give Claude Code or Codex a goal and see how the result was verified.
-
-hero:
-  name: agent-os
-  text: Start with /work
-  tagline: Tell Claude Code or Codex what you want done. The agent asks about decisions that matter, carries out the work and shows you how it checked the result.
-  image:
-    src: /logo.svg
-    alt: agent-os
-  actions:
-    - theme: brand
-      text: Get started
-      link: /guide/getting-started
-    - theme: alt
-      text: Where to start
-      link: /guide/where-to-start
-    - theme: alt
-      text: What is agent-os?
-      link: /guide/what-is-agent-os
-    - theme: alt
-      text: GitHub
-      link: https://github.com/sockulags/agent-os
-
-features:
-  - title: One request
-    details: Use /work in Claude Code or $work in Codex. A question gets an answer. A request to build includes any planning and verification it needs.
-  - title: Review the result
-    details: Consequential changes get independent review. Use the check command on a colleague’s branch or a pull request that has been open for a while.
-  - title: Check it in your project
-    details: Run create-verify-skill once to teach the agent how to exercise your app. Later runs use those steps and report what they could verify.
+title: Overview
+description: See how Agent OS Work handles a feature, a bug fix or a review in Claude Code and Codex.
+aside: false
+pageClass: flow-page
 ---
 
-## Your first run
+# From request to result
 
-```text
-/work Let support export filtered tickets. The CSV should open in Excel
-and contain just the rows on screen.
-```
+Start with **Work** in Claude Code or Codex. Describe what you want and how you’ll know it works. The agent asks about decisions that matter, chooses the steps and shows what it checked.
 
-The agent can inspect the existing filters, ask whether the export includes other pages,
-then test the CSV with real inputs. You get the result and any gaps in the checks.
+<WorkFlow />
 
-[Install Work](/guide/getting-started) or [compare the Work and Classic commands](/skills/).
+## Start your first run
+
+1. [Install Agent OS](/guide/getting-started) and enable the hooks in your host.
+2. Run [create-verify-skill](/skills/create-verify-skill) once so the agent can start and test your project.
+3. Pick an example above, select your host and copy the prompt. Replace the example with your own goal.
+
+## Follow the work
+
+[The work loop](/guide/the-work-loop) explains how the agent chooses a path and when it needs you. For a larger change, follow [two builders working in parallel](/guide/delegation). Before accepting a result, check the [review findings](/guide/review) and the [evidence report](/reference/work-records).
+
+Already using Classic? [Move an existing installation to Work](/guide/migration).

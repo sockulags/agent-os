@@ -37,6 +37,3 @@ jobs:
 
       - name: Test behavior eval scorecard
         run: npm run test:evals
-
-      - name: Test batch manifest hashing
-        run: node plugins/agent-os-dev/skills/batch-work/scripts/test-manifest-hash.mjs
