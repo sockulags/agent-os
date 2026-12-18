@@ -1,0 +1,1 @@
+If you need more guidance, you may consult the optional reference library at ./library/playbooks/README.md beside this file. Use only what helps. The material describes another runtime. Its hooks, registration, scripts and reporting protocol do not apply here.
