@@ -1,0 +1,20 @@
+{
+  "name": "teamwork",
+  "description": "Set up a personal or shared folder and carry reviewed team guidance into an isolated project.",
+  "version": "0.0.0",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Teamwork",
+    "shortDescription": "Team knowledge in portable Markdown files",
+    "developerName": "Lucas Skog",
+    "category": "Engineering",
+    "websiteURL": "https://sockulags.github.io/agent-os/"
+  },
+  "homepage": "https://sockulags.github.io/agent-os/",
+  "repository": "https://github.com/sockulags/agent-os",
+  "keywords": [
+    "teamwork",
+    "markdown",
+    "knowledge"
+  ]
+}

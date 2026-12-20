@@ -19,7 +19,7 @@ function fixture() {
   ]) {
     fs.cpSync(path.join(root, item), path.join(target, item), {
       recursive: true,
-      filter: (source) => ![
+      filter: (source) => source !== path.join(root, 'plugins/teamwork/lokalt') && ![
         `${path.sep}node_modules${path.sep}`,
         `${path.sep}.vitepress${path.sep}cache${path.sep}`,
         `${path.sep}.vitepress${path.sep}dist${path.sep}`,
@@ -306,6 +306,32 @@ try {
     const skills = path.join(target, 'plugins/agent-os-work-minimal/skills')
     fs.renameSync(path.join(skills, 'check-minimal'), path.join(skills, 'check'))
   }, 'SKILL_DUPLICATE')
+
+  expectPass('private Teamwork notes stay out of repository link checks', (target) => {
+    const notes = path.join(target, 'plugins/teamwork/lokalt')
+    fs.mkdirSync(notes)
+    fs.writeFileSync(path.join(notes, 'JAG.md'), '[private reference](missing.md)')
+  })
+
+  expectFailure('Teamwork loses its private folder exclusion', (target) => {
+    fs.unlinkSync(path.join(target, 'plugins/teamwork/.gitignore'))
+  }, 'TEAMWORK_PRIVATE')
+
+  expectFailure('Teamwork loses its command', (target) => {
+    fs.unlinkSync(path.join(target, 'plugins/teamwork/skills/teamwork/SKILL.md'))
+  }, 'TEAMWORK_SKILLS')
+
+  expectFailure('Teamwork is invoked implicitly', (target) => {
+    fs.unlinkSync(path.join(target, 'plugins/teamwork/skills/teamwork/agents/openai.yaml'))
+  }, 'SKILL_MANUAL_GATE')
+
+  expectFailure('Teamwork enters npm', (target) => {
+    rewrite(path.join(target, 'package.json'), text => {
+      const pkg = JSON.parse(text)
+      pkg.files.push('plugins/teamwork/')
+      return JSON.stringify(pkg)
+    })
+  }, 'MANIFEST_NPM_PLUGINS')
 
   expectFailure('the development plugin enters npm', (target) => {
     rewrite(path.join(target, 'package.json'), text => {

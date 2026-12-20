@@ -21,6 +21,10 @@ Ordinary messages outside a run leave the Work hooks idle.
 development. Try it alongside Work with separate manual commands. The installer, npm package,
 marketplaces and default workflow continue to use Work.
 
+[Teamwork](plugins/teamwork/README.md) is a separate checkout-only plugin for private notes,
+shared team guidance and offline project handoffs. Open `plugins/teamwork/` as your workspace
+and say `Starta` or `Start`. No installation is required.
+
 ## Install
 
 Use Node.js 18.18 or newer. Codex and Claude Code do not need to be installed to copy the skills.
