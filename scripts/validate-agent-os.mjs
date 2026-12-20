@@ -23,12 +23,13 @@ function json(file, diagnostics, code) {
   }
 }
 
-function filesUnder(root, predicate = () => true) {
+function filesUnder(root, predicate = () => true, exclude) {
   if (!fs.existsSync(root)) return []
   return fs.readdirSync(root, { withFileTypes: true }).flatMap((entry) => {
     const target = path.join(root, entry.name)
+    if (target === exclude) return []
     if (entry.isDirectory() && ['.git', 'node_modules', 'cache', 'dist'].includes(entry.name)) return []
-    return entry.isDirectory() ? filesUnder(target, predicate) : predicate(target) ? [target] : []
+    return entry.isDirectory() ? filesUnder(target, predicate, exclude) : predicate(target) ? [target] : []
   })
 }
 
@@ -158,9 +159,11 @@ export function validate(root = path.resolve(scriptDir, '..')) {
   // Each package is a self-contained plugin root; a skill lives in exactly one of them.
   const released = 'agent-os-work'
   const local = 'agent-os-work-minimal'
+  const teamwork = 'teamwork'
   const packageRoots = {
     [released]: path.join(root, 'plugins', released),
     [local]: path.join(root, 'plugins', local),
+    [teamwork]: path.join(root, 'plugins', teamwork),
   }
   const skillDirs = new Map()
   for (const [packageName, pluginRoot] of Object.entries(packageRoots)) {
@@ -182,6 +185,14 @@ export function validate(root = path.resolve(scriptDir, '..')) {
   if (commands.some(name => !localSkills.includes(name)) ||
       localSkills.some(name => !commands.includes(name) && !name.startsWith('minimal-'))) {
     fail('MINIMAL_SKILLS', 'Keep the local commands and prefix each automatic category with minimal-.')
+  }
+  const teamworkRoot = packageRoots[teamwork]
+  if (!sortedEqual(skillsIn(teamwork), [teamwork])) {
+    fail('TEAMWORK_SKILLS', 'The checkout-only Teamwork plugin must have one manual teamwork skill.')
+  }
+  const ignore = path.join(teamworkRoot, '.gitignore')
+  if (!fs.existsSync(ignore) || !read(ignore).split(/\r?\n/).includes('/lokalt/')) {
+    fail('TEAMWORK_PRIVATE', 'Ignore the private /lokalt/ folder in the Teamwork checkout.')
   }
   const docsSkillNames = fs.existsSync(docsSkillsRoot)
     ? fs.readdirSync(docsSkillsRoot)
@@ -339,7 +350,7 @@ export function validate(root = path.resolve(scriptDir, '..')) {
       fail('SKILL_AUTOMATIC_GATE', `${name}: automatic skills must not carry manual invocation gates.`)
     }
 
-    if (packageName === local) continue
+    if (packageName !== released) continue
     const docFile = path.join(docsSkillsRoot, `${name}.md`)
     if (!fs.existsSync(docFile)) {
       fail('SKILL_DOC_MISSING', `${name}: ${path.relative(root, docFile)} is required.`)
@@ -412,8 +423,9 @@ export function validate(root = path.resolve(scriptDir, '..')) {
       fail('MANIFEST_HOMEPAGE', `${relative}: Codex homepage and interface.websiteURL must match.`)
     }
     if (packageName === released) claudeManifest = claude
-    if (packageName === local && claude.version !== '0.0.0') {
-      fail('MINIMAL_VERSION', 'Keep Work Minimal unversioned for local development (0.0.0).')
+    if (packageName !== released && claude.version !== '0.0.0') {
+      fail(packageName === local ? 'MINIMAL_VERSION' : 'TEAMWORK_VERSION',
+        `Keep ${packageName} unversioned for local development (0.0.0).`)
     }
   }
   if (claudeManifest) {
@@ -441,7 +453,7 @@ export function validate(root = path.resolve(scriptDir, '..')) {
       fail('MANIFEST_NPM_BIN', 'npm package must expose the agent-os CLI.')
     }
     if (!Array.isArray(npmManifest.files) || !npmManifest.files.includes('plugins/agent-os-work/') ||
-        npmManifest.files.includes('plugins/') || npmManifest.files.some(file => file.includes(local))) {
+        npmManifest.files.includes('plugins/') || npmManifest.files.some(file => file.includes(local) || file.includes(teamwork))) {
       fail('MANIFEST_NPM_PLUGINS', 'The package must select the Work plugin explicitly.')
     }
     if (!fs.existsSync(path.join(root, 'cli/index.mjs'))) {
@@ -511,7 +523,7 @@ export function validate(root = path.resolve(scriptDir, '..')) {
     fail('WORK_POLICY_PARITY', 'The Work plugin policy must match policy.md.')
   }
   if (fs.readdirSync(path.join(root, 'plugins')).some(name => !Object.hasOwn(packageRoots, name))) {
-    fail('WORK_ONLY', 'Only Work and the checkout-only Work Minimal plugin belong under plugins/.')
+    fail('WORK_ONLY', 'Only Work, Work Minimal and Teamwork belong under plugins/.')
   }
 
   const evalManifestFile = path.join(root, 'evals/cases/manifest.json')
@@ -563,7 +575,7 @@ export function validate(root = path.resolve(scriptDir, '..')) {
   const markdownRoots = [
     path.join(root, 'README.md'),
     path.join(root, 'policy.md'),
-    ...filesUnder(path.join(root, 'plugins'), (file) => file.endsWith('.md')),
+    ...filesUnder(path.join(root, 'plugins'), (file) => file.endsWith('.md'), path.join(teamworkRoot, 'lokalt')),
     ...filesUnder(path.join(root, '.agents/skills'), (file) => file.endsWith('.md')),
     ...filesUnder(path.join(root, 'docs-site'), (file) =>
       file.endsWith('.md') && !file.includes(`${path.sep}.vitepress${path.sep}`)),
