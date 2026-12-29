@@ -213,6 +213,10 @@ try {
     rewrite(path.join(target, 'README.md'), (text) => text.replace('| `draw-flow` |', '| draw-flow |'))
   }, 'SKILL_OVERVIEW')
 
+  expectFailure('the start page describes a skill differently', (target) => {
+    rewrite(path.join(target, 'docs-site/.vitepress/theme/skills.json'), (text) => text.replace('Decide a screen', 'Draw a screen'))
+  }, 'SKILL_OVERVIEW')
+
   expectFailure('too few trigger cases', (target) => {
     rewrite(path.join(target, '.agents/skills/writing-skills/trigger-cases.md'), (text) => text.replace('- Skip: ', '- '))
   }, 'TRIGGER_CASES')

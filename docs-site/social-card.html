@@ -1,0 +1,31 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Agent OS social card</title>
+<style>
+  @font-face { font-family: Outfit; src: url(node_modules/@fontsource-variable/outfit/files/outfit-latin-wght-normal.woff2); font-weight: 100 900 }
+  * { box-sizing: border-box; margin: 0 }
+  body { width: 1200px; height: 630px; overflow: hidden; display: grid; grid-template-columns: 600px 1fr; gap: 56px; align-items: center; padding: 0 60px 0 64px;
+    font-family: Outfit, sans-serif; color: #f3fbf9; background: radial-gradient(600px 460px at 100% 0, #4b3fa866, transparent 70%), linear-gradient(150deg, #0d4a46, #062322 72%) }
+  .brand { display: flex; align-items: center; gap: 14px; font-size: 27px; font-weight: 580 }
+  h1 { font-size: 65px; line-height: 1.05; white-space: nowrap; letter-spacing: -.04em; font-weight: 600; margin: 34px 0 28px }
+  .hosts { font-size: 25px; line-height: 1.4; color: #b4d3cd }
+  .frame { position: relative; padding: 40px 34px }
+  .frame::before, .frame::after { content: ''; position: absolute; top: 0; bottom: 0; width: 62px; border: 9px solid }
+  .frame::before { left: 0; border-right: 0; border-radius: 40px 0 0 40px; border-color: #8a70ff #8a70ff #4fa3d8 }
+  .frame::after { right: 0; border-left: 0; border-radius: 0 40px 40px 0; border-color: #4fa3d8 #1fd0b8 #1fd0b8 }
+  .ask { font-size: 29px; line-height: 1.24; font-weight: 520; margin-bottom: 30px }
+  ol { list-style: none; padding: 0 }
+  li { position: relative; padding: 0 0 27px 38px; font: 600 21px/1.3 ui-monospace, 'DejaVu Sans Mono', monospace; letter-spacing: -.03em; color: #6fe3cf; white-space: nowrap }
+  li::before { content: ''; position: absolute; left: 0; top: 5px; width: 17px; height: 17px; rotate: 45deg; border-radius: 3px; background: #6fe3cf }
+  li:not(:last-child)::after { content: ''; position: absolute; left: 7.5px; top: 28px; bottom: 0; width: 2px; background: #6fe3cf88 }
+  li:last-child { padding-bottom: 0; font-family: Outfit; letter-spacing: 0; font-size: 23px; color: #f3fbf9 }
+</style>
+<div>
+  <div class="brand"><img src="public/logo.svg" width="46" height="46" alt="">Agent OS</div>
+  <h1>Say what you want.<br>The right skill follows.</h1>
+  <p class="hosts">Short skills for Claude Code,<br>Codex and Antigravity</p>
+</div>
+<div class="frame">
+  <p class="ask">Fix the wrong total in the monthly report.</p>
+  <ol><li>build-or-fix</li><li>protect-existing-code</li><li>verify-change</li><li>Done, with proof</li></ol>
+</div>

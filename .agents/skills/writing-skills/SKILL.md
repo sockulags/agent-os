@@ -70,5 +70,6 @@ infrastructure or leave a deterministic invariant as a reminder.
 
 1. `node scripts/validate-agent-os.mjs` passes.
 2. At least two `Use` and two `Skip` cases in [trigger-cases.md](trigger-cases.md) describe the intended boundary.
-3. Risky or complex behavior has a blind forward test against the observable contract, not the
+3. The skill's line agrees in `README.md`, `docs-site/skills.md` and `docs-site/.vitepress/theme/skills.json`.
+4. Risky or complex behavior has a blind forward test against the observable contract, not the
    preferred reasoning trace.

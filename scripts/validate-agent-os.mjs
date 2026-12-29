@@ -300,6 +300,10 @@ export function validate(root = path.resolve(scriptDir, '..')) {
   for (const [name, summary] of readmeTable) {
     if (docsTable.get(name) !== summary) fail('SKILL_OVERVIEW', `${name}: README.md and docs-site/skills.md disagree.`)
   }
+  const siteSkills = json(path.join(root, 'docs-site/.vitepress/theme/skills.json'), diagnostics, 'SKILL_SITE_JSON') ?? []
+  if (JSON.stringify(siteSkills.map(({ name, summary }) => [name, summary])) !== JSON.stringify([...readmeTable])) {
+    fail('SKILL_OVERVIEW', 'docs-site/.vitepress/theme/skills.json and README.md disagree.')
+  }
   const cases = read(path.join(root, '.agents/skills/writing-skills/trigger-cases.md'))
   for (const name of skillNames) {
     const section = cases.split(/^## /m).find((part) => part.startsWith(name + '\n')) ?? ''

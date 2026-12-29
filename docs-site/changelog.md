@@ -10,14 +10,21 @@ lives on [GitHub](https://github.com/sockulags/agent-os/commits/main).
 
 ## 0.22.0 — Fewer, shorter skills
 
-- One plugin named `agent-os` replaces Work, Core and Dev. It has skills for planning, building, protecting existing code,
-  verifying, finding recurring bugs, sketching screens and drawing flows. See [all skills](/skills).
-- The agent can choose every skill on its own. Names describe the task, because Codex lists skills by name only.
-- Hooks, run logs and evidence storage are gone, including the check for protected paths and staged secrets.
-  [Move required checks](/guide/migration) to CI or a repository hook. The installer warns before it removes them.
-- Project knowledge lives in [two files in the repository](/guide/project-notes) that the agent keeps current while it works.
-- `find-recurring-bugs` reads the Git history for repeated fixes and for bugs that came with new features.
-- The installer supports Antigravity with `--platform antigravity` or `all`.
+One plugin named `agent-os` replaces Work, Core and Dev.
+
+::: warning Read before you update
+Hooks, run logs and evidence storage are gone, including the check for protected paths and staged secrets.
+[Move the checks you rely on](/guide/migration) to CI or a repository hook. The installer warns before it removes them.
+:::
+
+- **Seven skills cover the work.** They plan, build, protect existing code, verify, find recurring bugs, sketch screens and
+  draw flows. The agent can choose [every one of them](/skills) on its own.
+- **Names describe the task.** Codex lists skills by name only, so the name has to be enough.
+- **Your repository holds the knowledge.** The agent keeps [two small files](/guide/project-notes) current while it works.
+- **The history becomes useful.** `find-recurring-bugs` finds [repeated fixes and bugs that came with new features](/guide/recurring-bugs).
+- **Antigravity is supported.** Install with `--platform antigravity` or `all`.
+- **The documentation is new.** It has a guide to [old code](/guide/old-code), one for [teams](/guide/team) and an
+  [installer reference](/reference/installer).
 
 ## 0.21.0 — One workflow
 

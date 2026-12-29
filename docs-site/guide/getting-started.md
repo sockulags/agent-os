@@ -1,30 +1,49 @@
+---
+description: Install Agent OS and make your first request.
+---
+
 # Getting started
 
-Use Node.js 18.18 or newer. Codex and Claude Code do not need to be installed to copy the skills.
+Install once, start a new session and write what you want.
+
+## Install
+
+You need Node.js 18.18 or newer. The installer copies the skills into place, so Codex and Claude Code do not need to be installed to copy the skills.
+
+<Install />
+
+It also adds a short block to your global instructions about evidence, permissions and tone. Add `--no-policy` to skip it, or `--dry-run` to see every step first.
+
+Check the result at any time.
 
 ```sh
-npx @sockulags/agent-os@latest install --platform both --yes
 npx @sockulags/agent-os@latest doctor
 ```
 
-`both` means Claude Code and Codex. Use `claude`, `codex`, `antigravity` or `all` for another choice. The command also adds a short block to your global instructions. Add `--no-policy` to skip it, and `--dry-run` to see the steps first.
+## Make a request
 
-| Host | Your skills | Project skills |
-|---|---|---|
-| Claude Code | `~/.claude/skills` | `.claude/skills` |
-| Codex | `~/.codex/skills` | `.agents/skills` |
-| Antigravity | `~/.gemini/config/skills` | `.agents/skills` |
+Start a new session in your project and write as you normally would.
 
-Use `--scope project` in a repository to share the skills with a team.
+> Fix the wrong total in the monthly report.
 
-## Use it
+The agent chooses the skill. You do not need to prepare the repository or name a command.
 
-Start a new session and write what you want.
+::: tip When you want to choose
+Name the skill yourself. Write `/build-or-fix` in Claude Code and Antigravity, or `$build-or-fix` in Codex. The Claude plugin spells it `/agent-os:build-or-fix`.
+:::
 
-```text
-Plan how to let support export the filtered tickets.
-Fix the wrong total in the monthly report.
-Which bugs do we keep fixing in this repository?
-```
+## Decide how far it goes
 
-You can also name a skill, with `/build-or-fix` in Claude Code and Antigravity or `$build-or-fix` in Codex. The Claude plugin spells it `/agent-os:build-or-fix`.
+What you ask for sets the limit.
+
+| You write | The agent stops when |
+|---|---|
+| “Plan how to…” | You have a plan. No code has changed |
+| “Fix…” or “Build…” | The change works and you can see the proof |
+| “Which bugs…” | You have a report. No product code has changed |
+
+Merging, deploying, deleting data and messaging people always need your word.
+
+## Next
+
+See [how a request moves through the skills](/guide/how-it-works), or read about [working in old code](/guide/old-code).

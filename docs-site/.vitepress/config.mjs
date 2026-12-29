@@ -4,7 +4,8 @@ import { defineConfig } from 'vitepress'
 import { h } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import {
-  IconHome, IconTerminal2, IconSwitchHorizontal, IconHistory, IconFileCheck, IconPuzzle, IconRocket
+  IconHome, IconTerminal2, IconRoute, IconPuzzle, IconShieldHalf, IconFileCheck, IconHistoryToggle, IconUsers,
+  IconSwitchHorizontal, IconAdjustments, IconPencil, IconRocket, IconHistory
 } from '@tabler/icons-vue'
 
 async function section(text, entries) {
@@ -33,7 +34,7 @@ export default defineConfig({
         'the-work-loop', 'troubleshooting', 'what-is-agent-os', 'where-to-start'],
       reference: ['batches', 'codex-custom-instructions', 'implementation-issues', 'intents',
         'maps-and-tickets', 'prototypes', 'workflow-file', 'evals', 'guards', 'plugin-manifests',
-        'proportional-testing', 'work-records', 'writing-skills']
+        'proportional-testing', 'work-records']
     }
     const url = site.base + 'guide/migration'
     const redirect = `<!doctype html><html lang="en"><meta charset="utf-8">
@@ -47,23 +48,36 @@ export default defineConfig({
   head: [
     ['link', { rel: 'icon', type: 'image/svg+xml', href: '/agent-os/logo.svg' }],
     ['meta', { property: 'og:type', content: 'website' }],
-    ['meta', { name: 'twitter:card', content: 'summary' }]
+    ['meta', { property: 'og:image', content: 'https://sockulags.github.io/agent-os/og.jpg' }],
+    ['meta', { name: 'twitter:card', content: 'summary_large_image' }]
   ],
   themeConfig: {
     logo: '/logo.svg',
     search: { provider: 'local' },
-    nav: [{ text: 'v0.22.0', link: '/changelog' }],
+    nav: [
+      { text: 'Guide', link: '/guide/getting-started', activeMatch: '/guide/' },
+      { text: 'Skills', link: '/skills' },
+      { text: 'v0.22.0', link: '/changelog' }
+    ],
     socialLinks: [{ icon: 'github', link: 'https://github.com/sockulags/agent-os' }],
     outline: { level: [2, 3], label: 'On this page' },
     sidebar: [
-      await section('Documentation', [
+      await section('Start', [
         ['Overview', '/', IconHome],
         ['Getting started', '/guide/getting-started', IconTerminal2],
-        ['Skills', '/skills', IconPuzzle],
-        ['What is kept in your repository', '/guide/project-notes', IconFileCheck],
-        ['Moving from Work, Core or Dev', '/guide/migration', IconSwitchHorizontal]
+        ['How it works', '/guide/how-it-works', IconRoute],
+        ['Skills', '/skills', IconPuzzle]
+      ]),
+      await section('Your codebase', [
+        ['Working in old code', '/guide/old-code', IconShieldHalf],
+        ['What your repository keeps', '/guide/project-notes', IconFileCheck],
+        ['Finding recurring bugs', '/guide/recurring-bugs', IconHistoryToggle],
+        ['Sharing with your team', '/guide/team', IconUsers]
       ]),
       await section('Reference', [
+        ['Moving from Work, Core or Dev', '/guide/migration', IconSwitchHorizontal],
+        ['Installer', '/reference/installer', IconAdjustments],
+        ['Writing skills', '/reference/writing-skills', IconPencil],
         ['Releases', '/reference/release', IconRocket],
         ['Changelog', '/changelog', IconHistory]
       ])

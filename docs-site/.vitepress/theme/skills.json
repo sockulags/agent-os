@@ -1,0 +1,9 @@
+[
+  { "name": "plan-change", "summary": "Plan a change before any code is written", "ask": "Plan how customers can split an invoice." },
+  { "name": "build-or-fix", "summary": "Build, fix or refactor, and prove that it works", "ask": "Fix the wrong total in the monthly report." },
+  { "name": "protect-existing-code", "summary": "Change old code without breaking what depends on it", "ask": "Remove the special case for customer 4711." },
+  { "name": "verify-change", "summary": "Run and test the project by its own `verify.md`", "ask": "Check that the export works in the app." },
+  { "name": "find-recurring-bugs", "summary": "Find what had to be fixed again and which features brought bugs", "ask": "Which bugs do we keep fixing here?" },
+  { "name": "sketch-screen", "summary": "Decide a screen by looking at it first", "ask": "Show me three ways the settings page could look." },
+  { "name": "draw-flow", "summary": "See how code, data or a user flow fits together", "ask": "Draw what happens when an order is saved." }
+]
