@@ -1,0 +1,21 @@
+{
+  "name": "agent-os",
+  "description": "Plan a change, deliver it with proof and learn from the repository's own history, in Claude Code and Codex.",
+  "version": "0.22.0",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Agent OS",
+    "shortDescription": "Plan, deliver and learn from the repository",
+    "developerName": "Lucas Skog",
+    "category": "Engineering",
+    "websiteURL": "https://sockulags.github.io/agent-os/"
+  },
+  "homepage": "https://sockulags.github.io/agent-os/",
+  "repository": "https://github.com/sockulags/agent-os",
+  "keywords": [
+    "planning",
+    "delivery",
+    "verification",
+    "legacy-code"
+  ]
+}

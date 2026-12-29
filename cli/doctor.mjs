@@ -7,12 +7,9 @@ import path from 'node:path'
 import { planPolicyUpdate, policyBlockVersion } from './policy.mjs'
 
 const INSTALL_MANIFEST = '.agent-os-install.json'
-const WORK = 'agent-os-work'
-const CORE = 'agent-os-core'
-const DEV = 'agent-os-dev'
-// Before the core/dev split, one plugin named agent-os carried every skill.
-const LEGACY_PLUGIN = 'agent-os'
-const PLUGINS = [WORK, CORE, DEV, LEGACY_PLUGIN]
+const PLUGIN = 'agent-os'
+const RETIRED = ['agent-os-work', 'agent-os-core', 'agent-os-dev']
+const PLUGINS = [PLUGIN, ...RETIRED]
 
 export function compareVersions(left, right) {
   const parts = (value) => String(value).split(/[.+-]/).slice(0, 3).map((part) => Number.parseInt(part, 10) || 0)
@@ -56,6 +53,7 @@ function directRoots(homeDir, cwd) {
   return [
     { platform: 'claude', scope: 'user', root: path.join(homeDir, '.claude', 'skills'), hookPath: path.join(homeDir, '.claude', 'settings.json') },
     { platform: 'codex', scope: 'user', root: path.join(homeDir, '.codex', 'skills'), hookPath: path.join(homeDir, '.codex', 'hooks.json') },
+    { platform: 'antigravity', scope: 'user', root: path.join(homeDir, '.gemini', 'config', 'skills'), hookPath: null },
     { platform: 'claude', scope: 'project', root: path.join(cwd, '.claude', 'skills'), hookPath: path.join(cwd, '.claude', 'settings.json') },
     { platform: 'codex', scope: 'project', root: path.join(cwd, '.agents', 'skills'), hookPath: path.join(cwd, '.codex', 'hooks.json') }
   ]
@@ -67,16 +65,12 @@ function checkDirectInstall(target, { version, packageName, packagedSkills, fsIm
   if (read.state === 'absent') return false
   const label = `${target.platform} direct ${target.scope} (${target.root})`
   const manifest = read.value
-  const packages = Array.isArray(manifest?.packages) && manifest.packages.length ? manifest.packages : [LEGACY_PLUGIN]
-  const update = `npx ${packageName}@latest update --platform ${target.platform} --scope ${target.scope} --package work`
+  const packages = Array.isArray(manifest?.packages) && manifest.packages.length ? manifest.packages : [PLUGIN]
+  const update = `npx ${packageName}@latest update --platform ${target.platform} --scope ${target.scope}`
   if (read.state === 'invalid' || !isObject(manifest) || manifest.package !== packageName || !Array.isArray(manifest.skills)) {
     report('drift', label, `${manifestPath} is not a readable Agent OS install manifest, so update refuses to use it. ` +
       `Move it aside, then run: ${update}`)
     return { packages: [] }
-  }
-  if (packages.length !== 1 || packages[0] !== WORK) {
-    report('warn', label, 'Classic installation preserved. To migrate run ' + update)
-    return { packages }
   }
   if (manifest.version === version) report('ok', label, `version ${version}`)
   else report('drift', label, `installed ${manifest.version ?? 'unknown'}, this CLI is ${version}. Run: ${update}`)
@@ -87,18 +81,10 @@ function checkDirectInstall(target, { version, packageName, packagedSkills, fsIm
   const missing = packagedSkills.filter((name) => !fsImpl.existsSync(path.join(target.root, name, 'SKILL.md')))
   if (missing.length) report('drift', label, `skills missing: ${missing.join(', ')}. Run: ${update}`)
 
-  const runner = path.join(target.root, 'work', 'scripts', 'gate.mjs')
-  const config = readJson(target.hookPath, fsImpl)
-  const missingHooks = ['UserPromptSubmit', 'PreToolUse', 'Stop'].filter((event) => {
-    const groups = config.value?.hooks?.[event]
-    const hooks = Array.isArray(groups) ? groups.flatMap((group) => group?.hooks ?? []) : []
-    const managed = hooks.filter((hook) => hook?.type === 'command' && typeof hook.command === 'string' && hook.command.includes('--agent-os-hook=work'))
-    return managed.length !== 1 || !managed[0].command.includes(runner)
-  })
-  if (!fsImpl.existsSync(runner)) report('drift', label, `Work runner missing. Run: ${update}`)
-  if (config.state === 'invalid') report('warn', label, `cannot read ${target.hookPath}: ${config.error}`)
-  if (missingHooks.length) report('drift', label, `Check Work hooks for ${missingHooks.join(', ')} in ${target.hookPath}. Run: ${update}`)
-  else if (target.platform === 'codex') report('info', label, 'Trust changed Work hooks in /hooks.')
+  const hooks = target.hookPath ? readText(target.hookPath, fsImpl).text : ''
+  if (/--agent-os-hook=(work|quality-ratchet|guards)\b/.test(hooks)) {
+    report('drift', label, `retired hooks remain in ${target.hookPath}. Run: ${update}`)
+  }
   return { packages }
 }
 
@@ -141,8 +127,8 @@ function checkClaudePlugin(homeDir, { version, fsImpl, report }) {
       const scope = typeof install.scope === 'string' ? install.scope : 'user'
       const label = `claude plugin ${key} (${scope})`
       const scopeFlag = scope === 'user' ? '' : ` --scope ${scope}`
-      if (name !== WORK) {
-        report('warn', label, 'Classic plugin. To migrate run npx @sockulags/agent-os@latest update --platform claude --method plugin --package work' + scopeFlag)
+      if (name !== PLUGIN) {
+        report('warn', label, 'Retired plugin. To replace it run npx @sockulags/agent-os@latest update --platform claude --method plugin' + scopeFlag)
         continue
       }
       const current = local ? local.version : install.version
@@ -166,8 +152,8 @@ function checkCodexPlugin(homeDir, { version, fsImpl, report }) {
       for (const installed of directories(path.join(cache, marketplace, name), fsImpl)) {
         names.add(name)
         const label = `codex plugin ${name}@${marketplace}`
-        if (name !== WORK) {
-          report('warn', label, 'Classic plugin cache. Check /plugins and migrate with --method plugin --package work.')
+        if (name !== PLUGIN) {
+          report('warn', label, 'Retired plugin cache. Remove the plugin in /plugins and install agent-os with --method plugin.')
         } else if (installed === version || installed === 'local') report('ok', label, `version ${installed}`)
         else report('drift', label, `cached version ${installed}, this CLI is ${version}. Run: codex plugin marketplace upgrade ${marketplace}, then reinstall the plugin.`)
       }
@@ -178,15 +164,16 @@ function checkCodexPlugin(homeDir, { version, fsImpl, report }) {
 
 function policyFix(platform, { packageName, direct, plugin, unknown }) {
   if (unknown && !direct) return 'check the plugin record before updating policy'
-  return `npx ${packageName}@latest update --platform ${platform}${plugin && !direct ? ' --method plugin' : ''} --package work --policy`
+  return `npx ${packageName}@latest update --platform ${platform}${plugin && !direct ? ' --method plugin' : ''} --policy`
 }
 
 function checkPolicy(homeDir, { version, packageName, policy, installed, fsImpl, report }) {
-  for (const [platform, segments] of [['claude', ['.claude', 'CLAUDE.md']], ['codex', ['.codex', 'AGENTS.md']]]) {
+  for (const [platform, segments] of [['claude', ['.claude', 'CLAUDE.md']], ['codex', ['.codex', 'AGENTS.md']],
+    ['antigravity', ['.gemini', 'config', 'AGENTS.md']]]) {
     if (!fsImpl.existsSync(path.join(homeDir, segments[0]))) continue
+    if (platform === 'antigravity' && !installed.antigravity.direct) continue
     const target = path.join(homeDir, ...segments)
     const label = `${platform} global policy (${target})`
-    if (installed[platform].classic && !installed[platform].work) continue
     const fix = policyFix(platform, { packageName, ...installed[platform] })
     const expected = policy
     const read = readText(target, fsImpl)
@@ -239,11 +226,11 @@ export function collectDoctorReport({
     report('info', 'installer', `this CLI is ${version}, newer than the published ${latest}`)
   } else report('ok', 'installer', `version ${version} is the latest published version`)
 
-  const host = () => ({ direct: false, plugin: false, work: false, classic: false })
-  const installed = { claude: host(), codex: host() }
+  const host = () => ({ direct: false, plugin: false, current: false, retired: false })
+  const installed = { claude: host(), codex: host(), antigravity: host() }
   const mark = (platform, packages) => {
-    if (packages.includes(WORK)) installed[platform].work = true
-    if (packages.some(name => name !== WORK)) installed[platform].classic = true
+    if (packages.includes(PLUGIN)) installed[platform].current = true
+    if (packages.some(name => name !== PLUGIN)) installed[platform].retired = true
   }
   for (const target of directRoots(homeDir, cwd)) {
     const direct = checkDirectInstall(target, { version, packageName, packagedSkills, fsImpl, report })
@@ -261,13 +248,13 @@ export function collectDoctorReport({
   mark('codex', codexPlugins)
 
   for (const [platform, state] of Object.entries(installed)) {
-    if (state.work && state.classic) {
-      report('warn', platform, 'Work and Classic are both present. Keep one workflow to avoid overlapping instructions and hooks.')
+    if (state.current && state.retired) {
+      report('warn', platform, 'agent-os and a retired plugin are both present. Remove the retired one to avoid overlapping instructions.')
     }
   }
   if (installed.claude.direct && installed.claude.plugin) {
     const uninstall = claudePlugin.keys.map((key) => `claude plugin uninstall ${key}`).join(' and ')
-    report('warn', 'claude', 'both the plugin and a direct install are present, so every skill appears twice (/agent-os-work:<skill> and /<skill>). ' +
+    report('warn', 'claude', 'both the plugin and a direct install are present, so every skill appears twice (/agent-os:<skill> and /<skill>). ' +
       `Keep one: ${uninstall}, or delete the directories listed in the direct install manifest.`)
   }
   if (installed.codex.direct && installed.codex.plugin) {

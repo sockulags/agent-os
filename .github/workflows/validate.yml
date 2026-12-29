@@ -34,6 +34,3 @@ jobs:
 
       - name: Test validator red cases
         run: node scripts/test-validate-agent-os.mjs
-
-      - name: Test behavior eval scorecard
-        run: npm run test:evals

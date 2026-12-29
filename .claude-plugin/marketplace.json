@@ -5,9 +5,9 @@
   },
   "plugins": [
     {
-      "name": "agent-os-work",
-      "source": "./plugins/agent-os-work",
-      "description": "Agent OS Work for Claude Code and Codex. Start with one goal and get a verified result, an independent review when needed and evidence you can inspect."
+      "name": "agent-os",
+      "source": "./plugins/agent-os",
+      "description": "Plan a change, deliver it with proof and learn from the repository's own history, in Claude Code and Codex."
     }
   ]
 }

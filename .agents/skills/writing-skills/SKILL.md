@@ -20,8 +20,12 @@ Make these elements discoverable without forcing headings when prose is clearer:
 - **Loop:** inspect, act, evaluate, and adapt.
 - **Exit:** the delivered artifact, evidence, or precise blocker.
 
-The description states the purpose and boundaries. Work commands are explicit on both hosts.
-A method used inside a run belongs in the relevant playbook or tool file.
+The description states the purpose, when to use the skill and when not to. Name the skill after the task,
+because Codex lists skills by name without their descriptions. Every distributed skill can be chosen by
+the model. Name no tool that only one host has.
+
+Keep a skill as short as it can be. What is true for one repository belongs in a file in that repository,
+which the skill points to and which must be allowed to be missing.
 
 ## Freedom and control
 
@@ -64,10 +68,7 @@ infrastructure or leave a deterministic invariant as a reminder.
 
 ## Definition of done: a skill is not finished until
 
-1. Structural validation passes: folder name equals `name`, frontmatter has `name` + `description`, and manual skills (including manual workflows and this meta-skill) have `disable-model-invocation: true` and `agents/openai.yaml` with `policy.allow_implicit_invocation: false`. Automatic skills carry neither gate.
-2. At least two positive and two negative trigger cases describe the intended boundary.
+1. `node scripts/validate-agent-os.mjs` passes.
+2. At least two `Use` and two `Skip` cases in [trigger-cases.md](trigger-cases.md) describe the intended boundary.
 3. Risky or complex behavior has a blind forward test against the observable contract, not the
    preferred reasoning trace.
-4. Keep retired material outside the package. For a retired distribution, link the last version
-   in `deprecated/README.md`. A returning skill must pass these checks again before joining
-   `plugins/agent-os-work/skills/`.

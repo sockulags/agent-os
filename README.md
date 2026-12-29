@@ -1,100 +1,55 @@
 # Agent OS
 
-[Documentation](https://sockulags.github.io/agent-os/) · [Work runtime and evidence](plugins/agent-os-work/README.md) · [Migration](plugins/agent-os-work/migration.md)
+[Documentation](https://sockulags.github.io/agent-os/) · [Changelog](docs-site/changelog.md)
 
-**Agent OS 0.21.0 ships Work only.** Start a message with `/work` in Claude Code or `$work` in Codex.
-Describe the outcome. Add why it matters and how you will recognize success if you know.
-The agent reads the project, asks about unresolved decisions and chooses how to plan, deliver,
-review and verify the result.
+A few short skills for Claude Code, Codex and Antigravity. They plan a change, build it with proof,
+and treat old code with care. There are no hooks, no logs and no commands to remember. Write what you
+want, and the agent picks the skill that fits.
 
-```text
-/work Let support export filtered tickets. Opening the CSV in Excel should show only the rows on screen.
-```
+| Skill | What it is for |
+|---|---|
+| `plan-change` | Plan a change before any code is written |
+| `build-or-fix` | Build, fix or refactor, and prove that it works |
+| `protect-existing-code` | Change old code without breaking what depends on it |
+| `verify-change` | Run and test the project by its own `verify.md` |
+| `find-recurring-bugs` | Find what had to be fixed again and which features brought bugs |
+| `sketch-screen` | Decide a screen by looking at it first |
+| `draw-flow` | See how code, data or a user flow fits together |
 
-Ask for a plan and the agent stops at a plan. Ask for a change and it follows through to verification.
-For a review of someone else's change, use `/check` or `$check`. The reviewer reports findings first.
-Ordinary messages outside a run leave the Work hooks idle.
+To plan first, ask for a plan and stop there. To go all the way, ask for the change.
 
-## Local development
+## What it keeps in your repository
 
-[Work Minimal](plugins/agent-os-work-minimal/README.md) is the checkout-only alternative under
-development. Try it alongside Work with separate manual commands. The installer, npm package,
-marketplaces and default workflow continue to use Work.
+The skills stay short because the knowledge belongs to each project. The agent creates these files
+when it learns something worth keeping, and corrects them as part of ordinary work.
+
+| File | Holds |
+|---|---|
+| `.agent-os/verify/verify.md` | How to start and test the project |
+| `.agent-os/traps.md` | What breaks without warning, and how to check it |
 
 ## Install
 
-Use Node.js 18.18 or newer. Codex and Claude Code do not need to be installed to copy the skills.
-From the root of a checkout of `main`, run the installer directly.
+Use Node.js 18.18 or newer.
 
 ```bash
-node cli/index.mjs install --platform both --yes
-```
-
-For npm, run the commands below. For a single host, replace `both` with `codex` or `claude`.
-
-```bash
-npm view @sockulags/agent-os version
 npx @sockulags/agent-os@latest install --platform both --yes
-npx @sockulags/agent-os@latest doctor
 ```
 
-Start a new session. In Codex, open `/hooks` and trust the Agent OS hooks after installation
-and after they change. Work registers `UserPromptSubmit`, `PreToolUse` and `Stop`. The first
-opens a run when the command leads the prompt. The others guard edits and check the evidence
-before the agent finishes. The host must actually run the hooks for these checks to apply.
+`both` means Claude Code and Codex. Use `claude`, `codex`, `antigravity` or `all` for another choice.
+Add `--no-policy` to leave your global instructions alone. From a checkout, replace
+`npx @sockulags/agent-os@latest` with `node cli/index.mjs`. Start a new session afterwards.
 
-## Prepare a project
+To share the skills with a team, run it with `--scope project` in the repository. Codex and
+Antigravity read the same project folder, `.agents/skills`.
 
-Run `/create-verify-skill` in Claude Code or `$create-verify-skill` in Codex once for a project.
-The agent exercises the real user flow and writes the tested steps to `.agent-os/verify/verify.md`.
-Review and commit that file for the next person. If the project already has it, check that the
-instructions still work. Video capture uses the separate [agent-video](https://github.com/sockulags/video) tool.
+As a native plugin, use `--method plugin` with `claude` or `codex`.
 
-## Update or switch
-
-A normal `update` preserves an existing Classic installation and requires explicit migration. To switch from Classic to Work, use the same
-host and scope as the existing install. With a checkout, replace `npx @sockulags/agent-os@latest`
-in these commands with `node cli/index.mjs`.
+## Update
 
 ```bash
-npx @sockulags/agent-os@latest update --platform both --package work --dry-run
-npx @sockulags/agent-os@latest update --platform both --package work --yes
+npx @sockulags/agent-os@latest update --platform both --yes
 ```
 
-The installer replaces managed skills, hooks and the managed global policy block. It preserves
-unrelated entries and stops on a conflicting personal skill. Use `--no-policy` to leave global
-instructions alone. Check project rules that still reference Classic skills.
-Finish active runs before migrating. For the old workflow, use
-[0.19.1](https://github.com/sockulags/agent-os/tree/v0.19.1) in a clean installation.
-Review [project guards](https://sockulags.github.io/agent-os/reference/guards) for supported path and staged secret checks.
-Keep required always-on checks in CI or repository hooks.
-
-## Native plugins
-
-Choose one method per host. Native plugins require the host CLI. For a native migration use
-`update --method plugin --package work` with the original host and scope. Check the host plugin
-list for remaining Classic entries and remove them before starting a new session.
-
-```bash
-npx @sockulags/agent-os@latest install --platform claude --method plugin --package work
-npx @sockulags/agent-os@latest install --platform codex --method plugin --package work
-```
-
-Use `/agent-os-work:work` with the Claude plugin and `$work` with Codex. The plugin is
-`agent-os-work@agent-os-marketplace` in Claude Code and `agent-os-work@agent-os` in Codex.
-
-## Work skills
-
-| Skill | Bucket | Invocation | Purpose |
-|---|---|---|---|
-| `work` | workflow | manual | Take a goal through the steps it needs and show the result |
-| `check` | workflow | manual | Get independent findings on a specific change |
-| `create-verify-skill` | meta | manual | Record how to run and verify this project |
-| `how` | workflow | manual | Trace how part of the code works today |
-| `why` | workflow | manual | Find recorded reasons for a design decision |
-| `teach` | workflow | manual | Learn one concept through a project example |
-| `recall` | workflow | manual | Reconstruct recent decisions and open work on a topic |
-| `catch-up` | workflow | manual | Summarize what changed since your last message |
-| `personal-mode` | meta | manual | Save your working preferences across runs |
-| `sharpen` | workflow | manual | Make a request more precise before starting |
-| `reframe` | workflow | manual | Find domain terms for the problem you are describing |
+This replaces earlier Agent OS skills and removes their hooks. Your own skills and hooks stay. Read
+[what changes](docs-site/guide/migration.md) first if you use Work or the old Core and Dev plugins.

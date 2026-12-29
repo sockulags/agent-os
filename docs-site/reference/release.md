@@ -6,17 +6,16 @@ description: Validate, version, publish, and verify an agent-os release.
 # Release routine
 
 1. **Validate the change.** Run `node scripts/validate-agent-os.mjs`,
-   `node scripts/test-validate-agent-os.mjs`, `npm test`, `npm run test:evals`,
-   `npm --prefix docs-site run build` and `git diff --check`. Review [evaluation coverage](/reference/evals).
-2. **Keep the version aligned.** Update both manifests under `plugins/agent-os-work`, `package.json`,
-   the navigation version in `docs-site/.vitepress/config.mjs` and the examples on the
-   [plugin manifests](/reference/plugin-manifests) page. Add a [changelog](/changelog) entry.
+   `node scripts/test-validate-agent-os.mjs`, `npm test`,
+   `npm --prefix docs-site run build` and `git diff --check`.
+2. **Keep the version aligned.** Update both manifests under `plugins/agent-os`, `package.json`,
+   and the navigation version in `docs-site/.vitepress/config.mjs`. Add a [changelog](/changelog) entry.
 3. **Commit, review, and merge.** Commit with the configured Git identity and no AI attribution,
    push an `agent/<description>` branch, require the repository checks on its exact head, and merge
    the pull request to `main`. Never release from a dirty worktree or an unmerged branch.
 4. **Prepare the package.** Inspect `npm pack --dry-run --json`, then run
    `node scripts/smoke-packed-install.mjs`. The smoke test installs and updates the packed artifact
-   in isolated Claude and Codex homes while proving that unrelated skills remain untouched.
+   in isolated Claude, Codex and Antigravity homes while proving that unrelated skills remain untouched.
 5. **Publish through GitHub Actions.** Create the version tag on the merged release commit, then
    create a non-draft, non-prerelease GitHub Release and mark the newest stable version `Latest`.
    That explicit release action triggers `.github/workflows/publish.yml`. Its protected `npm`
@@ -51,5 +50,4 @@ A push to `main` that touches `docs-site/**` triggers the `Docs` workflow, which
 deploys it to GitHub Pages at `https://sockulags.github.io/agent-os/`. The base path in
 `.vitepress/config.mjs` is `/agent-os/` and must match the repository name.
 
-When the skills change, the pages under `/skills/` and `/reference/` are the mirror that goes stale
-first. Treat a skill edit and its documentation page as one change.
+When the skills change, update `docs-site/skills.md` in the same change.

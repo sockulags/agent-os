@@ -8,16 +8,27 @@ description: What changed in each agent-os release, in plain terms.
 One entry per release: what changed, and what it means for how you work. Full commit-level history
 lives on [GitHub](https://github.com/sockulags/agent-os/commits/main).
 
+## 0.22.0 — Fewer, shorter skills
+
+- One plugin named `agent-os` replaces Work, Core and Dev. It has skills for planning, building, protecting existing code,
+  verifying, finding recurring bugs, sketching screens and drawing flows. See [all skills](/skills).
+- The agent can choose every skill on its own. Names describe the task, because Codex lists skills by name only.
+- Hooks, run logs and evidence storage are gone, including the check for protected paths and staged secrets.
+  [Move required checks](/guide/migration) to CI or a repository hook.
+- Project knowledge lives in [two files in the repository](/guide/project-notes) that the agent keeps current while it works.
+- `find-recurring-bugs` reads the Git history for repeated fixes and for bugs that came with new features.
+- The installer supports Antigravity with `--platform antigravity` or `all`.
+
 ## 0.21.0 — One workflow
 
 - Work is the only package. Existing Classic installations require an [explicit migration](/guide/migration).
   The previous standalone installer remains available at 0.19.1.
-- Active runs can honor [protected paths and staged secret checks](/reference/guards).
+- Active runs can honor protected paths and staged secret checks.
   Outside Work, keep mandatory checks in your own repository hooks or CI.
 - Before dispatching work, the lead checks dependencies and existing ownership. Linked units still
   get an integrated review. Bug fixes preserve a regression check when practical.
-- Explore the [interactive work loop](/), [delegation](/guide/delegation), [review](/guide/review)
-  and [evidence retention](/reference/work-records).
+- Explore the [interactive work loop](/), delegation, review
+  and evidence retention.
 
 ## 0.20.0 — Work becomes the default
 
@@ -25,7 +36,7 @@ lives on [GitHub](https://github.com/sockulags/agent-os/commits/main).
   the agent chooses the steps. Ten standalone commands cover review, learning and setup.
 - Work checks evidence against the current request and records independent review for consequential
   changes. Use `check` for an existing diff. Manage retained run evidence with `storage`, `cleanup` and `pin`.
-- Direct updates keep the installed workflow. [Switch to Work](/guide/getting-started#update-or-switch)
+- Direct updates keep the installed workflow. Switch to Work
   with `--package work`. The Classic pair remains available via `--package all`, Core via `--package core`.
 - Native plugin installs and updates default to `agent-os-work`. Select Classic explicitly to retain it.
 
@@ -141,8 +152,8 @@ situation you are in.
   and a `When` entry in the policy's `## Design` section sets the default. A screen can be left to
   delivery, which blocks nothing. A person who explicitly hands open interface decisions to the agent
   gets them recorded as `Decided: (delegated)` and listed for review.
-- **Easier to find your way:** a new [Where to start](/guide/where-to-start) page matches your
-  situation to a skill, and a [glossary](/guide/glossary) explains the terms. The agent may suggest a
+- **Easier to find your way:** a new Where to start page matches your
+  situation to a skill, and a glossary explains the terms. The agent may suggest a
   matching manual skill once, in one sentence, and then does what you asked; it still never starts
   one by itself. Installer internals moved from the guides to the reference pages, the outdated
   diagrams are replaced, and the [deliver-work](https://github.com/sockulags/agent-os/blob/v0.20.0/docs-site/skills/deliver-work.md) page opens with the ways to
@@ -189,7 +200,7 @@ files, and enforces its most important rules with hooks.
   context, protected paths, frozen accepted intents and specs during delivery, locked failing tests
   (`guards.mjs lock-test`), and a secret scan on commit. The delivery ground truth is a required check
   in `.agent-os/quality.json`, enforced by the existing quality-ratchet Stop gate. See
-  [Guard hooks](/reference/guards).
+  Guard hooks.
 - **Review in CI** — `check-work ci` reviews a pull request headless against `REVIEW.md` and the spec.
   `init-agent-os` writes `REVIEW.md`, `guards.json`, `quality.json`, and the `lint-intents` and
   `agent-review` workflows, and proposes a `CODEOWNERS` entry.
@@ -360,7 +371,7 @@ The planning-entry release: agent-os gained an entry point for work whose outcom
 - **Policy:** one continuation exception — a workflow may continue into the workflow its exit
   contract names once the developer approves that exit.
 - **Docs:** verified Codex install commands (`codex plugin marketplace add`, `codex plugin add`),
-  this changelog, a [troubleshooting page](/guide/troubleshooting), a landing-page session
+  this changelog, a troubleshooting page, a landing-page session
   transcript, transcripts on more skill pages, and a planning prologue in the worked example.
 - **Validation:** documentation prose may no longer hardcode skill counts — a validator check with
   a red case replaces the reminder that failed.

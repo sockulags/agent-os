@@ -46,7 +46,6 @@ jobs:
           node scripts/validate-agent-os.mjs
           node scripts/test-validate-agent-os.mjs
           npm test
-          npm run test:evals
 
       - name: Build documentation
         run: |

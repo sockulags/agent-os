@@ -20,21 +20,16 @@ export const VERSION = packageJson.version
 export const PACKAGE_NAME = packageJson.name
 export const MARKETPLACE_SOURCE = 'sockulags/agent-os'
 export const INSTALL_MANIFEST = '.agent-os-install.json'
-// Codex records hook trust against each hook's hash and skips new or changed hooks until trusted.
-export const CODEX_HOOK_TRUST_NOTICE = 'Codex skips new or changed hooks until you trust them: open Codex, run /hooks, and trust the Agent OS hooks for the selected package.'
-
-const PLATFORM_VALUES = ['claude', 'codex', 'both']
+const PLATFORM_VALUES = ['claude', 'codex', 'antigravity', 'both', 'all']
 const METHOD_VALUES = ['direct', 'plugin']
 const SCOPE_VALUES = ['user', 'project', 'local']
-const WORK = 'agent-os-work'
-const WORK_MARKER = '--agent-os-hook=work'
-const HOOK_TIMEOUT_SECONDS = 10
-const oldPlugins = ['agent-os-dev', 'agent-os-core', 'agent-os']
+const PLUGIN = 'agent-os'
+const retiredPlugins = ['agent-os-work', 'agent-os-dev', 'agent-os-core']
+// Earlier versions installed hooks that call scripts this package no longer ships. Installing removes them.
 const retiredHooks = [
-  { event: 'Stop', marker: '--agent-os-hook=quality-ratchet', remove: true },
-  { event: 'SessionStart', marker: '--agent-os-hook=guards', remove: true },
-  { event: 'PreToolUse', marker: '--agent-os-hook=guards', remove: true }
-]
+  ['UserPromptSubmit', 'work'], ['PreToolUse', 'work'], ['Stop', 'work'],
+  ['Stop', 'quality-ratchet'], ['SessionStart', 'guards'], ['PreToolUse', 'guards']
+].map(([event, name]) => ({ event, marker: '--agent-os-hook=' + name }))
 
 const PLUGIN_VERB_LABEL = Object.freeze({ install: 'Installing ', add: 'Installing ', update: 'Updating ' })
 
@@ -46,7 +41,7 @@ export const PLATFORM_CONFIG = Object.freeze({
     installArgs: ['plugin', 'marketplace', 'add', MARKETPLACE_SOURCE],
     refreshArgs: ['plugin', 'marketplace', 'update', 'agent-os-marketplace'],
     pluginArgs: (scope, command) => (command === 'update' ? ['install', 'update'] : ['install'])
-      .map(verb => ['plugin', verb, WORK + '@agent-os-marketplace', '--scope', scope]),
+      .map(verb => ['plugin', verb, PLUGIN + '@agent-os-marketplace', '--scope', scope]),
     nextStep: 'Restart Claude Code or run /reload-plugins.'
   }),
   codex: Object.freeze({
@@ -55,15 +50,12 @@ export const PLATFORM_CONFIG = Object.freeze({
     marketplace: 'agent-os',
     installArgs: ['plugin', 'marketplace', 'add', MARKETPLACE_SOURCE],
     refreshArgs: ['plugin', 'marketplace', 'upgrade', 'agent-os'],
-    pluginArgs: () => [['plugin', 'add', WORK + '@agent-os']],
-    nextStep: 'Start a new Codex session so the refreshed plugins are loaded. ' + CODEX_HOOK_TRUST_NOTICE
-  })
+    pluginArgs: () => [['plugin', 'add', PLUGIN + '@agent-os']],
+    nextStep: 'Start a new Codex session so the refreshed plugins are loaded.'
+  }),
+  // Antigravity reads the same skill folders. Its plugin command is not used here.
+  antigravity: Object.freeze({ label: 'Antigravity' })
 })
-
-function setupNextStep(platform, method) {
-  const invoke = platform === 'codex' ? '$work' : method === 'plugin' ? '/agent-os-work:work' : '/work'
-  return 'Start with ' + invoke + ' followed by your goal. Use create-verify-skill once per project to record how to test it.\n'
-}
 
 export class CliError extends Error {}
 
@@ -77,7 +69,7 @@ function normalizePlatform(value) {
   const normalized = value.toLowerCase()
   if (normalized === 'claude-code') return 'claude'
   if (!PLATFORM_VALUES.includes(normalized)) {
-    throw new CliError('Platform must be claude, codex, or both.')
+    throw new CliError('Platform must be claude, codex, antigravity, both, or all.')
   }
   return normalized
 }
@@ -98,29 +90,12 @@ function normalizeScope(value) {
   return normalized
 }
 
-function normalizePackage(value) {
-  const normalized = value.toLowerCase()
-  if (normalized !== 'work') {
-    throw new CliError('Only Work ships in this version. Use --package work to migrate or pin @sockulags/agent-os@0.19.1 for a Classic direct install.')
-  }
-  return normalized
-}
-
-function quoteCommandArg(value) {
-  return '"' + String(value).replaceAll('"', '\\"') + '"'
-}
-
-export function buildManagedHookCommand(scriptPath, nodePath = process.execPath, marker = WORK_MARKER) {
-  return [quoteCommandArg(nodePath), quoteCommandArg(scriptPath), 'hook', marker].join(' ')
-}
-
 export function parseArgs(argv) {
   const result = {
     command: 'install',
     platform: null,
     method: null,
     scope: null,
-    package: null,
     policy: null,
     yes: false,
     dryRun: false,
@@ -173,11 +148,6 @@ export function parseArgs(argv) {
       index += 1
     } else if (argument.startsWith('--scope=')) {
       result.scope = normalizeScope(argument.slice('--scope='.length))
-    } else if (argument === '--package') {
-      result.package = normalizePackage(valueAfter(argv, index, argument))
-      index += 1
-    } else if (argument.startsWith('--package=')) {
-      result.package = normalizePackage(argument.slice('--package='.length))
     } else {
       throw new CliError('Unknown option "' + argument + '". Use --help for usage.')
     }
@@ -189,6 +159,7 @@ export function parseArgs(argv) {
 
 export function selectedPlatforms(platform) {
   if (platform === 'both') return ['claude', 'codex']
+  if (platform === 'all') return ['claude', 'codex', 'antigravity']
   return [platform]
 }
 
@@ -197,14 +168,16 @@ export function targetSkillRoot(platform, scope, {
   cwd = process.cwd()
 } = {}) {
   if (scope === 'user') {
+    if (platform === 'antigravity') return path.join(homeDir, '.gemini', 'config', 'skills')
     return platform === 'codex'
       ? path.join(homeDir, '.codex', 'skills')
       : path.join(homeDir, '.claude', 'skills')
   }
   if (scope === 'project') {
-    return platform === 'codex'
-      ? path.join(cwd, '.agents', 'skills')
-      : path.join(cwd, '.claude', 'skills')
+    // Codex and Antigravity share the project folder.
+    return platform === 'claude'
+      ? path.join(cwd, '.claude', 'skills')
+      : path.join(cwd, '.agents', 'skills')
   }
   throw new CliError('Local scope is available only with --method plugin.')
 }
@@ -228,7 +201,6 @@ export function hookConfigPath(platform, scope, {
 
 export function buildPlan(options, pathOptions = {}) {
   const { command, platform, method = 'direct', scope = 'user', policy = true } = options
-  checkMigration({ ...options, scope, method }, pathOptions)
   const steps = []
   for (const name of selectedPlatforms(platform)) {
     const config = PLATFORM_CONFIG[name]
@@ -240,14 +212,14 @@ export function buildPlan(options, pathOptions = {}) {
         command: 'filesystem',
         args: [root],
         description: (command === 'update' ? 'Update' : 'Install') +
-          ' Agent OS managed skills (agent-os-work) for ' + config.label + '.'
+          ' Agent OS managed skills for ' + config.label + '.'
       })
-      steps.push({
+      if (name !== 'antigravity') steps.push({
         platform: name,
-        kind: 'install-hooks',
+        kind: 'remove-retired-hooks',
         command: 'filesystem',
         args: [hookConfigPath(name, scope, pathOptions)],
-        description: 'Merge the Work UserPromptSubmit, PreToolUse and Stop hooks into the ' + config.label + ' configuration.'
+        description: 'Remove hooks that earlier Agent OS versions added to the ' + config.label + ' configuration.'
       })
       continue
     }
@@ -290,12 +262,12 @@ export function buildPlan(options, pathOptions = {}) {
               : 'Install the current Agent OS plugin snapshot.'
       })
     }
-    if (name === 'claude' && options.package === 'work') {
-      for (const plugin of oldPlugins) {
+    if (name === 'claude') {
+      for (const plugin of retiredPlugins) {
         steps.push({
-          platform: name, kind: 'remove-alternative', command: config.command,
+          platform: name, kind: 'remove-retired-plugin', command: config.command,
           args: ['plugin', 'uninstall', plugin + '@' + config.marketplace, '--scope', scope],
-          description: 'Remove the alternative plugin if present after installation succeeds.'
+          description: 'Remove the retired plugin if present after installation succeeds.'
         })
       }
     }
@@ -306,7 +278,7 @@ export function buildPlan(options, pathOptions = {}) {
       kind: 'install-policy',
       command: 'node',
       args: [],
-      description: 'Sync the shared global policy for Claude Code and Codex.'
+      description: 'Sync the shared global policy for the selected platforms.'
     })
   }
   return steps
@@ -410,11 +382,13 @@ export async function resolveOptions(parsed, {
 
   let platform = parsed.platform
   if (!platform) {
-    if (!interactive) throw new CliError('Choose a platform with --platform claude, codex, or both.')
+    if (!interactive) throw new CliError('Choose a platform with --platform claude, codex, antigravity, both, or all.')
     platform = await choose('Where should Agent OS be installed?', [
       { value: 'codex', label: 'Codex' },
       { value: 'claude', label: 'Claude Code' },
-      { value: 'both', label: 'Both' }
+      { value: 'antigravity', label: 'Antigravity' },
+      { value: 'both', label: 'Codex and Claude Code' },
+      { value: 'all', label: 'All three' }
     ], dependencies)
   }
 
@@ -446,6 +420,9 @@ export async function resolveOptions(parsed, {
   if (method === 'direct' && scope === 'local') {
     throw new CliError('Local scope is available only with --method plugin. Use user or project.')
   }
+  if (method === 'plugin' && selectedPlatforms(platform).includes('antigravity')) {
+    throw new CliError('Install Antigravity with --method direct.')
+  }
 
   let policy = parsed.policy
   if (policy === null) {
@@ -460,7 +437,7 @@ export async function resolveOptions(parsed, {
 const policyPath = path.join(packageRoot, 'policy.md')
 
 export function listPackagedSkills(fsImpl = fs, root = packageRoot) {
-  const sourceRoot = path.join(root, 'plugins', WORK, 'skills')
+  const sourceRoot = path.join(root, 'plugins', PLUGIN, 'skills')
   if (!fsImpl.existsSync(sourceRoot)) throw new CliError('Packaged skills directory is missing: ' + sourceRoot)
   const skills = fsImpl.readdirSync(sourceRoot, { withFileTypes: true })
     .filter(entry => entry.isDirectory() && fsImpl.existsSync(path.join(sourceRoot, entry.name, 'SKILL.md')))
@@ -484,13 +461,6 @@ function managedCommandHooks(value, marker, matches = []) {
   return matches
 }
 
-function containsMarker(value, marker) {
-  if (typeof value === 'string') return value.includes(marker)
-  if (Array.isArray(value)) return value.some((item) => containsMarker(item, marker))
-  if (value && typeof value === 'object') return Object.values(value).some((item) => containsMarker(item, marker))
-  return false
-}
-
 function removeManagedHook(groups, entry) {
   for (const group of groups) {
     if (Array.isArray(group?.hooks)) group.hooks = group.hooks.filter((hook) => hook !== entry)
@@ -498,98 +468,30 @@ function removeManagedHook(groups, entry) {
   return groups.filter((group) => !Array.isArray(group?.hooks) || group.hooks.length > 0)
 }
 
-// entries: [{ event, marker, command, matcher?, remove? }]. Each marker owns exactly one command hook
-// per event; unrelated hooks and settings are preserved byte-for-byte in meaning.
-export function planManagedHooks(content, entries, target = 'Agent OS hook configuration') {
+// Removes exactly the command hooks earlier versions marked as their own; everything else stays as it was.
+export function planHookRemoval(content, target = 'Agent OS hook configuration') {
+  const unchanged = { changed: false, content }
+  if (!retiredHooks.some(({ marker }) => content.includes(marker))) return unchanged
   let config
-  if (!content.trim()) {
-    config = {}
-  } else {
-    try {
-      config = JSON.parse(content)
-    } catch (cause) {
-      throw new CliError('Cannot read ' + target + ': ' + cause.message + '; no files were changed.')
-    }
+  try {
+    config = JSON.parse(content)
+  } catch (cause) {
+    throw new CliError('Cannot read ' + target + ': ' + cause.message + '; no files were changed.')
   }
-  if (!config || typeof config !== 'object' || Array.isArray(config)) {
-    throw new CliError('Refusing to merge the Agent OS hook into malformed ' + target + '; no files were changed.')
-  }
-  const hadHooks = config.hooks !== undefined
-  if (config.hooks === undefined) config.hooks = {}
-  if (!config.hooks || typeof config.hooks !== 'object' || Array.isArray(config.hooks)) {
-    throw new CliError('Refusing to merge the Agent OS hook into malformed ' + target + '.hooks; no files were changed.')
-  }
-
-  const markers = [...new Set(entries.map((entry) => entry.marker))]
-  for (const marker of markers) {
-    const events = entries.filter((entry) => entry.marker === marker).map((entry) => entry.event)
-    let found = 0
-    for (const [event, value] of Object.entries(config.hooks)) {
-      const matches = managedCommandHooks(value, marker)
-      if (matches.length && !events.includes(event)) {
-        throw new CliError('Refusing to update an Agent OS hook outside hooks.' + events.join('/hooks.') + ' in ' + target + '; no files were changed.')
-      }
-      found += matches.length
-    }
-    if (containsMarker(config, marker) && found === 0) {
-      throw new CliError('Refusing to update an ambiguous Agent OS hook marker in ' + target + '; no files were changed.')
-    }
-  }
-
+  const hooks = config?.hooks
+  if (!hooks || typeof hooks !== 'object') return unchanged
   let changed = false
-  let added = false
-  for (const entry of entries) {
-    const timeout = entry.timeout ?? HOOK_TIMEOUT_SECONDS
-    if (config.hooks[entry.event] === undefined) {
-      if (entry.remove) continue
-      config.hooks[entry.event] = []
+  for (const { event, marker } of retiredHooks) {
+    if (!Array.isArray(hooks[event])) continue
+    for (const entry of managedCommandHooks(hooks[event], marker)) {
+      hooks[event] = removeManagedHook(hooks[event], entry)
+      changed = true
     }
-    if (!Array.isArray(config.hooks[entry.event])) {
-      throw new CliError('Refusing to merge the Agent OS hook into malformed ' + target + '.hooks.' + entry.event + '; no files were changed.')
-    }
-    const managed = managedCommandHooks(config.hooks[entry.event], entry.marker)
-    if (managed.length > 1) {
-      throw new CliError('Refusing to update multiple Agent OS hook entries in ' + target + '; no files were changed.')
-    }
-    if (managed.length === 1 && managed[0].type !== 'command') {
-      throw new CliError('Refusing to update a malformed Agent OS command hook in ' + target + '; no files were changed.')
-    }
-    if (entry.remove) {
-      if (managed.length === 1) {
-        config.hooks[entry.event] = removeManagedHook(config.hooks[entry.event], managed[0])
-        if (config.hooks[entry.event].length === 0) delete config.hooks[entry.event]
-        changed = true
-      }
-      continue
-    }
-    if (managed.length === 1) {
-      const hook = managed[0]
-      if (hook.command !== entry.command || hook.timeout !== timeout) {
-        hook.command = entry.command
-        hook.timeout = timeout
-        changed = true
-      }
-      const group = config.hooks[entry.event].find((item) => Array.isArray(item?.hooks) && item.hooks.includes(hook))
-      if (entry.matcher && group && group.matcher !== entry.matcher) {
-        group.matcher = entry.matcher
-        changed = true
-      }
-      continue
-    }
-    config.hooks[entry.event].push({
-      ...(entry.matcher ? { matcher: entry.matcher } : {}),
-      hooks: [{ type: 'command', command: entry.command, timeout }]
-    })
-    changed = true
-    added = true
+    if (hooks[event].length === 0) delete hooks[event]
   }
-  if (!hadHooks && Object.keys(config.hooks).length === 0) delete config.hooks
-  if (!changed) return { changed: false, status: 'OK', content }
-  return {
-    changed: true,
-    status: added ? 'ADDED' : 'UPDATED',
-    content: JSON.stringify(config, null, 2) + '\n'
-  }
+  if (!changed) return unchanged
+  if (Object.keys(hooks).length === 0) delete config.hooks
+  return { changed: true, content: JSON.stringify(config, null, 2) + '\n' }
 }
 
 function readInstallManifest(root, fsImpl = fs) {
@@ -612,36 +514,20 @@ function readInstallManifest(root, fsImpl = fs) {
 }
 
 function directTargets(options, { homeDir, cwd }) {
-  return selectedPlatforms(options.platform).map((platform) => ({
+  const targets = selectedPlatforms(options.platform).map((platform) => ({
     platform,
     scope: options.scope,
     root: targetSkillRoot(platform, options.scope, { homeDir, cwd }),
-    hookPath: hookConfigPath(platform, options.scope, { homeDir, cwd })
+    // Agent OS never installed hooks for Antigravity.
+    hookPath: platform === 'antigravity' ? null : hookConfigPath(platform, options.scope, { homeDir, cwd })
   }))
+  return targets.filter((target, index) => targets.findIndex((other) => other.root === target.root) === index)
 }
 
-// Use the same event filters and timeouts as the native plugin.
-const workHooks = JSON.parse(fs.readFileSync(path.join(packageRoot, 'plugins', 'agent-os-work', 'hooks', 'hooks.json'), 'utf8')).hooks
-const workEvents = Object.keys(workHooks)
 function prepareHookPlans(options, { homeDir, cwd, fsImpl = fs }) {
-  return directTargets(options, { homeDir, cwd }).map((target) => {
-    const runner = path.join(target.root, 'work', 'scripts', 'gate.mjs')
-    const command = buildManagedHookCommand(runner, process.execPath, WORK_MARKER)
-    const entries = [
-      ...retiredHooks,
-      ...workEvents.map((event) => ({
-        event, command, marker: WORK_MARKER,
-        matcher: workHooks[event][0].matcher, timeout: workHooks[event][0].hooks[0].timeout
-      }))
-    ]
-    const current = fsImpl.existsSync(target.hookPath)
-      ? fsImpl.readFileSync(target.hookPath, 'utf8')
-      : ''
-    return {
-      ...target,
-      command,
-      ...planManagedHooks(current, entries, target.hookPath)
-    }
+  return directTargets(options, { homeDir, cwd }).filter((target) => target.hookPath).map((target) => {
+    const current = fsImpl.existsSync(target.hookPath) ? fsImpl.readFileSync(target.hookPath, 'utf8') : ''
+    return { ...target, ...planHookRemoval(current, target.hookPath) }
   })
 }
 
@@ -664,22 +550,16 @@ function applyHookPlans(plans, { output, fsImpl = fs }) {
   const applied = []
   try {
     for (const plan of plans) {
-      if (plan.changed) {
-        const previous = fsImpl.existsSync(plan.hookPath)
-          ? fsImpl.readFileSync(plan.hookPath, 'utf8')
-          : null
-        applied.push({ ...plan, previous })
-        writeFileAtomic(plan.hookPath, plan.content, fsImpl)
-      }
-      output.write(plan.status.padEnd(7) + plan.hookPath + '\n')
+      if (!plan.changed) continue
+      applied.push({ ...plan, previous: fsImpl.readFileSync(plan.hookPath, 'utf8') })
+      writeFileAtomic(plan.hookPath, plan.content, fsImpl)
+      output.write('Removed retired Agent OS hooks from ' + plan.hookPath + '\n')
     }
-    if (plans.some((plan) => plan.changed && plan.platform === 'codex')) output.write(CODEX_HOOK_TRUST_NOTICE + '\n')
   } catch (cause) {
     let rollbackFailure = null
     for (const plan of applied.reverse()) {
       try {
-        if (plan.previous === null) fsImpl.rmSync(plan.hookPath, { force: true })
-        else writeFileAtomic(plan.hookPath, plan.previous, fsImpl)
+        writeFileAtomic(plan.hookPath, plan.previous, fsImpl)
       } catch (rollbackCause) {
         rollbackFailure ??= rollbackCause
       }
@@ -723,15 +603,10 @@ function replaceManagedSkills(target, sources, skillNames, previousManifest, fsI
   try {
     fsImpl.mkdirSync(stageRoot, { recursive: true })
     for (const name of skillNames) {
-      fsImpl.cpSync(sources[name], path.join(stageRoot, name), { recursive: true })
+      fsImpl.cpSync(sources[name], path.join(stageRoot, name), {
+        recursive: true, filter: (file) => !file.endsWith('.test.mjs')
+      })
     }
-    // A direct install copies skill folders, so include the plugin runtime in the Work skill.
-    const runtime = path.resolve(sources.work, '..', '..', 'scripts')
-    const installedScripts = path.join(stageRoot, 'work', 'scripts')
-    fsImpl.cpSync(runtime, installedScripts, { recursive: true, filter: (file) =>
-      !file.endsWith('.test.mjs') && !['gate-fixture.mjs', 'lint-contract.mjs'].includes(path.basename(file)) })
-    if (!fsImpl.existsSync(path.join(installedScripts, 'gate.mjs'))) throw new CliError('Work runner is missing.')
-
     if (namesToBackup.length > 0) fsImpl.mkdirSync(backupRoot, { recursive: true })
     for (const name of namesToBackup) {
       fsImpl.renameSync(path.join(target.root, name), path.join(backupRoot, name))
@@ -750,8 +625,7 @@ function replaceManagedSkills(target, sources, skillNames, previousManifest, fsI
       platform: target.platform,
       scope: target.scope,
       skills: skillNames,
-      packages: [WORK],
-      integrations: { hooks: { configPath: target.hookPath, events: workEvents, marker: WORK_MARKER } }
+      packages: [PLUGIN]
     }
     writeFileAtomic(manifestPath, JSON.stringify(manifest, null, 2) + '\n', fsImpl)
   } catch (error) {
@@ -864,7 +738,6 @@ function applyDirectInstall(options, plan, {
       ' ' + plan.skillNames.length + ' managed skills in ' + target.root + '...\n')
     replaceManagedSkills(target, plan.sources, plan.skillNames, plan.manifests[index], fsImpl)
     output.write('Done. Start a new ' + config.label + ' session to load the skills.\n')
-    output.write(setupNextStep(target.platform, 'direct'))
   })
 }
 
@@ -935,16 +808,15 @@ function executePlugin(options, { output, execute, exists }) {
       assertSuccess(execute(config.command, pluginArgs), config.command, pluginArgs)
     }
     // Keep an existing plugin usable until its replacement has installed successfully.
-    if (name === 'claude' && options.package === 'work') {
-      for (const plugin of oldPlugins) {
+    if (name === 'claude') {
+      for (const plugin of retiredPlugins) {
         const args = ['plugin', 'uninstall', plugin + '@' + config.marketplace, '--scope', options.scope]
         if (execute(config.command, args, { capture: true }).status === 0) output.write('Removed ' + plugin + '.\n')
       }
-    } else if (name === 'codex' && options.package === 'work') {
-      output.write('Remove any remaining Classic plugins in /plugins before starting Work.\n')
+    } else {
+      output.write('Remove any remaining agent-os-work, agent-os-dev or agent-os-core plugin in /plugins.\n')
     }
     output.write('Done. ' + config.nextStep + '\n')
-    output.write(setupNextStep(name, 'plugin'))
   }
 }
 
@@ -966,37 +838,6 @@ function applyPolicyPlans(plans, { output, fsImpl }) {
   }
 }
 
-// --yes accepts defaults, never a change of workflow. Check every host before the first write.
-function checkMigration(options, { homeDir = os.homedir(), cwd = process.cwd(), fsImpl = fs } = {}) {
-  if (options.package) return normalizePackage(options.package)
-  for (const platform of selectedPlatforms(options.platform)) {
-    let classic = false
-    if (options.method === 'plugin') {
-      const root = path.join(homeDir, '.' + platform, 'plugins')
-      if (platform === 'claude') {
-        const file = path.join(root, 'installed_plugins.json')
-        if (fsImpl.existsSync(file)) {
-          const plugins = JSON.parse(fsImpl.readFileSync(file, 'utf8')).plugins ?? {}
-          classic = Object.keys(plugins).some(key => oldPlugins.includes(key.split('@')[0]))
-        }
-      } else {
-        const cache = path.join(root, 'cache')
-        if (fsImpl.existsSync(cache)) {
-          classic = fsImpl.readdirSync(cache).some(market => oldPlugins.some(name => fsImpl.existsSync(path.join(cache, market, name))))
-        }
-      }
-    } else {
-      const root = targetSkillRoot(platform, options.scope ?? 'user', { homeDir, cwd })
-      const manifest = readInstallManifest(root, fsImpl)
-      classic = manifest && (manifest.packages?.length !== 1 || manifest.packages[0] !== WORK)
-    }
-    if (classic) {
-      throw new CliError('Classic detected for ' + platform + '. No files changed. To switch to Work, repeat with --package work. ' +
-        'Work hooks run only during a Work session. Review project checks and any existing guards before switching.')
-    }
-  }
-}
-
 export async function executeInstall(options, {
   output = process.stdout,
   spawn = spawnSync,
@@ -1008,7 +849,6 @@ export async function executeInstall(options, {
   sourceRoot = packageRoot,
   policyFile
 } = {}) {
-  checkMigration(options, { homeDir, cwd, fsImpl })
   const policyPlans = options.policy
     ? preparePolicyPlans({
         fsImpl, homeDir, policyFile: policyFile ?? policyPath, platform: options.platform
@@ -1027,7 +867,6 @@ export async function executeInstall(options, {
     const rollback = prepareManagedSkillRollback(directPlan, fsImpl)
     try {
       applyDirectInstall(options, directPlan, { output, fsImpl })
-      output.write('\n[Agent OS hooks]\n')
       applyHookPlans(hookPlans, { output, fsImpl })
     } catch (cause) {
       try {
@@ -1058,14 +897,13 @@ export function printHelp(output = process.stdout) {
     '  npx ' + PACKAGE_NAME + ' install\n' +
     '  npx ' + PACKAGE_NAME + ' update\n' +
     '  npx ' + PACKAGE_NAME + '@latest doctor   Report installed versions, drift, and fixes (read-only)\n' +
-    '  agent-os storage | cleanup [--dry-run] | pin <run> | unpin <run>  Work evidence\n\n' +
+    '\n' +
     'Direct installation is the default and does not require Codex or Claude Code CLI.\n' +
-    'Start with /work or $work. Migrating a Classic install requires --package work.\n\n' +
+    'Updating replaces an earlier Agent OS installation and removes its hooks.\n\n' +
     'Options:\n' +
-    '  -p, --platform <name>  claude, codex, or both\n' +
+    '  -p, --platform <name>  claude, codex, antigravity, both (claude and codex), or all\n' +
     '  -m, --method <name>    direct (default) or plugin\n' +
     '  -s, --scope <name>     user or project; plugin mode also supports local\n' +
-    '  --package work         Explicitly migrate an existing Classic installation\n' +
     '  --policy               Sync the global policy file of each selected platform\n' +
     '  --no-policy            Leave global policy files unchanged\n' +
     '  -y, --yes              Accept defaults; useful in scripts\n' +
@@ -1091,10 +929,6 @@ export function printPlan(options, output = process.stdout, pathOptions = {}) {
 }
 
 export async function run(argv = process.argv.slice(2), dependencies = {}) {
-  if (['storage', 'cleanup', 'pin', 'unpin', 'delivery'].includes(argv[0])) {
-    const { storageCli } = await import('../plugins/agent-os-work/scripts/cleanup.mjs')
-    return storageCli(argv, dependencies.cwd, dependencies.output)
-  }
   const parsed = parseArgs(argv)
   if (parsed.help || parsed.command === 'help') {
     printHelp(dependencies.output || process.stdout)
