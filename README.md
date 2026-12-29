@@ -51,5 +51,5 @@ As a native plugin, use `--method plugin` with `claude` or `codex`.
 npx @sockulags/agent-os@latest update --platform both --yes
 ```
 
-This replaces earlier Agent OS skills and removes their hooks. Your own skills and hooks stay. Read
-[what changes](docs-site/guide/migration.md) first if you use Work or the old Core and Dev plugins.
+This replaces earlier Agent OS skills and removes their hooks. Your own skills and hooks stay. The old
+checks for protected paths and secrets end, so read [what changes](docs-site/guide/migration.md) first if you use Work or the old Core and Dev plugins.

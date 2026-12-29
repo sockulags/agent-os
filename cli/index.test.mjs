@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { PassThrough } from 'node:stream'
 import test, { after } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
@@ -17,6 +18,7 @@ import {
   policyBlockVersion,
   resolveOptions,
   run,
+  SAFEGUARD_WARNING,
   targetSkillRoot,
   VERSION
 } from './index.mjs'
@@ -691,4 +693,31 @@ test('Claude plugin update removes retired plugins only after the new one is ins
     assert.ok(calls.indexOf('plugin uninstall ' + name + '@agent-os-marketplace --scope user') > installed)
   }
   assert.equal(calls.includes('plugin uninstall agent-os@agent-os-marketplace --scope user'), false)
+})
+
+test('an update warns before it removes safeguards, and a refusal changes nothing', async () => {
+  const homeDir = temporaryRoot()
+  const settings = path.join(homeDir, '.claude', 'settings.json')
+  const before = JSON.stringify({ hooks: { PreToolUse: [retired('guards')] } })
+  fs.mkdirSync(path.dirname(settings), { recursive: true })
+  fs.writeFileSync(settings, before)
+  const options = { command: 'update', platform: 'claude', method: 'direct', scope: 'user', policy: false }
+  const attempt = async (answer, extra) => {
+    const input = Object.assign(new PassThrough(), { isTTY: true })
+    const output = Object.assign(new PassThrough(), { isTTY: true })
+    let text = ''
+    output.on('data', chunk => { text += chunk })
+    input.end(answer + '\n')
+    try { await executeInstall({ ...options, ...extra }, { input, output, homeDir, cwd: homeDir }) } catch (error) { text += error.message }
+    return text
+  }
+  const refused = await attempt('')
+  assert.ok(refused.includes(SAFEGUARD_WARNING))
+  assert.match(refused, /Stopped before any files were changed/)
+  assert.equal(fs.readFileSync(settings, 'utf8'), before)
+  assert.equal(fs.existsSync(path.join(homeDir, '.claude', 'skills')), false)
+  const accepted = await attempt('', { yes: true })
+  assert.ok(accepted.indexOf(SAFEGUARD_WARNING) < accepted.indexOf('Updating'))
+  assert.equal(JSON.parse(fs.readFileSync(settings, 'utf8')).hooks, undefined)
+  assert.equal((await attempt('')).includes(SAFEGUARD_WARNING), false)
 })

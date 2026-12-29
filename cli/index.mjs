@@ -31,6 +31,10 @@ const retiredHooks = [
   ['Stop', 'quality-ratchet'], ['SessionStart', 'guards'], ['PreToolUse', 'guards']
 ].map(([event, name]) => ({ event, marker: '--agent-os-hook=' + name }))
 
+export const SAFEGUARD_WARNING = 'Earlier Agent OS hooks will be removed. They could block edits to protected paths and commits ' +
+  'that contain secrets, for example through .agent-os/guards.json. Nothing replaces them. If you rely on them, first turn on ' +
+  'push protection, a required check or a repository hook.'
+
 const PLUGIN_VERB_LABEL = Object.freeze({ install: 'Installing ', add: 'Installing ', update: 'Updating ' })
 
 export const PLATFORM_CONFIG = Object.freeze({
@@ -219,7 +223,7 @@ export function buildPlan(options, pathOptions = {}) {
         kind: 'remove-retired-hooks',
         command: 'filesystem',
         args: [hookConfigPath(name, scope, pathOptions)],
-        description: 'Remove hooks that earlier Agent OS versions added to the ' + config.label + ' configuration.'
+        description: 'Remove hooks that earlier Agent OS versions added to the ' + config.label + ' configuration, including checks for protected paths and secrets.'
       })
       continue
     }
@@ -839,6 +843,7 @@ function applyPolicyPlans(plans, { output, fsImpl }) {
 }
 
 export async function executeInstall(options, {
+  input = process.stdin,
   output = process.stdout,
   spawn = spawnSync,
   execute = (command, args, runOptions) => runExternal(command, args, { ...runOptions, spawn }),
@@ -860,6 +865,14 @@ export async function executeInstall(options, {
   const hookPlans = options.method === 'plugin'
     ? null
     : prepareHookPlans(options, { fsImpl, homeDir, cwd })
+
+  // Native plugins carry their own hooks, so an update there may remove them without a trace in the host settings.
+  if (hookPlans ? hookPlans.some((plan) => plan.changed) : options.command === 'update') {
+    output.write('\nWarning: ' + SAFEGUARD_WARNING + '\n')
+    if (!options.yes && input.isTTY && output.isTTY && !await confirm('Continue?', { input, output }, false)) {
+      throw new CliError('Stopped before any files were changed.')
+    }
+  }
 
   if (options.method === 'plugin') {
     executePlugin(options, { output, execute, exists })

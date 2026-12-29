@@ -14,7 +14,7 @@ lives on [GitHub](https://github.com/sockulags/agent-os/commits/main).
   verifying, finding recurring bugs, sketching screens and drawing flows. See [all skills](/skills).
 - The agent can choose every skill on its own. Names describe the task, because Codex lists skills by name only.
 - Hooks, run logs and evidence storage are gone, including the check for protected paths and staged secrets.
-  [Move required checks](/guide/migration) to CI or a repository hook.
+  [Move required checks](/guide/migration) to CI or a repository hook. The installer warns before it removes them.
 - Project knowledge lives in [two files in the repository](/guide/project-notes) that the agent keeps current while it works.
 - `find-recurring-bugs` reads the Git history for repeated fixes and for bugs that came with new features.
 - The installer supports Antigravity with `--platform antigravity` or `all`.

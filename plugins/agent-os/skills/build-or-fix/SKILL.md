@@ -14,7 +14,7 @@ The result is the requested change, working, with proof. Stay inside the request
 5. Prove it with `verify-change` and the checks that cover what changed. Add tests where a mistake would matter, not for coverage.
 6. Read the whole diff against the request. When the change touches permissions, money, stored data, a shared contract or something hard to undo, have a fresh agent review it read-only. Give it the request, the diff and the proof, not your reasoning. Fix the findings that hold, then check again. If no reviewer can be started, say so.
 
-Report what changed, what was run and what it showed, and anything unproven.
+Report what changed, what was run and what it showed, and anything unproven. When you draft a pull request or an issue, follow [writing.md](writing.md).
 
 ## Keep the repository's notes true
 

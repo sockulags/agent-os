@@ -14,7 +14,7 @@ The agent chooses these on its own from what you write. You can also name one.
 
 ## How they fit together
 
-`plan-change` ends with a plan. `build-or-fix` carries a change through to proof, with a separate review when the change is risky. Both use `protect-existing-code` when they touch code that already exists.
+`plan-change` ends with a plan. `build-or-fix` carries a change through to proof, with a separate review when the change is risky. Both follow the same short guide when they draft a pull request or an issue, and both use `protect-existing-code` when they touch code that already exists.
 
 `verify-change` is almost only a pointer. It follows the project's own [verify.md](/guide/project-notes).
 
