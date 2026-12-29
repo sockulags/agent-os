@@ -3,22 +3,22 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { PassThrough } from 'node:stream'
 import test, { after } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
-  buildManagedHookCommand,
   buildPlan,
-  CODEX_HOOK_TRUST_NOTICE,
   executeInstall,
   hookConfigPath,
   INSTALL_MANIFEST,
   PACKAGE_NAME,
   parseArgs,
-  planManagedHooks,
+  planHookRemoval,
   planPolicyUpdate,
   policyBlockVersion,
   resolveOptions,
   run,
+  SAFEGUARD_WARNING,
   targetSkillRoot,
   VERSION
 } from './index.mjs'
@@ -44,13 +44,14 @@ after(() => {
   for (const root of temporaryRoots) fs.rmSync(root, { recursive: true, force: true })
 })
 
+const retired = event => ({ hooks: [{ type: 'command', command: '"/opt/my node/node" "/skills/work/scripts/gate.mjs" hook --agent-os-hook=' + event }] })
+
 test('defaults to guided direct install', () => {
   assert.deepEqual(parseArgs([]), {
     command: 'install',
     platform: null,
     method: null,
     scope: null,
-    package: null,
     policy: null,
     yes: false,
     dryRun: false,
@@ -75,7 +76,6 @@ test('parses non-interactive direct update flags', () => {
     platform: 'both',
     method: 'direct',
     scope: 'project',
-    package: null,
     policy: false,
     yes: true,
     dryRun: false,
@@ -91,7 +91,6 @@ test('supports Claude Code as a platform alias and upgrade as update', () => {
     platform: 'claude',
     method: null,
     scope: null,
-    package: null,
     policy: null,
     yes: true,
     dryRun: false,
@@ -149,7 +148,7 @@ test('builds direct filesystem plans without marketplace commands', () => {
     scope: 'user',
     policy: false
   }, { homeDir: root, cwd: root })
-  assert.deepEqual(plan.map((step) => step.kind), ['install-skills', 'install-hooks', 'install-skills', 'install-hooks'])
+  assert.deepEqual(plan.map((step) => step.kind), ['install-skills', 'remove-retired-hooks', 'install-skills', 'remove-retired-hooks'])
   assert.deepEqual(plan.map((step) => step.command), ['filesystem', 'filesystem', 'filesystem', 'filesystem'])
   assert.equal(plan[0].args[0], path.join(root, '.claude', 'skills'))
   assert.equal(plan[1].args[0], path.join(root, '.claude', 'settings.json'))
@@ -171,7 +170,7 @@ test('installs both hosts and policy without either host CLI', async () => {
   const homeDir = path.join(root, 'home')
   const cwd = path.join(root, 'project')
   await executeInstall({
-    package: 'work', command: 'install',
+    command: 'install',
     platform: 'both',
     method: 'direct',
     scope: 'user',
@@ -186,20 +185,13 @@ test('installs both hosts and policy without either host CLI', async () => {
 
   for (const agent of ['.claude', '.codex']) {
     const skillsRoot = path.join(homeDir, agent, 'skills')
-    assert.equal(fs.existsSync(path.join(skillsRoot, 'work', 'SKILL.md')), true)
+    assert.equal(fs.existsSync(path.join(skillsRoot, 'build-or-fix', 'SKILL.md')), true)
     const manifest = JSON.parse(fs.readFileSync(path.join(skillsRoot, INSTALL_MANIFEST), 'utf8'))
     assert.equal(manifest.package, PACKAGE_NAME)
     assert.equal(manifest.version, VERSION)
     assert.equal(manifest.schemaVersion, 2)
-    assert.ok(manifest.skills.includes('work'))
-    assert.equal(manifest.integrations.hooks.events.includes('Stop'), true)
-    const hookFile = path.join(homeDir, agent, agent === '.claude' ? 'settings.json' : 'hooks.json')
-    assert.equal(fs.existsSync(hookFile), true)
-    const hookConfig = JSON.parse(fs.readFileSync(hookFile, 'utf8'))
-    const command = hookConfig.hooks.Stop.find((group) =>
-      JSON.stringify(group).includes('--agent-os-hook=work')).hooks[0].command
-    assert.equal(command.includes(path.join(skillsRoot, 'work', 'scripts', 'gate.mjs')), true)
-    assert.equal(command.includes(packageRootForTest()), false)
+    assert.ok(manifest.skills.includes('build-or-fix'))
+    assert.equal(fs.existsSync(path.join(homeDir, agent, agent === '.claude' ? 'settings.json' : 'hooks.json')), false)
   }
   assert.match(fs.readFileSync(path.join(homeDir, '.claude', 'CLAUDE.md'), 'utf8'), /BEGIN AGENT OS/)
   assert.match(fs.readFileSync(path.join(homeDir, '.codex', 'AGENTS.md'), 'utf8'), /BEGIN AGENT OS/)
@@ -214,118 +206,13 @@ test('maps direct hook configuration paths for user and project scopes', () => {
   assert.equal(hookConfigPath('codex', 'project', { homeDir: root, cwd: project }), path.join(project, '.codex', 'hooks.json'))
 })
 
-test('direct project install configures both hosts without replacing unrelated hooks', async () => {
-  const root = temporaryRoot()
-  const project = path.join(root, 'project')
-  const claudeConfig = path.join(project, '.claude', 'settings.json')
-  const codexConfig = path.join(project, '.codex', 'hooks.json')
-  fs.mkdirSync(path.dirname(claudeConfig), { recursive: true })
-  fs.mkdirSync(path.dirname(codexConfig), { recursive: true })
-  const unrelated = {
-    permissions: { allow: ['Read'] },
-    hooks: {
-      PreToolUse: [{ hooks: [{ type: 'command', command: 'developer-preflight' }] }],
-      Stop: [{ hooks: [{ type: 'command', command: 'developer-stop' }] }]
-    }
-  }
-  fs.writeFileSync(claudeConfig, JSON.stringify(unrelated, null, 2) + '\n')
-  fs.writeFileSync(codexConfig, JSON.stringify(unrelated, null, 2) + '\n')
-  await executeInstall({
-    package: 'work', command: 'install', platform: 'both', method: 'direct', scope: 'project', policy: false
-  }, { output: silentOutput(), homeDir: root, cwd: project })
-
-  for (const [file, skillsRoot] of [
-    [claudeConfig, path.join(project, '.claude', 'skills')],
-    [codexConfig, path.join(project, '.agents', 'skills')]
-  ]) {
-    const config = JSON.parse(fs.readFileSync(file, 'utf8'))
-    assert.deepEqual(config.permissions, unrelated.permissions)
-    assert.deepEqual(config.hooks.PreToolUse[0], unrelated.hooks.PreToolUse[0])
-    assert.equal(config.hooks.PreToolUse.filter((group) => JSON.stringify(group).includes('--agent-os-hook=work')).length, 1)
-    assert.equal(config.hooks.UserPromptSubmit.filter((group) => JSON.stringify(group).includes('--agent-os-hook=work')).length, 1)
-    assert.deepEqual(config.hooks.Stop[0], unrelated.hooks.Stop[0])
-    assert.equal(config.hooks.Stop.filter((group) => JSON.stringify(group).includes('--agent-os-hook=work')).length, 1)
-    const command = config.hooks.Stop.find((group) =>
-      JSON.stringify(group).includes('--agent-os-hook=work')).hooks[0].command
-    assert.equal(command.includes(path.join(skillsRoot, 'work', 'scripts', 'gate.mjs')), true)
-    assert.equal(command.includes(packageRootForTest()), false)
-  }
-})
-
-test('a changed Codex hook tells the developer to trust it in /hooks, and an unchanged one stays quiet', async () => {
-  const root = temporaryRoot()
-  const project = path.join(root, 'project')
-  fs.mkdirSync(project, { recursive: true })
-  const install = async () => {
-    let text = ''
-    await executeInstall({
-      command: 'install', platform: 'codex', method: 'direct', scope: 'project', policy: false
-    }, { output: { write(chunk) { text += chunk } }, homeDir: root, cwd: project })
-    return text
-  }
-  assert.equal((await install()).includes(CODEX_HOOK_TRUST_NOTICE), true)
-  assert.equal((await install()).includes(CODEX_HOOK_TRUST_NOTICE), false)
-})
-
-test('managed hook updates replace only the exact Agent OS entry', () => {
-  const durableScript = path.join(temporaryRoot(), '.codex', 'skills', 'work', 'scripts', 'gate.mjs')
-  const managedCommand = buildManagedHookCommand(durableScript)
-  const oldCommand = '"old-node" "old-gate.mjs" hook --agent-os-hook=work'
-  const original = JSON.stringify({
-    unrelated: true,
-    hooks: {
-      Stop: [
-        { hooks: [{ type: 'command', command: 'keep-me' }] },
-        { hooks: [{ type: 'command', command: oldCommand, timeout: 1 }] }
-      ]
-    }
-  }, null, 2) + '\n'
-  const planned = planManagedHooks(original, [
-    { event: 'Stop', marker: '--agent-os-hook=work', command: managedCommand }
-  ], 'test hooks.json')
-  assert.equal(planned.status, 'UPDATED')
-  const config = JSON.parse(planned.content)
-  assert.equal(config.unrelated, true)
-  assert.equal(config.hooks.Stop[0].hooks[0].command, 'keep-me')
-  assert.equal(config.hooks.Stop[1].hooks[0].command, managedCommand)
-  assert.equal(config.hooks.Stop[1].hooks[0].timeout, 10)
-  assert.equal(config.hooks.Stop[1].hooks[0].command.includes(durableScript), true)
-})
-
-test('malformed or ambiguous managed hook config aborts before direct skill mutation', async () => {
-  const root = temporaryRoot()
-  const homeDir = path.join(root, 'home')
-  const hookFile = path.join(homeDir, '.codex', 'hooks.json')
-  fs.mkdirSync(path.dirname(hookFile), { recursive: true })
-  fs.writeFileSync(hookFile, '{ malformed')
-  await assert.rejects(
-    executeInstall({ command: 'install', platform: 'codex', method: 'direct', scope: 'user', policy: false }, {
-      output: silentOutput(), homeDir, cwd: root
-    }),
-    /Cannot read.*hooks.json.*no files were changed/
-  )
-  assert.equal(fs.existsSync(path.join(homeDir, '.codex', 'skills')), false)
-
-  fs.writeFileSync(hookFile, JSON.stringify({ hooks: { Stop: [
-    { hooks: [{ type: 'command', command: 'one --agent-os-hook=work' }] },
-    { hooks: [{ type: 'command', command: 'two --agent-os-hook=work' }] }
-  ] } }))
-  await assert.rejects(
-    executeInstall({ command: 'install', platform: 'codex', method: 'direct', scope: 'user', policy: false }, {
-      output: silentOutput(), homeDir, cwd: root
-    }),
-    /multiple Agent OS hook entries.*no files were changed/
-  )
-  assert.equal(fs.existsSync(path.join(homeDir, '.codex', 'skills')), false)
-})
-
 test('hook write failure restores both direct skill installs and preserves host configs byte-for-byte', async () => {
   const root = temporaryRoot()
   const homeDir = path.join(root, 'home')
   const claudeConfig = path.join(homeDir, '.claude', 'settings.json')
   const codexConfig = path.join(homeDir, '.codex', 'hooks.json')
-  const claudeText = '{\n  "theme": "dark",\n  "hooks": { "Stop": [] }\n}\n'
-  const codexText = '{\n  "custom": true,\n  "hooks": { "Stop": [] }\n}\n'
+  const claudeText = JSON.stringify({ theme: 'dark', hooks: { Stop: [retired('work')] } })
+  const codexText = JSON.stringify({ custom: true, hooks: { Stop: [retired('work')] } })
   for (const [file, content] of [[claudeConfig, claudeText], [codexConfig, codexText]]) {
     fs.mkdirSync(path.dirname(file), { recursive: true })
     fs.writeFileSync(file, content)
@@ -366,8 +253,8 @@ test('hook write failure restores both direct skill installs and preserves host 
   for (const skillsRoot of skillRoots) {
     assert.equal(fs.readFileSync(path.join(skillsRoot, 'private-skill', 'SKILL.md'), 'utf8'), 'developer-owned\n')
     assert.equal(fs.existsSync(path.join(skillsRoot, INSTALL_MANIFEST)), false)
-    assert.equal(fs.existsSync(path.join(skillsRoot, 'work')), false)
-    assert.equal(fs.existsSync(path.join(skillsRoot, 'work')), false)
+    assert.equal(fs.existsSync(path.join(skillsRoot, 'build-or-fix')), false)
+    assert.equal(fs.existsSync(path.join(skillsRoot, 'build-or-fix')), false)
     assert.deepEqual(fs.readdirSync(skillsRoot).filter((name) => name.startsWith('.agent-os-transaction-')), [])
   }
   for (const file of [claudeConfig, codexConfig]) {
@@ -379,7 +266,7 @@ test('post-commit backup cleanup failure never rolls back installed skills or ho
   const root = temporaryRoot()
   const homeDir = path.join(root, 'home')
   const options = {
-    package: 'work', command: 'install', platform: 'both', method: 'direct', scope: 'user', policy: false
+    command: 'install', platform: 'both', method: 'direct', scope: 'user', policy: false
   }
   await executeInstall(options, { output: silentOutput(), homeDir, cwd: root })
 
@@ -415,21 +302,12 @@ test('post-commit backup cleanup failure never rolls back installed skills or ho
   assert.equal(firstBackupRemoved, true)
   assert.equal(injected, true)
   assert.equal(rollbackAttempted, false)
-  for (const [index, skillsRoot] of skillRoots.entries()) {
+  for (const skillsRoot of skillRoots) {
     const manifest = JSON.parse(fs.readFileSync(path.join(skillsRoot, INSTALL_MANIFEST), 'utf8'))
     assert.equal(manifest.schemaVersion, 2)
-    assert.equal(manifest.skills.includes('work'), true)
+    assert.equal(manifest.skills.includes('build-or-fix'), true)
     for (const name of manifest.skills) assert.equal(fs.existsSync(path.join(skillsRoot, name)), true)
 
-    const hookFile = index === 0
-      ? path.join(homeDir, '.claude', 'settings.json')
-      : path.join(homeDir, '.codex', 'hooks.json')
-    const hookConfig = JSON.parse(fs.readFileSync(hookFile, 'utf8'))
-    const managedHooks = hookConfig.hooks.Stop.filter((group) =>
-      JSON.stringify(group).includes('--agent-os-hook=work'))
-    assert.equal(managedHooks.length, 1)
-    assert.equal(managedHooks[0].hooks[0].command.includes(
-      path.join(skillsRoot, 'work', 'scripts', 'gate.mjs')), true)
   }
   assert.deepEqual(fs.readdirSync(skillRoots[0]).filter((name) =>
     name.startsWith('.agent-os-transaction-')), [])
@@ -441,7 +319,7 @@ test('updates only managed skills and preserves unrelated skills', async () => {
   const root = temporaryRoot()
   const homeDir = path.join(root, 'home')
   const options = {
-    package: 'work', command: 'install',
+    command: 'install',
     platform: 'codex',
     method: 'direct',
     scope: 'user',
@@ -450,7 +328,7 @@ test('updates only managed skills and preserves unrelated skills', async () => {
   await executeInstall(options, { output: silentOutput(), homeDir, cwd: root })
 
   const skillsRoot = path.join(homeDir, '.codex', 'skills')
-  const managedFile = path.join(skillsRoot, 'work', 'SKILL.md')
+  const managedFile = path.join(skillsRoot, 'build-or-fix', 'SKILL.md')
   const foreignFile = path.join(skillsRoot, 'my-private-skill', 'SKILL.md')
   fs.writeFileSync(managedFile, 'stale managed content\n')
   fs.mkdirSync(path.dirname(foreignFile), { recursive: true })
@@ -464,19 +342,19 @@ test('updates only managed skills and preserves unrelated skills', async () => {
 test('refuses to overwrite a same-name skill without an Agent OS manifest', async () => {
   const root = temporaryRoot()
   const homeDir = path.join(root, 'home')
-  const collision = path.join(homeDir, '.codex', 'skills', 'work', 'SKILL.md')
+  const collision = path.join(homeDir, '.codex', 'skills', 'build-or-fix', 'SKILL.md')
   fs.mkdirSync(path.dirname(collision), { recursive: true })
   fs.writeFileSync(collision, 'developer-owned\n')
 
   await assert.rejects(
     executeInstall({
-      package: 'work', command: 'install',
+      command: 'install',
       platform: 'codex',
       method: 'direct',
       scope: 'user',
       policy: false
     }, { output: silentOutput(), homeDir, cwd: root }),
-    /Refusing to overwrite unmanaged skills.*work/
+    /Refusing to overwrite unmanaged skills.*build-or-fix/
   )
   assert.equal(fs.readFileSync(collision, 'utf8'), 'developer-owned\n')
   assert.equal(fs.existsSync(path.join(homeDir, '.codex', 'skills', INSTALL_MANIFEST)), false)
@@ -543,7 +421,7 @@ test('plugin mode still requires only the selected host CLI', async () => {
 test('plugin update skips Git refresh for a registered local Codex marketplace', async () => {
   const calls = []
   await executeInstall({
-    package: 'work', command: 'update',
+    command: 'update',
     platform: 'codex',
     method: 'plugin',
     scope: 'user',
@@ -573,7 +451,7 @@ test('plugin update skips Git refresh for a registered local Codex marketplace',
   assert.deepEqual(calls.map((call) => call[1]), [
     ['plugin', 'marketplace', 'list', '--json'],
     ['plugin', 'list', '--json'],
-    ['plugin', 'add', 'agent-os-work@agent-os'],
+    ['plugin', 'add', 'agent-os@agent-os'],
   ])
 })
 
@@ -626,15 +504,13 @@ test('doctor reports broken install files as findings instead of crashing, and w
   await executeInstall({
     command: 'install', platform: 'codex', method: 'direct', scope: 'project', policy: false
   }, { output: silentOutput(), homeDir, cwd })
-  fs.rmSync(path.join(cwd, '.codex', 'hooks.json'))
-  fs.mkdirSync(path.join(cwd, '.codex', 'hooks.json'))
+  fs.mkdirSync(path.join(cwd, '.codex', 'hooks.json'), { recursive: true })
 
   const before = snapshotTree(root)
   const result = await runDoctor(homeDir, cwd)
   assert.deepEqual(snapshotTree(root), before)
   assert.equal(result.code, 1, result.text)
   assert.match(result.text, /DRIFT claude direct user .*is not a readable Agent OS install manifest.*Move it aside/)
-  assert.match(result.text, /WARN {2}codex direct project .*cannot read .*hooks\.json/)
   assert.match(result.text, /WARN {2}claude global policy .*cannot read the file/)
   assert.doesNotMatch(result.text, /no Agent OS installation found/)
 })
@@ -647,15 +523,15 @@ test('doctor covers plugin caches, duplicates, strays, scopes, and in-place loca
   await executeInstall({
     command: 'install', platform: 'codex', method: 'direct', scope: 'user', policy: false
   }, { output: silentOutput(), homeDir, cwd })
-  const cache = path.join(homeDir, '.codex', 'plugins', 'cache', 'agent-os', 'agent-os-work')
+  const cache = path.join(homeDir, '.codex', 'plugins', 'cache', 'agent-os', 'agent-os')
   fs.mkdirSync(path.join(cache, '0.1.0'), { recursive: true })
   fs.writeFileSync(path.join(cache, '.DS_Store'), '')
-  fs.mkdirSync(path.join(homeDir, '.agents', 'skills', 'work'), { recursive: true })
-  fs.writeFileSync(path.join(homeDir, '.agents', 'skills', 'work', 'SKILL.md'), '---\nname: work\n---\n')
+  fs.mkdirSync(path.join(homeDir, '.agents', 'skills', 'build-or-fix'), { recursive: true })
+  fs.writeFileSync(path.join(homeDir, '.agents', 'skills', 'build-or-fix', 'SKILL.md'), '---\nname: build-or-fix\n---\n')
 
   const checkout = path.join(root, 'checkout')
-  fs.mkdirSync(path.join(checkout, 'plugins', 'agent-os-work', '.claude-plugin'), { recursive: true })
-  fs.writeFileSync(path.join(checkout, 'plugins', 'agent-os-work', '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'agent-os-work', version: VERSION }))
+  fs.mkdirSync(path.join(checkout, 'plugins', 'agent-os', '.claude-plugin'), { recursive: true })
+  fs.writeFileSync(path.join(checkout, 'plugins', 'agent-os', '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'agent-os', version: VERSION }))
   const plugins = path.join(homeDir, '.claude', 'plugins')
   fs.mkdirSync(plugins, { recursive: true })
   fs.writeFileSync(path.join(plugins, 'known_marketplaces.json'), JSON.stringify({
@@ -663,18 +539,18 @@ test('doctor covers plugin caches, duplicates, strays, scopes, and in-place loca
     remote: { source: { source: 'github', repo: 'sockulags/agent-os' } }
   }))
   fs.writeFileSync(path.join(plugins, 'installed_plugins.json'), JSON.stringify({ plugins: {
-    'agent-os-work@local': [{ scope: 'user', version: '0.2.0' }],
-    'agent-os-work@remote': [{ scope: 'project', version: '0.1.0' }]
+    'agent-os@local': [{ scope: 'user', version: '0.2.0' }],
+    'agent-os@remote': [{ scope: 'project', version: '0.1.0' }]
   } }))
 
   const { code, text } = await runDoctor(homeDir, cwd)
   assert.equal(code, 1)
-  assert.match(text, /DRIFT codex plugin agent-os-work@agent-os: cached version 0\.1\.0/)
+  assert.match(text, /DRIFT codex plugin agent-os@agent-os: cached version 0\.1\.0/)
   assert.doesNotMatch(text, /\.DS_Store/)
   assert.match(text, /WARN {2}codex: both the plugin and a direct install are present.*Keep one/)
-  assert.match(text, /Agent OS skills outside the managed install: work/)
-  assert.match(text, /OK {4}claude plugin agent-os-work@local \(user\): loaded in place from .*version /)
-  assert.match(text, /claude plugin update agent-os-work@remote --scope project/)
+  assert.match(text, /Agent OS skills outside the managed install: build-or-fix/)
+  assert.match(text, /OK {4}claude plugin agent-os@local \(user\): loaded in place from .*version /)
+  assert.match(text, /claude plugin update agent-os@remote --scope project/)
 })
 
 test('version comparison and the npm lookup tolerate odd input', () => {
@@ -704,10 +580,10 @@ test('doctor names the recorded Claude plugin key and gives no install advice fo
   const plugins = path.join(homeDir, '.claude', 'plugins')
   fs.mkdirSync(plugins, { recursive: true })
   fs.writeFileSync(path.join(plugins, 'installed_plugins.json'), JSON.stringify({
-    plugins: { 'agent-os-work@team': [{ scope: 'user', version: VERSION }] }
+    plugins: { 'agent-os@team': [{ scope: 'user', version: VERSION }] }
   }))
   const duplicate = await runDoctor(homeDir, root)
-  assert.match(duplicate.text, /Keep one: claude plugin uninstall agent-os-work@team, or delete/)
+  assert.match(duplicate.text, /Keep one: claude plugin uninstall agent-os@team, or delete/)
   assert.doesNotMatch(duplicate.text, /agent-os@agent-os-marketplace/)
 
   const unreadableHome = path.join(root, 'unreadable')
@@ -721,30 +597,10 @@ test('doctor names the recorded Claude plugin key and gives no install advice fo
   assert.match(unreadable.text, /check the plugin record before updating policy/)
 })
 
-test('Claude plugin update removes the single legacy plugin after installing Work', async () => {
-  const calls = []
-  await executeInstall({
-    package: 'work', command: 'update', platform: 'claude', method: 'plugin', scope: 'user', policy: false
-  }, {
-    output: silentOutput(),
-    exists: () => true,
-    execute: (command, args) => {
-      calls.push(args.join(' '))
-      if (args.join(' ') === 'plugin marketplace list --json') {
-        return { status: 0, stdout: JSON.stringify([{ name: 'agent-os-marketplace' }]), stderr: '' }
-      }
-      return { status: 0, stdout: '', stderr: '' }
-    }
-  })
-  const uninstall = calls.indexOf('plugin uninstall agent-os@agent-os-marketplace --scope user')
-  assert.ok(uninstall >= 0, calls.join('\n'))
-  assert.ok(uninstall > calls.indexOf('plugin install agent-os-work@agent-os-marketplace --scope user'))
-})
-
 test('Claude plugin update runs plugin update after install, because install leaves an installed plugin at its old version', async () => {
   const run = async (command) => {
     const calls = []
-    await executeInstall({ package: 'work', command, platform: 'claude', method: 'plugin', scope: 'user', policy: false }, {
+    await executeInstall({ command, platform: 'claude', method: 'plugin', scope: 'user', policy: false }, {
       output: silentOutput(),
       exists: () => true,
       execute: (program, args) => {
@@ -757,11 +613,168 @@ test('Claude plugin update runs plugin update after install, because install lea
     return calls
   }
   const updated = await run('update')
-  for (const plugin of ['agent-os-work']) {
+  for (const plugin of ['agent-os']) {
     const install = updated.indexOf('plugin install ' + plugin + '@agent-os-marketplace --scope user')
     const update = updated.indexOf('plugin update ' + plugin + '@agent-os-marketplace --scope user')
     assert.ok(install >= 0 && update > install, updated.join('\n'))
   }
   const installed = await run('install')
   assert.equal(installed.some((call) => call.startsWith('plugin update ')), false, installed.join('\n'))
+})
+
+test('hook removal takes only Agent OS hooks and leaves everything else alone', () => {
+  const mine = { matcher: 'Bash', hooks: [{ type: 'command', command: 'developer-preflight' }] }
+  const planned = planHookRemoval(JSON.stringify({
+    permissions: { allow: ['Read'] },
+    hooks: {
+      UserPromptSubmit: [retired('work')],
+      PreToolUse: [mine, retired('work'), retired('guards')],
+      Stop: [retired('work'), retired('quality-ratchet'), retired('work')],
+      SessionStart: [retired('guards'), retired('personal')]
+    }
+  }))
+  assert.equal(planned.changed, true)
+  assert.deepEqual(JSON.parse(planned.content), {
+    permissions: { allow: ['Read'] },
+    hooks: { PreToolUse: [mine], SessionStart: [retired('personal')] }
+  })
+  for (const untouched of ['', '{ malformed', JSON.stringify({ hooks: { Stop: [mine] } })]) {
+    assert.deepEqual(planHookRemoval(untouched), { changed: false, content: untouched })
+  }
+  assert.throws(() => planHookRemoval('{ --agent-os-hook=work'), /no files were changed/)
+})
+
+for (const packages of [undefined, ['agent-os-core', 'agent-os-dev'], ['agent-os-work']]) {
+  test('update replaces an earlier install and its hooks: ' + (packages?.join() || 'schema 1'), async () => {
+    const homeDir = temporaryRoot()
+    const skills = path.join(homeDir, '.claude', 'skills')
+    const settings = path.join(homeDir, '.claude', 'settings.json')
+    for (const name of ['work', 'mine']) {
+      fs.mkdirSync(path.join(skills, name), { recursive: true })
+      fs.writeFileSync(path.join(skills, name, 'SKILL.md'), name)
+    }
+    fs.writeFileSync(path.join(skills, INSTALL_MANIFEST),
+      JSON.stringify({ schemaVersion: packages ? 2 : 1, package: PACKAGE_NAME, version: '0.21.0', skills: ['work'], packages }))
+    fs.writeFileSync(settings, JSON.stringify({ theme: 'dark', hooks: { Stop: [retired('work')] } }))
+    assert.equal((await runDoctor(homeDir, homeDir)).code, 1)
+    await run(['update', '--platform', 'claude', '--yes'], { output: silentOutput(), input: {}, homeDir, cwd: homeDir })
+    assert.equal(fs.existsSync(path.join(skills, 'work')), false)
+    assert.equal(fs.existsSync(path.join(skills, 'mine', 'SKILL.md')), true)
+    assert.deepEqual(JSON.parse(fs.readFileSync(settings, 'utf8')), { theme: 'dark' })
+    const result = await runDoctor(homeDir, homeDir)
+    assert.equal(result.code, 0, result.text)
+  })
+}
+
+test('all installs three hosts, and a project install shares one folder between Codex and Antigravity', async () => {
+  const homeDir = temporaryRoot()
+  const cwd = path.join(homeDir, 'project')
+  const install = (...args) => run(['install', '--platform', 'all', '--yes', ...args], { output: silentOutput(), input: {}, homeDir, cwd })
+  await install()
+  for (const root of [['.claude'], ['.codex'], ['.gemini', 'config']]) {
+    assert.ok(fs.existsSync(path.join(homeDir, ...root, 'skills', 'find-recurring-bugs', 'scripts', 'history.mjs')))
+    assert.equal(fs.existsSync(path.join(homeDir, ...root, 'skills', 'find-recurring-bugs', 'scripts', 'history.test.mjs')), false)
+  }
+  assert.match(fs.readFileSync(path.join(homeDir, '.gemini', 'config', 'AGENTS.md'), 'utf8'), /BEGIN AGENT OS/)
+  assert.equal((await runDoctor(homeDir, cwd)).code, 0)
+  await install('--scope', 'project', '--no-policy')
+  assert.ok(fs.existsSync(path.join(cwd, '.agents', 'skills', 'plan-change', 'SKILL.md')))
+  await assert.rejects(install('--method', 'plugin'), /--method direct/)
+})
+
+test('Claude plugin update removes retired plugins only after the new one is installed', async () => {
+  const calls = []
+  await executeInstall({ command: 'update', platform: 'claude', method: 'plugin', scope: 'user', policy: false }, {
+    output: silentOutput(), exists: () => true,
+    execute: (_, args) => { calls.push(args.join(' ')); return { status: 0, stdout: '[]', stderr: '' } }
+  })
+  const installed = calls.indexOf('plugin install agent-os@agent-os-marketplace --scope user')
+  for (const name of ['agent-os-work', 'agent-os-dev', 'agent-os-core']) {
+    assert.ok(calls.indexOf('plugin uninstall ' + name + '@agent-os-marketplace --scope user') > installed)
+  }
+  assert.equal(calls.includes('plugin uninstall agent-os@agent-os-marketplace --scope user'), false)
+})
+
+test('an update warns before it removes safeguards, and a refusal changes nothing', async () => {
+  const homeDir = temporaryRoot()
+  const settings = path.join(homeDir, '.claude', 'settings.json')
+  const before = JSON.stringify({ hooks: { PreToolUse: [retired('guards')] } })
+  fs.mkdirSync(path.dirname(settings), { recursive: true })
+  fs.writeFileSync(settings, before)
+  const options = { command: 'update', platform: 'claude', method: 'direct', scope: 'user', policy: false }
+  const attempt = async (answer, extra) => {
+    const input = Object.assign(new PassThrough(), { isTTY: true })
+    const output = Object.assign(new PassThrough(), { isTTY: true })
+    let text = ''
+    output.on('data', chunk => { text += chunk })
+    input.end(answer + '\n')
+    try { await executeInstall({ ...options, ...extra }, { input, output, homeDir, cwd: homeDir }) } catch (error) { text += error.message }
+    return text
+  }
+  const refused = await attempt('')
+  assert.ok(refused.includes(SAFEGUARD_WARNING))
+  assert.match(refused, /Stopped before any files were changed/)
+  assert.equal(fs.readFileSync(settings, 'utf8'), before)
+  assert.equal(fs.existsSync(path.join(homeDir, '.claude', 'skills')), false)
+  const accepted = await attempt('', { yes: true })
+  assert.ok(accepted.indexOf(SAFEGUARD_WARNING) < accepted.indexOf('Updating'))
+  assert.equal(JSON.parse(fs.readFileSync(settings, 'utf8')).hooks, undefined)
+  assert.equal((await attempt('')).includes(SAFEGUARD_WARNING), false)
+})
+
+test('only the exact legacy command is removed, also inside a shared group', () => {
+  const windows = '"C:\\Program Files\\nodejs\\node.exe" "C:\\Users\\me\\.codex\\skills\\work\\scripts\\gate.mjs" hook --agent-os-hook=work'
+  const mine = [
+    retired('work-custom').hooks[0].command,
+    'node my-gate.mjs --agent-os-hook=work',
+    retired('work').hooks[0].command + ' && notify',
+    'echo "--agent-os-hook=work"'
+  ].map(command => ({ type: 'command', command }))
+  const planned = planHookRemoval(JSON.stringify({ hooks: { Stop: [
+    { hooks: [mine[0], retired('work').hooks[0], ...mine.slice(1), { type: 'command', command: windows }] }
+  ] } }))
+  assert.deepEqual(JSON.parse(planned.content), { hooks: { Stop: [{ hooks: mine }] } })
+  assert.deepEqual(planHookRemoval(planned.content), { changed: false, content: planned.content })
+})
+
+test('an Antigravity project install also clears the Codex hooks that share its folder', async () => {
+  const cwd = temporaryRoot()
+  const skills = path.join(cwd, '.agents', 'skills')
+  const runner = path.join(skills, 'work', 'scripts', 'gate.mjs')
+  const hooks = path.join(cwd, '.codex', 'hooks.json')
+  const legacy = { type: 'command', command: `"${process.execPath}" "${runner}" hook --agent-os-hook=work` }
+  const mine = { type: 'command', command: 'developer-stop' }
+  fs.mkdirSync(path.dirname(runner), { recursive: true })
+  fs.writeFileSync(runner, '')
+  fs.writeFileSync(path.join(skills, 'work', 'SKILL.md'), 'old')
+  fs.writeFileSync(path.join(skills, INSTALL_MANIFEST),
+    JSON.stringify({ schemaVersion: 2, package: PACKAGE_NAME, version: '0.21.0', skills: ['work'], packages: ['agent-os-work'] }))
+  fs.mkdirSync(path.dirname(hooks))
+  fs.writeFileSync(hooks, JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [legacy] }], Stop: [{ hooks: [mine, legacy] }] } }))
+  const options = { command: 'install', platform: 'antigravity', method: 'direct', scope: 'project', policy: false }
+  assert.ok(buildPlan(options, { homeDir: cwd, cwd }).some(step => step.args[0] === hooks))
+  const install = (answer, fsImpl = fs) => {
+    const input = Object.assign(new PassThrough(), { isTTY: true })
+    input.end(answer + '\n')
+    const output = Object.assign(new PassThrough(), { isTTY: true })
+    output.resume()
+    return executeInstall(options, { input, output, homeDir: cwd, cwd, fsImpl })
+  }
+
+  const before = snapshotTree(cwd)
+  await assert.rejects(install('n'), /Stopped before any files were changed/)
+  assert.deepEqual(snapshotTree(cwd), before)
+
+  const failing = Object.create(fs)
+  failing.writeFileSync = (target, ...args) => {
+    if (path.basename(target).startsWith('.hooks.json.agent-os-')) throw new Error('injected failure')
+    return fs.writeFileSync(target, ...args)
+  }
+  await assert.rejects(install('y', failing), /injected failure/)
+  assert.deepEqual(snapshotTree(cwd), before)
+
+  await install('y')
+  assert.equal(fs.existsSync(runner), false)
+  assert.ok(fs.existsSync(path.join(skills, 'build-or-fix', 'SKILL.md')))
+  assert.deepEqual(JSON.parse(fs.readFileSync(hooks, 'utf8')), { hooks: { Stop: [{ hooks: [mine] }] } })
 })

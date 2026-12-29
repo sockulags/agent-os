@@ -14,7 +14,7 @@ function fixture() {
   const target = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-os-validator-'))
   temporaryRoots.push(target)
   for (const item of [
-    '.agents', '.claude-plugin', '.github', 'cli', 'docs-site', 'evals', 'plugins', 'scripts',
+    '.agents', '.claude-plugin', '.github', 'cli', 'docs-site', 'plugins', 'scripts',
     'AGENTS.md', 'CLAUDE.md', 'README.md', 'package.json', 'policy.md'
   ]) {
     fs.cpSync(path.join(root, item), path.join(target, item), {
@@ -22,8 +22,7 @@ function fixture() {
       filter: (source) => ![
         `${path.sep}node_modules${path.sep}`,
         `${path.sep}.vitepress${path.sep}cache${path.sep}`,
-        `${path.sep}.vitepress${path.sep}dist${path.sep}`,
-        `${path.sep}evals${path.sep}runs${path.sep}`
+        `${path.sep}.vitepress${path.sep}dist${path.sep}`
       ].some((segment) => `${source}${path.sep}`.includes(segment))
     })
   }
@@ -63,29 +62,16 @@ try {
   })
 
   expectFailure('frontmatter name mismatch', (target) => {
-    rewrite(path.join(target, 'plugins/agent-os-work/skills/work/SKILL.md'), (text) => text.replace('name: work', 'name: wrong-name'))
+    rewrite(path.join(target, 'plugins/agent-os/skills/build-or-fix/SKILL.md'), (text) => text.replace('name: build-or-fix', 'name: wrong-name'))
   }, 'SKILL_NAME')
 
   expectFailure('unquoted colon in description', (target) => {
-    rewrite(path.join(target, 'plugins/agent-os-work/skills/work/SKILL.md'), (text) =>
+    rewrite(path.join(target, 'plugins/agent-os/skills/build-or-fix/SKILL.md'), (text) =>
       text.replace(/^description: /m, 'description: Scope rule: '))
   }, 'SKILL_DESCRIPTION_YAML')
 
-  expectFailure('missing Codex manual gate', (target) => {
-    fs.rmSync(path.join(target, 'plugins/agent-os-work/skills/work/agents/openai.yaml'))
-  }, 'SKILL_MANUAL_GATE')
-
-  expectFailure('overridden Codex manual gate', (target) => {
-    fs.appendFileSync(path.join(target, 'plugins/agent-os-work/skills/work/agents/openai.yaml'), '\nallow_implicit_invocation: true\n')
-  }, 'SKILL_MANUAL_GATE')
-
-  expectFailure('a Work command becomes automatic', (target) => {
-    rewrite(path.join(target, 'docs-site/skills/work.md'), (text) =>
-      text.replace('**Invocation:** manual', '**Invocation:** automatic'))
-  }, 'SKILL_INVOCATION_CLASS')
-
   expectFailure('manifest version mismatch', (target) => {
-    const file = path.join(target, 'plugins/agent-os-work/.codex-plugin/plugin.json')
+    const file = path.join(target, 'plugins/agent-os/.codex-plugin/plugin.json')
     const manifest = JSON.parse(fs.readFileSync(file, 'utf8'))
     manifest.version = '9.9.9'
     fs.writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`)
@@ -108,57 +94,16 @@ try {
   expectFailure('npm package omits the plugin packages', (target) => {
     const file = path.join(target, 'package.json')
     const manifest = JSON.parse(fs.readFileSync(file, 'utf8'))
-    manifest.files = manifest.files.filter((entry) => entry !== 'plugins/agent-os-work/')
+    manifest.files = manifest.files.filter((entry) => entry !== 'plugins/agent-os/')
     fs.writeFileSync(file, JSON.stringify(manifest, null, 2) + '\n')
   }, 'MANIFEST_NPM_PLUGINS')
 
-  expectFailure('native hook adds an unsupported lifecycle event', (target) => {
-    const file = path.join(target, 'plugins/agent-os-work/hooks/hooks.json')
-    const hooks = JSON.parse(fs.readFileSync(file, 'utf8'))
-    hooks.hooks.PostToolUse = []
-    fs.writeFileSync(file, JSON.stringify(hooks, null, 2) + '\n')
-  }, 'HOOKS_EVENTS')
-
-  expectFailure('guard hook calls the wrong runner', (target) => {
-    const file = path.join(target, 'plugins/agent-os-work/hooks/hooks.json')
-    const hooks = JSON.parse(fs.readFileSync(file, 'utf8'))
-    hooks.hooks.PreToolUse[0].hooks[0].command = hooks.hooks.PreToolUse[0].hooks[0].command.replace('gate.mjs', 'other.mjs')
-    fs.writeFileSync(file, JSON.stringify(hooks, null, 2) + '\n')
-  }, 'HOOKS_RUNNER')
-
-  expectFailure('the Work policy copy drifts from the default policy', (target) => {
-    fs.appendFileSync(path.join(target, 'plugins/agent-os-work/policy.md'), '\n- Extra rule.\n')
-  }, 'WORK_POLICY_PARITY')
-
-  expectFailure('the marketplace drops Work', (target) => {
+  expectFailure('the marketplace drops the plugin', (target) => {
     const file = path.join(target, '.claude-plugin/marketplace.json')
     const marketplace = JSON.parse(fs.readFileSync(file, 'utf8'))
-    marketplace.plugins = marketplace.plugins.filter((plugin) => plugin.name !== 'agent-os-work')
+    marketplace.plugins = marketplace.plugins.filter((plugin) => plugin.name !== 'agent-os')
     fs.writeFileSync(file, JSON.stringify(marketplace, null, 2) + '\n')
   }, 'MARKETPLACE_CLAUDE')
-
-  expectFailure('native Windows hook embeds a command quote', (target) => {
-    const file = path.join(target, 'plugins/agent-os-work/hooks/hooks.json')
-    const hooks = JSON.parse(fs.readFileSync(file, 'utf8'))
-    hooks.hooks.Stop[0].hooks[0].commandWindows += '"'
-    fs.writeFileSync(file, JSON.stringify(hooks, null, 2) + '\n')
-  }, 'HOOKS_WINDOWS_COMMAND')
-
-  expectFailure('native Windows hook command is missing', (target) => {
-    const file = path.join(target, 'plugins/agent-os-work/hooks/hooks.json')
-    const hooks = JSON.parse(fs.readFileSync(file, 'utf8'))
-    delete hooks.hooks.Stop[0].hooks[0].commandWindows
-    fs.writeFileSync(file, JSON.stringify(hooks, null, 2) + '\n')
-  }, 'HOOKS_WINDOWS_COMMAND')
-
-  expectFailure('native Windows hook encoded payload drifts', (target) => {
-    const file = path.join(target, 'plugins/agent-os-work/hooks/hooks.json')
-    const hooks = JSON.parse(fs.readFileSync(file, 'utf8'))
-    const encoded = Buffer.from("Write-Output 'wrong runner'", 'utf16le').toString('base64')
-    hooks.hooks.Stop[0].hooks[0].commandWindows =
-      `powershell.exe -NoProfile -NonInteractive -EncodedCommand ${encoded}`
-    fs.writeFileSync(file, JSON.stringify(hooks, null, 2) + '\n')
-  }, 'HOOKS_WINDOWS_COMMAND')
 
   expectFailure('project policy surfaces drift', (target) => {
     fs.appendFileSync(path.join(target, 'CLAUDE.md'), '\nClaude-only release rule.\n')
@@ -249,93 +194,45 @@ try {
       text.replace(`## ${version}`, `### ${version}`))
   }, 'CHANGELOG_RELEASE_HEADING')
 
-  expectFailure('missing skill documentation', (target) => {
-    fs.rmSync(path.join(target, 'docs-site/skills/check.md'))
-  }, 'SKILL_DOC_MISSING')
-
-  expectFailure('skill documentation description drift', (target) => {
-    rewrite(path.join(target, 'docs-site/skills/work.md'), (text) =>
-      text.replace('skill-description: Starts Agent OS Work', 'skill-description: Contains any drift'))
-  }, 'SKILL_DOC_DESCRIPTION')
-
-  expectFailure('skills overview summary drift', (target) => {
-    rewrite(path.join(target, 'docs-site/skills/index.md'), (text) =>
-      text.replace('Take a goal through the steps it needs and show the result', 'Evidence eventually'))
-  }, 'SKILL_OVERVIEW_DRIFT')
-
   expectFailure('broken relative link', (target) => {
     fs.appendFileSync(path.join(target, 'README.md'), '\n[broken](missing-contract.md)\n')
   }, 'LINK_BROKEN')
 
-  expectFailure('insufficient eval cases', (target) => {
-    const file = path.join(target, 'evals/cases/manifest.json')
-    const manifest = JSON.parse(fs.readFileSync(file, 'utf8'))
-    manifest.skills['check'].positive = manifest.skills['check'].positive.slice(0, 1)
-    fs.writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`)
-  }, 'EVAL_CASE_COUNT')
+  expectFailure('Claude cannot select a skill on its own', (target) => {
+    rewrite(path.join(target, 'plugins/agent-os/skills/plan-change/SKILL.md'),
+      (text) => text.replace('description:', 'disable-model-invocation: true\ndescription:'))
+  }, 'SKILL_AUTOMATIC')
 
-  expectFailure('cross-skill eval reference', (target) => {
-    const file = path.join(target, 'evals/cases/manifest.json')
-    const manifest = JSON.parse(fs.readFileSync(file, 'utf8'))
-    manifest.skills['check'].positive[0] = 'work.md#SW-P1'
-    fs.writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`)
-  }, 'EVAL_CASE_OWNER')
+  expectFailure('Codex cannot select a skill on its own', (target) => {
+    const agents = path.join(target, 'plugins/agent-os/skills/plan-change/agents')
+    fs.mkdirSync(agents)
+    fs.writeFileSync(path.join(agents, 'openai.yaml'), 'policy:\n  allow_implicit_invocation: false\n')
+  }, 'SKILL_AUTOMATIC')
 
-  expectFailure('wrong eval polarity', (target) => {
-    const file = path.join(target, 'evals/cases/manifest.json')
-    const manifest = JSON.parse(fs.readFileSync(file, 'utf8'))
-    manifest.skills['work'].positive[0] = 'work.md#Negative 1'
-    fs.writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`)
-  }, 'EVAL_CASE_POLARITY')
+  expectFailure('a skill is missing from the overview', (target) => {
+    rewrite(path.join(target, 'README.md'), (text) => text.replace('| `draw-flow` |', '| draw-flow |'))
+  }, 'SKILL_OVERVIEW')
 
-  expectFailure('Claude cannot disable an automatic category', (target) => {
-    rewrite(path.join(target, 'plugins/agent-os-work-minimal/skills/minimal-review/SKILL.md'),
-      text => text.replace('description:', 'disable-model-invocation: true\ndescription:'))
-  }, 'SKILL_AUTOMATIC_GATE')
+  expectFailure('the start page describes a skill differently', (target) => {
+    rewrite(path.join(target, 'docs-site/.vitepress/theme/skills.json'), (text) => text.replace('Decide a screen', 'Draw a screen'))
+  }, 'SKILL_OVERVIEW')
 
-  expectFailure('Codex cannot disable an automatic category', (target) => {
-    const skills = path.join(target, 'plugins/agent-os-work-minimal/skills')
-    fs.cpSync(path.join(skills, 'work-minimal/agents'), path.join(skills, 'minimal-review/agents'), { recursive: true })
-  }, 'SKILL_AUTOMATIC_GATE')
+  expectFailure('too few trigger cases', (target) => {
+    rewrite(path.join(target, '.agents/skills/writing-skills/trigger-cases.md'), (text) => text.replace('- Skip: ', '- '))
+  }, 'TRIGGER_CASES')
 
-  expectFailure('a local skill loses explicit invocation', (target) => {
-    fs.unlinkSync(path.join(target, 'plugins/agent-os-work-minimal/skills/work-minimal/agents/openai.yaml'))
-  }, 'SKILL_MANUAL_GATE')
+  expectFailure('a second plugin is added', (target) => {
+    fs.mkdirSync(path.join(target, 'plugins', 'another'))
+  }, 'PLUGIN_ONLY')
 
-  expectFailure('a local skill shadows a released command', (target) => {
-    const skills = path.join(target, 'plugins/agent-os-work-minimal/skills')
-    fs.renameSync(path.join(skills, 'check-minimal'), path.join(skills, 'check'))
-  }, 'SKILL_DUPLICATE')
-
-  expectFailure('the development plugin enters npm', (target) => {
-    rewrite(path.join(target, 'package.json'), text => {
-      const pkg = JSON.parse(text)
-      pkg.files.push('plugins/agent-os-work-minimal/')
-      return JSON.stringify(pkg)
-    })
-  }, 'MANIFEST_NPM_PLUGINS')
-
-  expectFailure('the development plugin enters the marketplace', (target) => {
-    rewrite(path.join(target, '.claude-plugin/marketplace.json'), text => {
-      const manifest = JSON.parse(text)
-      manifest.plugins.push({ name: 'agent-os-work-minimal', source: './plugins/agent-os-work-minimal' })
-      return JSON.stringify(manifest)
-    })
-  }, 'MARKETPLACE_CLAUDE')
-
-  expectFailure('a retired plugin is added back', (target) => {
-    fs.mkdirSync(path.join(target, 'plugins', 'retired'))
-  }, 'WORK_ONLY')
-
-
-  expectFailure('hardcoded skill count in docs prose', (target) => {
-    fs.appendFileSync(path.join(target, 'docs-site/skills/index.md'), '\nagent-os ships sixteen skills in three buckets.\n')
-  }, 'DOCS_SKILL_COUNT')
+  expectFailure('hooks return', (target) => {
+    fs.mkdirSync(path.join(target, 'plugins/agent-os/hooks'))
+  }, 'PLUGIN_HOOKS')
 
   expectFailure('leading-zero release version', (target) => {
-    const currentVersion = JSON.parse(fs.readFileSync(path.join(target, 'plugins/agent-os-work/.claude-plugin/plugin.json'), 'utf8')).version
+    const currentVersion = JSON.parse(fs.readFileSync(path.join(target, 'plugins/agent-os/.claude-plugin/plugin.json'), 'utf8')).version
     for (const manifestPath of [
-      'plugins/agent-os-work/.claude-plugin/plugin.json', 'plugins/agent-os-work/.codex-plugin/plugin.json'
+      'plugins/agent-os/.claude-plugin/plugin.json', 'plugins/agent-os/.codex-plugin/plugin.json'
     ]) {
       const file = path.join(target, manifestPath)
       const manifest = JSON.parse(fs.readFileSync(file, 'utf8'))
@@ -343,7 +240,6 @@ try {
       fs.writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`)
     }
     rewrite(path.join(target, 'docs-site/.vitepress/config.mjs'), (text) => text.replace(`text: 'v${currentVersion}'`, "text: 'v01.4.2'"))
-    rewrite(path.join(target, 'docs-site/reference/plugin-manifests.md'), (text) => text.replaceAll(`"version": "${currentVersion}"`, '"version": "01.4.2"'))
   }, 'MANIFEST_VERSION')
 } finally {
   for (const target of temporaryRoots) fs.rmSync(target, { recursive: true, force: true })

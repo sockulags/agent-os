@@ -37,42 +37,25 @@ function run(command, args, options = {}) {
   return (result.stdout || '').trim()
 }
 
-function verifyWork(environment) {
-  for (const host of ['.claude', '.codex']) {
+function verifyInstall() {
+  for (const host of ['.claude', '.codex', path.join('.gemini', 'config')]) {
     const skills = path.join(home, host, 'skills')
     const manifest = JSON.parse(fs.readFileSync(path.join(skills, '.agent-os-install.json'), 'utf8'))
-    const runner = path.join(skills, 'work', 'scripts', 'gate.mjs')
-    const config = path.join(home, host, host === '.claude' ? 'settings.json' : 'hooks.json')
-    const { hooks } = JSON.parse(fs.readFileSync(config, 'utf8'))
-    if (manifest.version !== packageJson.version || manifest.packages?.join() !== 'agent-os-work' ||
-        !fs.existsSync(path.join(skills, 'unrelated', 'SKILL.md')) || fs.existsSync(path.join(skills, 'plan-work'))) {
-      throw new Error(host + ' failed to install only Work alongside existing skills.')
+    if (manifest.version !== packageJson.version || manifest.packages?.join() !== 'agent-os' ||
+        !fs.existsSync(path.join(skills, 'unrelated', 'SKILL.md')) ||
+        manifest.skills.some((name) => !fs.existsSync(path.join(skills, name, 'SKILL.md')))) {
+      throw new Error(host + ' is missing skills or lost an unrelated one.')
     }
-    for (const event of ['UserPromptSubmit', 'PreToolUse', 'Stop']) {
-      const entries = hooks[event].flatMap(group => group.hooks).filter(entry => entry.command.includes('--agent-os-hook=work'))
-      if (entries.length !== 1 || !entries[0].command.includes(runner)) throw new Error(host + ' missing ' + event)
+    if (['settings.json', 'hooks.json'].some((name) => fs.existsSync(path.join(home, host, name)))) {
+      throw new Error(host + ' received a hook configuration.')
     }
-    const prompt = text => JSON.parse(run(process.execPath, [runner, 'hook', '--agent-os-hook=work'], {
-      env: environment, cwd: runRoot,
-      input: JSON.stringify({
-        hook_event_name: 'UserPromptSubmit', cwd: runRoot, session_id: host.slice(1) + '-' + text.length,
-        ...(host === '.codex' ? { turn_id: 'pack' } : {}), prompt: text
-      })
-    }) || '{}')
-    if (Object.keys(prompt('ordinary question')).length ||
-        !prompt(host === '.codex' ? '$work explain the app' : '/work explain the app')
-          .hookSpecificOutput?.additionalContext?.includes('A run is open')) {
-      throw new Error(host + ' packed Work activation failed.')
-    }
-    run(process.execPath, [path.join(skills, 'work', 'scripts', 'check-guide.mjs'), '--list'], {
-      cwd: runRoot, env: environment
-    })
+    run(process.execPath, [path.join(skills, 'find-recurring-bugs', 'scripts', 'history.mjs')], { cwd: runRoot })
   }
 }
 
 fs.mkdirSync(packRoot, { recursive: true })
 fs.mkdirSync(runRoot, { recursive: true })
-for (const platformRoot of ['.claude', '.codex']) {
+for (const platformRoot of ['.claude', '.codex', path.join('.gemini', 'config')]) {
   const unrelatedRoot = path.join(home, platformRoot, 'skills', 'unrelated')
   fs.mkdirSync(unrelatedRoot, { recursive: true })
   fs.writeFileSync(path.join(unrelatedRoot, 'SKILL.md'), '# Unrelated\n')
@@ -88,40 +71,19 @@ try {
   const packedCli = path.join(
     packageInstallRoot, 'node_modules', '@sockulags', 'agent-os', 'cli', 'index.mjs'
   )
-  const packedRoot = path.dirname(path.dirname(packedCli))
-  const plugin = path.join(packedRoot, 'plugins', 'agent-os-work')
-  if (fs.readdirSync(path.dirname(plugin)).join() !== 'agent-os-work' ||
-      !fs.existsSync(path.join(plugin, 'scripts', 'review.mjs'))) {
-    throw new Error('The tarball must ship only Work and its runtime.')
-  }
-  const hooks = JSON.parse(fs.readFileSync(path.join(plugin, 'hooks', 'hooks.json'), 'utf8')).hooks
-  for (const event of ['UserPromptSubmit', 'PreToolUse', 'Stop']) {
-    const entry = hooks[event][0].hooks[0]
-    const decoded = Buffer.from(entry.commandWindows.split(' ').pop(), 'base64').toString('utf16le')
-    if (!entry.command.includes('${CLAUDE_PLUGIN_ROOT}/scripts/gate.mjs') ||
-        !decoded.includes("Join-Path $env:PLUGIN_ROOT 'scripts\\gate.mjs'")) {
-      throw new Error(event + ' has no portable runner.')
-    }
-  }
-  const workEnvironment = {
-    ...isolatedEnvironment,
-    AGENT_OS_BETA_STATE: path.join(temporaryRoot, 'state'),
-    AGENT_OS_BETA_LOG: path.join(temporaryRoot, 'runs.jsonl')
-  }
+  const plugins = path.join(packageInstallRoot, 'node_modules', '@sockulags', 'agent-os', 'plugins')
+  if (fs.readdirSync(plugins).join() !== 'agent-os') throw new Error('The tarball must ship only the agent-os plugin.')
+  // The history script needs a repository to read.
+  run('git', ['init', '-q'], { cwd: runRoot })
+  run('git', ['-c', 'user.name=Smoke', '-c', 'user.email=smoke@example.com', 'commit', '-q', '--allow-empty', '-m', 'Start'], { cwd: runRoot })
   for (const command of ['install', 'update']) {
-    run(process.execPath, [packedCli, command, '--platform', 'both', '--yes'], {
-      cwd: runRoot, env: workEnvironment
+    run(process.execPath, [packedCli, command, '--platform', 'all', '--yes'], {
+      cwd: runRoot, env: isolatedEnvironment
     })
-    verifyWork(workEnvironment)
+    verifyInstall()
   }
 
-  run(process.execPath, [packedCli, 'doctor', '--offline'], { cwd: runRoot, env: workEnvironment })
-  const stale = runResult(process.execPath, [packedCli, 'update', '--platform', 'both', '--package', 'all', '--yes'], {
-    cwd: runRoot, env: workEnvironment
-  })
-  if (stale.status === 0 || !stale.stderr.includes('--package work')) throw new Error('Retired option accepted.')
-  verifyWork(workEnvironment)
-
+  run(process.execPath, [packedCli, 'doctor', '--offline'], { cwd: runRoot, env: isolatedEnvironment })
   console.log(`Packed ${packageJson.name}@${packageJson.version} install and update smoke test passed.`)
 } finally {
   fs.rmSync(temporaryRoot, { recursive: true, force: true })

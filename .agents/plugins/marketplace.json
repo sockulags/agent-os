@@ -5,10 +5,10 @@
   },
   "plugins": [
     {
-      "name": "agent-os-work",
+      "name": "agent-os",
       "source": {
         "source": "local",
-        "path": "./plugins/agent-os-work"
+        "path": "./plugins/agent-os"
       },
       "policy": {
         "installation": "AVAILABLE",

@@ -25,10 +25,10 @@ users as global policy; do not put repository-only release rules there.
 ## Verification
 
 - Repository checks: `node scripts/validate-agent-os.mjs`,
-  `node scripts/test-validate-agent-os.mjs`, `npm test`, `npm run test:evals`,
+  `node scripts/test-validate-agent-os.mjs`, `npm test`,
   `npm --prefix docs-site run build`, and `git diff --check`.
 - Before publishing, inspect `npm pack --dry-run --json` and install the packed artifact in isolated
-  Claude and Codex homes without relying on a checkout or host CLI.
+  Claude, Codex and Antigravity homes without relying on a checkout or host CLI.
 - After publishing and merging, run `node scripts/verify-release.mjs <version>`. Do not call the
   release complete until it confirms the tag, GitHub Release, npm package integrity and `latest`
   tag, successful Validate and Docs runs on current `main`, live documentation, and a public
@@ -37,16 +37,14 @@ users as global policy; do not put repository-only release rules there.
 
 ## Documentation and versioning
 
-- Keep `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, `package.json`, the docs navigation,
-  plugin-manifest examples, and the current changelog heading on the same stable version.
+- Keep `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, `package.json`, the docs navigation
+  and the current changelog heading on the same stable version.
 - Give every released version its own changelog heading. Never let one release's notes remain under
   another version.
-- Released skills live in `plugins/agent-os-work/skills/`. Develop the next workflow in
-  `plugins/agent-os-work-minimal/` with local pages in its `docs/` directory. Keep it out of the
-  installer, npm package, marketplaces and release documentation until explicitly promoted. Read
-  `.agents/skills/writing-skills/SKILL.md` before creating or editing a skill, description, or eval
-  case; it is maintainer doctrine and is not distributed.
-- A skill edit and its documentation page are one change. Changes under `docs-site/**` must reach a
+- Skills live in `plugins/agent-os/skills/`. Read `.agents/skills/writing-skills/SKILL.md` before
+  creating or editing a skill, description, or trigger case; it is maintainer doctrine and is not
+  distributed.
+- A skill edit and its row in `docs-site/skills.md` are one change. Changes under `docs-site/**` must reach a
   successful Pages deployment on `main` before documentation is considered synchronized.
 
 ## Planning and scope

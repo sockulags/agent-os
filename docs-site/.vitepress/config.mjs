@@ -1,12 +1,11 @@
-import { writeFile } from 'node:fs/promises'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { defineConfig } from 'vitepress'
 import { h } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import {
-  IconHome, IconTerminal2, IconSwitchHorizontal, IconRoute, IconBooks, IconGitPullRequest,
-  IconUsers, IconShieldCheck, IconHistory, IconFileCheck, IconSettings, IconWorld, IconVocabulary,
-  IconLifebuoy, IconPuzzle, IconFlask, IconPencil, IconPackage, IconRocket, IconListCheck
+  IconHome, IconTerminal2, IconRoute, IconPuzzle, IconShieldHalf, IconFileCheck, IconHistoryToggle, IconUsers,
+  IconSwitchHorizontal, IconAdjustments, IconPencil, IconRocket, IconHistory
 } from '@tabler/icons-vue'
 
 async function section(text, entries) {
@@ -19,7 +18,7 @@ async function section(text, entries) {
 
 export default defineConfig({
   title: 'Agent OS',
-  description: 'Use Work in Claude Code and Codex. Give a goal, agree on a check and inspect the evidence.',
+  description: 'Short skills for Claude Code, Codex and Antigravity that plan, build and look after existing code.',
   base: '/agent-os/',
   lang: 'en-US',
   cleanUrls: true,
@@ -29,57 +28,56 @@ export default defineConfig({
       skills: ['batch-work', 'capture-intent', 'check-work', 'deliver-work', 'design-work',
         'diagnose-before-fix', 'dispatch-next', 'explain-work', 'init-agent-os', 'list-skills',
         'plain-voice', 'plan-work', 'proportional-testing', 'quality-ratchet', 'record-lesson',
-        'scope-guard', 'shape-work', 'simplify', 'verify-before-done'],
+        'scope-guard', 'shape-work', 'simplify', 'verify-before-done', 'catch-up', 'check',
+        'create-verify-skill', 'how', 'personal-mode', 'recall', 'reframe', 'sharpen', 'teach', 'why', 'work'],
+      guide: ['delegation', 'global-policy', 'glossary', 'project-policy', 'review', 'team-setup',
+        'the-work-loop', 'troubleshooting', 'what-is-agent-os', 'where-to-start'],
       reference: ['batches', 'codex-custom-instructions', 'implementation-issues', 'intents',
-        'maps-and-tickets', 'prototypes', 'workflow-file']
+        'maps-and-tickets', 'prototypes', 'workflow-file', 'evals', 'guards', 'plugin-manifests',
+        'proportional-testing', 'work-records']
     }
     const url = site.base + 'guide/migration'
     const redirect = `<!doctype html><html lang="en"><meta charset="utf-8">
 <link rel="icon" href="${site.base}logo.svg"><meta name="robots" content="noindex"><meta http-equiv="refresh" content="0;url=${url}">
-<title>Moving to Work</title><a href="${url}">This page moved. See the migration guide.</a></html>`
+<title>Moving to the new skills</title><a href="${url}">This page moved. See the migration guide.</a></html>`
     for (const [section, pages] of Object.entries(retired)) {
+      await mkdir(join(outDir, section), { recursive: true })
       for (const name of pages) await writeFile(join(outDir, section, name + '.html'), redirect, { flag: 'wx' })
     }
   },
   head: [
     ['link', { rel: 'icon', type: 'image/svg+xml', href: '/agent-os/logo.svg' }],
     ['meta', { property: 'og:type', content: 'website' }],
-    ['meta', { name: 'twitter:card', content: 'summary' }]
+    ['meta', { property: 'og:image', content: 'https://sockulags.github.io/agent-os/og.jpg' }],
+    ['meta', { name: 'twitter:card', content: 'summary_large_image' }]
   ],
   themeConfig: {
     logo: '/logo.svg',
     search: { provider: 'local' },
-    nav: [{ text: 'v0.21.0', link: '/changelog' }],
+    nav: [
+      { text: 'Guide', link: '/guide/getting-started', activeMatch: '/guide/' },
+      { text: 'Skills', link: '/skills' },
+      { text: 'v0.22.0', link: '/changelog' }
+    ],
     socialLinks: [{ icon: 'github', link: 'https://github.com/sockulags/agent-os' }],
     outline: { level: [2, 3], label: 'On this page' },
     sidebar: [
-      await section('Documentation', [
+      await section('Start', [
         ['Overview', '/', IconHome],
         ['Getting started', '/guide/getting-started', IconTerminal2],
-        ['Moving to Work', '/guide/migration', IconSwitchHorizontal],
-        ['Choosing a command', '/guide/where-to-start', IconBooks]
+        ['How it works', '/guide/how-it-works', IconRoute],
+        ['Skills', '/skills', IconPuzzle]
       ]),
-      await section('How Work runs', [
-        ['The work loop', '/guide/the-work-loop', IconRoute],
-        ['Delegation', '/guide/delegation', IconUsers],
-        ['Independent review', '/guide/review', IconGitPullRequest],
-        ['Verification', '/reference/proportional-testing', IconListCheck],
-        ['Evidence and storage', '/reference/work-records', IconFileCheck]
-      ]),
-      await section('Your project', [
-        ['Team setup', '/guide/team-setup', IconUsers],
-        ['Project policy', '/guide/project-policy', IconSettings],
-        ['Global policy', '/guide/global-policy', IconWorld],
-        ['Guard hooks', '/reference/guards', IconShieldCheck],
-        ['Troubleshooting', '/guide/troubleshooting', IconLifebuoy]
+      await section('Your codebase', [
+        ['Working in old code', '/guide/old-code', IconShieldHalf],
+        ['What your repository keeps', '/guide/project-notes', IconFileCheck],
+        ['Finding recurring bugs', '/guide/recurring-bugs', IconHistoryToggle],
+        ['Sharing with your team', '/guide/team', IconUsers]
       ]),
       await section('Reference', [
-        ['All skills', '/skills/', IconPuzzle],
-        ['Concepts', '/guide/what-is-agent-os', IconBooks],
-        ['Glossary', '/guide/glossary', IconVocabulary],
-        ['Plugin manifests', '/reference/plugin-manifests', IconPackage],
+        ['Moving from Work, Core or Dev', '/guide/migration', IconSwitchHorizontal],
+        ['Installer', '/reference/installer', IconAdjustments],
         ['Writing skills', '/reference/writing-skills', IconPencil],
-        ['Evaluations', '/reference/evals', IconFlask],
         ['Releases', '/reference/release', IconRocket],
         ['Changelog', '/changelog', IconHistory]
       ])

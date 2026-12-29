@@ -5,7 +5,8 @@ export const BEGIN_MARKER = '<!-- BEGIN AGENT OS -->'
 export const END_MARKER = '<!-- END AGENT OS -->'
 export const PLATFORM_FILES = {
   claude: ['.claude', 'CLAUDE.md'],
-  codex: ['.codex', 'AGENTS.md']
+  codex: ['.codex', 'AGENTS.md'],
+  antigravity: ['.gemini', 'config', 'AGENTS.md']
 }
 
 export class PolicyBlockError extends Error {}

@@ -13,6 +13,7 @@
   --glow: rgb(13 148 136 / .16);
   --warm: rgb(245 158 11 / .045);
   --grain: .05;
+  --again: #b4470f;
   --vp-sidebar-width: 248px;
   --vp-nav-height: 56px;
   --vp-layout-max-width: 1680px;
@@ -30,6 +31,7 @@
   --glow: rgb(45 212 191 / .14);
   --warm: rgb(245 158 11 / .035);
   --grain: .03;
+  --again: #ffa062;
 }
 :root, .dark {
   --vp-c-brand-1: var(--accent);
@@ -86,10 +88,20 @@ header.VPNav { border-bottom: 1px solid var(--ring); backdrop-filter: blur(20px)
 .vp-doc h1 + p { font-size: 18px; color: var(--vp-c-text-2); line-height: 1.5; max-width: 70ch; margin-top: 12px }
 .vp-doc div[class*='language-'] { border: 1px solid var(--ring); border-radius: 10px }
 .VPDoc.has-sidebar .content-container { max-width: 790px }
-.flow-page .VPDoc.has-sidebar .content-container { max-width: 1000px }
-.flow-page .vp-doc h2 { border: 0; padding-top: 0 }
 .VPDoc .vp-doc table { font-size: 15px }
+.vp-doc table { display: table; width: 100%; border-collapse: collapse; margin: 22px 0 }
+.vp-doc tr, .vp-doc tr:nth-child(2n) { background: none; border-top: 1px solid var(--ring) }
+.vp-doc thead tr { border-top: 0 }
+.vp-doc th, .vp-doc td { border: 0; padding: 11px 18px 11px 0; overflow-wrap: break-word }
+.vp-doc th { background: none; font-weight: 550; font-size: 14px; color: var(--vp-c-text-2) }
 .vp-doc td { vertical-align: top }
+.vp-doc h2 { border-top: 0; padding-top: 12px; font-size: 26px; letter-spacing: -.02em; line-height: 1.2 }
+.vp-doc h3 { font-size: 19px }
+.vp-doc .custom-block { border-radius: 13px; padding: 15px 18px }
+.vp-doc blockquote { margin: 18px 0; padding: 15px 20px; border: 0; border-radius: 13px; background: var(--tint) }
+.vp-doc blockquote > p { font-size: 17.5px; color: var(--vp-c-text-1); line-height: 1.45 }
+.vp-doc .trace { margin: 28px 0 34px }
+.VPNavBarMenuLink { font-weight: 480 !important }
 .vp-doc td:first-child code { white-space: nowrap }
 @media (min-width: 960px) {
   .VPNavBar > .wrapper > .container > .title { padding-left: max(20px, calc((100% - var(--vp-layout-max-width)) / 2 + 20px)) }
@@ -97,7 +109,6 @@ header.VPNav { border-bottom: 1px solid var(--ring); backdrop-filter: blur(20px)
   #app .VPSidebar { background: var(--wash); border-right: 1px solid var(--ring); padding-left: max(13px, calc((100% - var(--vp-layout-max-width)) / 2 + 13px)); padding-right: 13px }
   #app .VPSidebar .curtain { background: none }
   #app .VPSidebar .nav { padding-top: 22px }
-  .flow-page .VPDoc { padding-top: 46px }
 }
 @media (max-width: 959px) {
   .breadcrumb { display: none }
@@ -107,8 +118,14 @@ header.VPNav { border-bottom: 1px solid var(--ring); backdrop-filter: blur(20px)
 @media (max-width: 600px) {
   .VPContent .VPDoc { padding: 24px 18px 56px }
   .vp-doc h1 + p { font-size: 16px }
+  .vp-doc .vp-code-group .tabs { margin: 0; padding: 0 6px; border-radius: 8px 8px 0 0 }
+  .vp-code-group .tabs label { padding: 0 8px; font-size: 13px }
+  .vp-doc table { display: block; overflow-x: auto; font-size: 14px }
+  .vp-doc td code { white-space: nowrap; font-size: 12px }
   .vp-doc div[class*='language-'] { margin: 16px 0 }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; scroll-behavior: auto !important }
 }
+
+@media (min-width: 641px) { .vp-doc :not(pre) > code { white-space: nowrap } }
