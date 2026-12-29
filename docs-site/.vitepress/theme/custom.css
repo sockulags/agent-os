@@ -118,7 +118,7 @@ header.VPNav { border-bottom: 1px solid var(--ring); backdrop-filter: blur(20px)
 @media (max-width: 600px) {
   .VPContent .VPDoc { padding: 24px 18px 56px }
   .vp-doc h1 + p { font-size: 16px }
-  .vp-code-group .tabs { padding: 0 6px }
+  .vp-doc .vp-code-group .tabs { margin: 0; padding: 0 6px; border-radius: 8px 8px 0 0 }
   .vp-code-group .tabs label { padding: 0 8px; font-size: 13px }
   .vp-doc table { display: block; overflow-x: auto; font-size: 14px }
   .vp-doc td code { white-space: nowrap; font-size: 12px }
