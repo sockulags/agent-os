@@ -44,7 +44,7 @@ after(() => {
   for (const root of temporaryRoots) fs.rmSync(root, { recursive: true, force: true })
 })
 
-const retired = event => ({ hooks: [{ type: 'command', command: 'node gate.mjs hook --agent-os-hook=' + event }] })
+const retired = event => ({ hooks: [{ type: 'command', command: '"/opt/my node/node" "/skills/work/scripts/gate.mjs" hook --agent-os-hook=' + event }] })
 
 test('defaults to guided direct install', () => {
   assert.deepEqual(parseArgs([]), {
@@ -720,4 +720,61 @@ test('an update warns before it removes safeguards, and a refusal changes nothin
   assert.ok(accepted.indexOf(SAFEGUARD_WARNING) < accepted.indexOf('Updating'))
   assert.equal(JSON.parse(fs.readFileSync(settings, 'utf8')).hooks, undefined)
   assert.equal((await attempt('')).includes(SAFEGUARD_WARNING), false)
+})
+
+test('only the exact legacy command is removed, also inside a shared group', () => {
+  const windows = '"C:\\Program Files\\nodejs\\node.exe" "C:\\Users\\me\\.codex\\skills\\work\\scripts\\gate.mjs" hook --agent-os-hook=work'
+  const mine = [
+    retired('work-custom').hooks[0].command,
+    'node my-gate.mjs --agent-os-hook=work',
+    retired('work').hooks[0].command + ' && notify',
+    'echo "--agent-os-hook=work"'
+  ].map(command => ({ type: 'command', command }))
+  const planned = planHookRemoval(JSON.stringify({ hooks: { Stop: [
+    { hooks: [mine[0], retired('work').hooks[0], ...mine.slice(1), { type: 'command', command: windows }] }
+  ] } }))
+  assert.deepEqual(JSON.parse(planned.content), { hooks: { Stop: [{ hooks: mine }] } })
+  assert.deepEqual(planHookRemoval(planned.content), { changed: false, content: planned.content })
+})
+
+test('an Antigravity project install also clears the Codex hooks that share its folder', async () => {
+  const cwd = temporaryRoot()
+  const skills = path.join(cwd, '.agents', 'skills')
+  const runner = path.join(skills, 'work', 'scripts', 'gate.mjs')
+  const hooks = path.join(cwd, '.codex', 'hooks.json')
+  const legacy = { type: 'command', command: `"${process.execPath}" "${runner}" hook --agent-os-hook=work` }
+  const mine = { type: 'command', command: 'developer-stop' }
+  fs.mkdirSync(path.dirname(runner), { recursive: true })
+  fs.writeFileSync(runner, '')
+  fs.writeFileSync(path.join(skills, 'work', 'SKILL.md'), 'old')
+  fs.writeFileSync(path.join(skills, INSTALL_MANIFEST),
+    JSON.stringify({ schemaVersion: 2, package: PACKAGE_NAME, version: '0.21.0', skills: ['work'], packages: ['agent-os-work'] }))
+  fs.mkdirSync(path.dirname(hooks))
+  fs.writeFileSync(hooks, JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [legacy] }], Stop: [{ hooks: [mine, legacy] }] } }))
+  const options = { command: 'install', platform: 'antigravity', method: 'direct', scope: 'project', policy: false }
+  assert.ok(buildPlan(options, { homeDir: cwd, cwd }).some(step => step.args[0] === hooks))
+  const install = (answer, fsImpl = fs) => {
+    const input = Object.assign(new PassThrough(), { isTTY: true })
+    input.end(answer + '\n')
+    const output = Object.assign(new PassThrough(), { isTTY: true })
+    output.resume()
+    return executeInstall(options, { input, output, homeDir: cwd, cwd, fsImpl })
+  }
+
+  const before = snapshotTree(cwd)
+  await assert.rejects(install('n'), /Stopped before any files were changed/)
+  assert.deepEqual(snapshotTree(cwd), before)
+
+  const failing = Object.create(fs)
+  failing.writeFileSync = (target, ...args) => {
+    if (path.basename(target).startsWith('.hooks.json.agent-os-')) throw new Error('injected failure')
+    return fs.writeFileSync(target, ...args)
+  }
+  await assert.rejects(install('y', failing), /injected failure/)
+  assert.deepEqual(snapshotTree(cwd), before)
+
+  await install('y')
+  assert.equal(fs.existsSync(runner), false)
+  assert.ok(fs.existsSync(path.join(skills, 'build-or-fix', 'SKILL.md')))
+  assert.deepEqual(JSON.parse(fs.readFileSync(hooks, 'utf8')), { hooks: { Stop: [{ hooks: [mine] }] } })
 })

@@ -11,6 +11,23 @@ const PLUGIN = 'agent-os'
 const RETIRED = ['agent-os-work', 'agent-os-core', 'agent-os-dev']
 const PLUGINS = [PLUGIN, ...RETIRED]
 
+// Earlier installers wrote exactly this command: "node" "script" hook <marker>. Anything else belongs to the user.
+const RETIRED_HOOKS = [
+  ['UserPromptSubmit', 'work'], ['PreToolUse', 'work'], ['Stop', 'work'],
+  ['Stop', 'quality-ratchet'], ['SessionStart', 'guards'], ['PreToolUse', 'guards']
+]
+const RETIRED_COMMAND = /^"(?:[^"\\]|\\.)+" "(?:[^"\\]|\\.)+" hook --agent-os-hook=([a-z-]+)$/
+
+export function findRetiredHooks(config) {
+  return RETIRED_HOOKS.flatMap(([event, name]) => {
+    const groups = config?.hooks?.[event]
+    return (Array.isArray(groups) ? groups : [])
+      .flatMap((group) => (Array.isArray(group?.hooks) ? group.hooks : []))
+      .filter((entry) => typeof entry?.command === 'string' && RETIRED_COMMAND.exec(entry.command)?.[1] === name)
+      .map((entry) => ({ event, entry }))
+  })
+}
+
 export function compareVersions(left, right) {
   const parts = (value) => String(value).split(/[.+-]/).slice(0, 3).map((part) => Number.parseInt(part, 10) || 0)
   const [a, b] = [parts(left), parts(right)]
@@ -81,8 +98,7 @@ function checkDirectInstall(target, { version, packageName, packagedSkills, fsIm
   const missing = packagedSkills.filter((name) => !fsImpl.existsSync(path.join(target.root, name, 'SKILL.md')))
   if (missing.length) report('drift', label, `skills missing: ${missing.join(', ')}. Run: ${update}`)
 
-  const hooks = target.hookPath ? readText(target.hookPath, fsImpl).text : ''
-  if (/--agent-os-hook=(work|quality-ratchet|guards)\b/.test(hooks)) {
+  if (target.hookPath && findRetiredHooks(readJson(target.hookPath, fsImpl).value).length) {
     report('drift', label, `retired hooks remain in ${target.hookPath}. Run: ${update}`)
   }
   return { packages }

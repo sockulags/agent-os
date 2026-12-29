@@ -8,7 +8,7 @@ import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { planPolicyUpdate, policyBlockVersion, policyTargets } from './policy.mjs'
-import { collectDoctorReport, formatDoctorReport, latestPublishedVersion } from './doctor.mjs'
+import { collectDoctorReport, findRetiredHooks, formatDoctorReport, latestPublishedVersion } from './doctor.mjs'
 
 export { planPolicyUpdate, policyBlockVersion }
 
@@ -25,12 +25,6 @@ const METHOD_VALUES = ['direct', 'plugin']
 const SCOPE_VALUES = ['user', 'project', 'local']
 const PLUGIN = 'agent-os'
 const retiredPlugins = ['agent-os-work', 'agent-os-dev', 'agent-os-core']
-// Earlier versions installed hooks that call scripts this package no longer ships. Installing removes them.
-const retiredHooks = [
-  ['UserPromptSubmit', 'work'], ['PreToolUse', 'work'], ['Stop', 'work'],
-  ['Stop', 'quality-ratchet'], ['SessionStart', 'guards'], ['PreToolUse', 'guards']
-].map(([event, name]) => ({ event, marker: '--agent-os-hook=' + name }))
-
 export const SAFEGUARD_WARNING = 'Earlier Agent OS hooks will be removed. They could block edits to protected paths and commits ' +
   'that contain secrets, for example through .agent-os/guards.json. Nothing replaces them. If you rely on them, first turn on ' +
   'push protection, a required check or a repository hook.'
@@ -190,6 +184,8 @@ export function hookConfigPath(platform, scope, {
   homeDir = os.homedir(),
   cwd = process.cwd()
 } = {}) {
+  // Antigravity never had Agent OS hooks, but in a project it shares its skill folder with Codex, whose hooks call scripts there.
+  if (platform === 'antigravity') return scope === 'project' ? hookConfigPath('codex', scope, { homeDir, cwd }) : null
   if (scope === 'user') {
     return platform === 'codex'
       ? path.join(homeDir, '.codex', 'hooks.json')
@@ -218,12 +214,13 @@ export function buildPlan(options, pathOptions = {}) {
         description: (command === 'update' ? 'Update' : 'Install') +
           ' Agent OS managed skills for ' + config.label + '.'
       })
-      if (name !== 'antigravity') steps.push({
+      const hookPath = hookConfigPath(name, scope, pathOptions)
+      if (hookPath) steps.push({
         platform: name,
         kind: 'remove-retired-hooks',
         command: 'filesystem',
-        args: [hookConfigPath(name, scope, pathOptions)],
-        description: 'Remove hooks that earlier Agent OS versions added to the ' + config.label + ' configuration, including checks for protected paths and secrets.'
+        args: [hookPath],
+        description: 'Remove hooks that earlier Agent OS versions added to the ' + (name === 'claude' ? 'Claude Code' : 'Codex') + ' configuration, including checks for protected paths and secrets.'
       })
       continue
     }
@@ -450,21 +447,6 @@ export function listPackagedSkills(fsImpl = fs, root = packageRoot) {
   return skills.sort((left, right) => left.name.localeCompare(right.name))
 }
 
-function managedCommandHooks(value, marker, matches = []) {
-  if (Array.isArray(value)) {
-    value.forEach((item) => managedCommandHooks(item, marker, matches))
-    return matches
-  }
-  if (!value || typeof value !== 'object') return matches
-  if (typeof value.command === 'string' && value.command.includes(marker)) {
-    matches.push(value)
-  }
-  Object.entries(value).forEach(([key, item]) => {
-    if (key !== 'command') managedCommandHooks(item, marker, matches)
-  })
-  return matches
-}
-
 function removeManagedHook(groups, entry) {
   for (const group of groups) {
     if (Array.isArray(group?.hooks)) group.hooks = group.hooks.filter((hook) => hook !== entry)
@@ -475,25 +457,20 @@ function removeManagedHook(groups, entry) {
 // Removes exactly the command hooks earlier versions marked as their own; everything else stays as it was.
 export function planHookRemoval(content, target = 'Agent OS hook configuration') {
   const unchanged = { changed: false, content }
-  if (!retiredHooks.some(({ marker }) => content.includes(marker))) return unchanged
+  if (!content.includes('--agent-os-hook=')) return unchanged
   let config
   try {
     config = JSON.parse(content)
   } catch (cause) {
     throw new CliError('Cannot read ' + target + ': ' + cause.message + '; no files were changed.')
   }
-  const hooks = config?.hooks
-  if (!hooks || typeof hooks !== 'object') return unchanged
-  let changed = false
-  for (const { event, marker } of retiredHooks) {
-    if (!Array.isArray(hooks[event])) continue
-    for (const entry of managedCommandHooks(hooks[event], marker)) {
-      hooks[event] = removeManagedHook(hooks[event], entry)
-      changed = true
-    }
+  const retired = findRetiredHooks(config)
+  if (!retired.length) return unchanged
+  const { hooks } = config
+  for (const { event, entry } of retired) {
+    hooks[event] = removeManagedHook(hooks[event], entry)
     if (hooks[event].length === 0) delete hooks[event]
   }
-  if (!changed) return unchanged
   if (Object.keys(hooks).length === 0) delete config.hooks
   return { changed: true, content: JSON.stringify(config, null, 2) + '\n' }
 }
@@ -522,8 +499,7 @@ function directTargets(options, { homeDir, cwd }) {
     platform,
     scope: options.scope,
     root: targetSkillRoot(platform, options.scope, { homeDir, cwd }),
-    // Agent OS never installed hooks for Antigravity.
-    hookPath: platform === 'antigravity' ? null : hookConfigPath(platform, options.scope, { homeDir, cwd })
+    hookPath: hookConfigPath(platform, options.scope, { homeDir, cwd })
   }))
   return targets.filter((target, index) => targets.findIndex((other) => other.root === target.root) === index)
 }
@@ -869,6 +845,7 @@ export async function executeInstall(options, {
   // Native plugins carry their own hooks, so an update there may remove them without a trace in the host settings.
   if (hookPlans ? hookPlans.some((plan) => plan.changed) : options.command === 'update') {
     output.write('\nWarning: ' + SAFEGUARD_WARNING + '\n')
+    for (const plan of hookPlans ?? []) if (plan.changed) output.write('  ' + plan.hookPath + '\n')
     if (!options.yes && input.isTTY && output.isTTY && !await confirm('Continue?', { input, output }, false)) {
       throw new CliError('Stopped before any files were changed.')
     }
